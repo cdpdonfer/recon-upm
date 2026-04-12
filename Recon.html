@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Reconocimiento de Créditos — UPM ETSII v2</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
+<script src="recon-data.js"></script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: system-ui, -apple-system, sans-serif;
+  background: #f0ede8;
+  color: #1c1a17;
+  padding: 24px;
+}
+#test-panel {
+  max-width: 680px;
+  margin: 0 auto;
+  background: #faf9f7;
+  border: 1px solid #ddd9d2;
+  border-radius: 8px;
+  padding: 24px;
+}
+#test-panel h1 {
+  font-size: 1.1rem;
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: #1c1a17;
+}
+#test-panel p.subtitle {
+  font-size: 0.8rem;
+  color: #9c9690;
+  margin-bottom: 20px;
+}
+.test-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  margin-bottom: 8px;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+.test-result.pass {
+  background: #e8f5ed;
+  border: 1px solid #a8d9bc;
+  color: #1a5c38;
+}
+.test-result.fail {
+  background: #fdf0f0;
+  border: 1px solid #f5a8a8;
+  color: #8b1a1a;
+}
+.test-result.pending {
+  background: #fff8e8;
+  border: 1px solid #f5d580;
+  color: #7a4a00;
+}
+.test-badge {
+  font-weight: 700;
+  font-size: 0.75rem;
+  min-width: 40px;
+  text-align: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.test-result.pass .test-badge { background: #1a5c38; color: #fff; }
+.test-result.fail .test-badge { background: #8b1a1a; color: #fff; }
+.test-result.pending .test-badge { background: #7a4a00; color: #fff; }
+.test-name { font-weight: 500; }
+.test-detail { font-size: 0.78rem; opacity: 0.8; margin-top: 2px; }
+#summary {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+#summary.all-pass {
+  background: #e8f5ed;
+  border: 1px solid #a8d9bc;
+  color: #1a5c38;
+}
+#summary.has-fail {
+  background: #fdf0f0;
+  border: 1px solid #f5a8a8;
+  color: #8b1a1a;
+}
+#summary.running {
+  background: #fff8e8;
+  border: 1px solid #f5d580;
+  color: #7a4a00;
+}
+</style>
+</head>
+<body>
+
+<div id="test-panel">
+  <h1>ReconUPM — IndexedDB Layer Tests</h1>
+  <p class="subtitle">Verifying DB module before building UI. Results appear as each test completes.</p>
+  <div id="test-results"></div>
+  <div id="summary" class="running">Running tests…</div>
+</div>
+
+<script>
+/* ============================================================
+   IndexedDB MODULE — ReconUPM v2
+   ============================================================ */
+
+const DB_NAME    = 'ReconUPM';
+const DB_VERSION = 1;
+
+// ---------- low-level open ----------
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+
+    req.onupgradeneeded = function(e) {
+      const db = e.target.result;
+
+      // solicitudes
+      if (!db.objectStoreNames.contains('solicitudes')) {
+        const sol = db.createObjectStore('solicitudes', { keyPath: 'id', autoIncrement: true });
+        sol.createIndex('dni',            'dni',            { unique: true });
+        sol.createIndex('estado',         'estado',         { unique: false });
+        sol.createIndex('convocatoria_id','convocatoria_id',{ unique: false });
+      }
+
+      // config
+      if (!db.objectStoreNames.contains('config')) {
+        db.createObjectStore('config', { keyPath: 'key' });
+      }
+
+      // precedentes_cache
+      if (!db.objectStoreNames.contains('precedentes_cache')) {
+        db.createObjectStore('precedentes_cache', { keyPath: 'key' });
+      }
+
+      // planes_cache
+      if (!db.objectStoreNames.contains('planes_cache')) {
+        db.createObjectStore('planes_cache', { keyPath: 'key' });
+      }
+    };
+
+    req.onsuccess = e => resolve(e.target.result);
+    req.onerror   = e => reject(e.target.error);
+  });
+}
+
+// ---------- generic CRUD helpers ----------
+
+function dbGet(store, key) {
+  return openDB().then(db => new Promise((resolve, reject) => {
+    const tx  = db.transaction(store, 'readonly');
+    const req = tx.objectStore(store).get(key);
+    req.onsuccess = e => resolve(e.target.result);
+    req.onerror   = e => reject(e.target.error);
+  }));
+}
+
+function dbPut(store, value) {
+  return openDB().then(db => new Promise((resolve, reject) => {
+    const tx  = db.transaction(store, 'readwrite');
+    const req = tx.objectStore(store).put(value);
+    req.onsuccess = e => resolve(e.target.result);
+    req.onerror   = e => reject(e.target.error);
+  }));
+}
+
+function dbAdd(store, value) {
+  return openDB().then(db => new Promise((resolve, reject) => {
+    const tx  = db.transaction(store, 'readwrite');
+    const req = tx.objectStore(store).add(value);
+    req.onsuccess = e => resolve(e.target.result);
+    req.onerror   = e => reject(e.target.error);
+  }));
+}
+
+function dbDelete(store, key) {
+  return openDB().then(db => new Promise((resolve, reject) => {
+    const tx  = db.transaction(store, 'readwrite');
+    const req = tx.objectStore(store).delete(key);
+    req.onsuccess = () => resolve();
+    req.onerror   = e => reject(e.target.error);
+  }));
+}
+
+function dbGetAll(store) {
+  return openDB().then(db => new Promise((resolve, reject) => {
+    const tx  = db.transaction(store, 'readonly');
+    const req = tx.objectStore(store).getAll();
+    req.onsuccess = e => resolve(e.target.result);
+    req.onerror   = e => reject(e.target.error);
+  }));
+}
+
+function dbGetByIndex(store, indexName, value) {
+  return openDB().then(db => new Promise((resolve, reject) => {
+    const tx    = db.transaction(store, 'readonly');
+    const index = tx.objectStore(store).index(indexName);
+    const req   = index.get(value);
+    req.onsuccess = e => resolve(e.target.result);
+    req.onerror   = e => reject(e.target.error);
+  }));
+}
+
+// ---------- config shorthand ----------
+
+function getConfig(key) {
+  return dbGet('config', key).then(r => r?.value);
+}
+
+function setConfig(key, value) {
+  return dbPut('config', { key, value });
+}
+
+// ---------- solicitudes helpers ----------
+
+/**
+ * saveSolicitud — inserts a new solicitud after checking DNI uniqueness.
+ * Returns:
+ *   { duplicate: true,  existing: <record> }   if DNI already exists
+ *   { duplicate: false, id: <new key> }         on success
+ */
+function saveSolicitud(solicitud) {
+  return dbGetByIndex('solicitudes', 'dni', solicitud.dni).then(existing => {
+    if (existing) {
+      return { duplicate: true, existing };
+    }
+    const now = new Date().toISOString();
+    const record = Object.assign({}, solicitud, {
+      fecha_procesado:   now,
+      fecha_modificado:  now,
+    });
+    return dbAdd('solicitudes', record).then(id => ({ duplicate: false, id }));
+  });
+}
+
+/**
+ * updateSolicitud — merges `changes` into an existing record by id.
+ */
+function updateSolicitud(id, changes) {
+  return dbGet('solicitudes', id).then(record => {
+    if (!record) throw new Error(`Solicitud id=${id} not found`);
+    const updated = Object.assign({}, record, changes, {
+      fecha_modificado: new Date().toISOString(),
+    });
+    return dbPut('solicitudes', updated);
+  }).then(() => undefined);
+}
+
+/**
+ * deleteSolicitud — removes a solicitud by id.
+ */
+function deleteSolicitud(id) {
+  return dbDelete('solicitudes', id);
+}
+
+/**
+ * getAllSolicitudes — returns every solicitud record.
+ */
+function getAllSolicitudes() {
+  return dbGetAll('solicitudes');
+}
+
+
+/* ============================================================
+   TEST PANEL
+   ============================================================ */
+
+(async function runTests() {
+  const resultsEl = document.getElementById('test-results');
+  const summaryEl = document.getElementById('summary');
+  let passed = 0;
+  let failed  = 0;
+
+  function addResult(status, name, detail) {
+    const wrap  = document.createElement('div');
+    wrap.className = `test-result ${status}`;
+
+    const badge = document.createElement('span');
+    badge.className = 'test-badge';
+    badge.textContent = status === 'pass' ? 'PASS' : 'FAIL';
+
+    const body = document.createElement('div');
+    const nameEl = document.createElement('div');
+    nameEl.className = 'test-name';
+    nameEl.textContent = name;
+    body.appendChild(nameEl);
+
+    if (detail) {
+      const detailEl = document.createElement('div');
+      detailEl.className = 'test-detail';
+      detailEl.textContent = detail;
+      body.appendChild(detailEl);
+    }
+
+    wrap.appendChild(badge);
+    wrap.appendChild(body);
+    resultsEl.appendChild(wrap);
+
+    if (status === 'pass') passed++;
+    else failed++;
+  }
+
+  async function test(name, fn) {
+    try {
+      const detail = await fn();
+      addResult('pass', name, detail || null);
+    } catch (err) {
+      addResult('fail', name, String(err));
+    }
+  }
+
+  // ---- test 1: openDB ----
+  await test('openDB() succeeds', async () => {
+    const db = await openDB();
+    const stores = Array.from(db.objectStoreNames);
+    if (!stores.includes('solicitudes'))     throw new Error('missing store: solicitudes');
+    if (!stores.includes('config'))          throw new Error('missing store: config');
+    if (!stores.includes('precedentes_cache')) throw new Error('missing store: precedentes_cache');
+    if (!stores.includes('planes_cache'))    throw new Error('missing store: planes_cache');
+    return `stores: ${stores.join(', ')}`;
+  });
+
+  // ---- test 2: setConfig / getConfig round-trip ----
+  await test('setConfig / getConfig round-trip', async () => {
+    await setConfig('__test_key__', 'hello_db');
+    const val = await getConfig('__test_key__');
+    if (val !== 'hello_db') throw new Error(`expected "hello_db", got ${JSON.stringify(val)}`);
+    return `stored and retrieved value: "${val}"`;
+  });
+
+  // ---- test 3: saveSolicitud creates record ----
+  let savedId;
+  await test('saveSolicitud creates a new record', async () => {
+    const res = await saveSolicitud({
+      dni: '__TEST_DNI_001__',
+      nombre: 'Test User',
+      titulacion: '05IQ',
+      estado: 'pendiente',
+      convocatoria_id: 1,
+    });
+    if (res.duplicate) throw new Error('unexpected duplicate flag on first insert');
+    if (!res.id)       throw new Error('no id returned');
+    savedId = res.id;
+    return `created record with id=${res.id}`;
+  });
+
+  // ---- test 4: saveSolicitud detects duplicate DNI ----
+  await test('saveSolicitud rejects duplicate DNI', async () => {
+    const res = await saveSolicitud({
+      dni: '__TEST_DNI_001__',
+      nombre: 'Another User',
+      titulacion: '05IQ',
+      estado: 'pendiente',
+      convocatoria_id: 1,
+    });
+    if (!res.duplicate) throw new Error('expected duplicate=true, got false');
+    if (!res.existing)  throw new Error('expected existing record in response');
+    return `duplicate detected; existing id=${res.existing.id}`;
+  });
+
+  // ---- test 5: getAllSolicitudes returns array ----
+  await test('getAllSolicitudes returns an array', async () => {
+    const all = await getAllSolicitudes();
+    if (!Array.isArray(all)) throw new Error('not an array');
+    if (all.length === 0)    throw new Error('array is empty after insert');
+    const found = all.find(r => r.dni === '__TEST_DNI_001__');
+    if (!found) throw new Error('test record not found in getAll');
+    if (!found.fecha_procesado)  throw new Error('fecha_procesado missing');
+    if (!found.fecha_modificado) throw new Error('fecha_modificado missing');
+    return `${all.length} record(s); test record verified with timestamps`;
+  });
+
+  // ---- test 6: updateSolicitud merges changes ----
+  await test('updateSolicitud merges changes', async () => {
+    if (!savedId) throw new Error('no savedId from earlier test');
+    await updateSolicitud(savedId, { estado: 'aprobado' });
+    const updated = await dbGet('solicitudes', savedId);
+    if (updated.estado !== 'aprobado') throw new Error(`estado not updated; got ${updated.estado}`);
+    if (updated.nombre !== 'Test User') throw new Error('original field lost after update');
+    return `estado updated to "${updated.estado}", other fields preserved`;
+  });
+
+  // ---- test 7: deleteSolicitud removes record ----
+  await test('deleteSolicitud removes the record', async () => {
+    if (!savedId) throw new Error('no savedId from earlier test');
+    await deleteSolicitud(savedId);
+    const gone = await dbGet('solicitudes', savedId);
+    if (gone !== undefined) throw new Error('record still present after delete');
+    return `record id=${savedId} deleted and confirmed absent`;
+  });
+
+  // ---- cleanup: remove test config key ----
+  await test('Cleanup — remove test config entry', async () => {
+    await dbDelete('config', '__test_key__');
+    const val = await getConfig('__test_key__');
+    if (val !== undefined) throw new Error('config entry not removed');
+    return 'test config key removed';
+  });
+
+  // ---- summary ----
+  summaryEl.textContent = `${passed + failed} tests — ${passed} passed, ${failed} failed`;
+  summaryEl.className   = failed === 0 ? 'all-pass' : 'has-fail';
+})();
+</script>
+</body>
+</html>
