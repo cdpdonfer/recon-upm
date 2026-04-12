@@ -119,7 +119,9 @@ const DB_VERSION = 1;
 
 // ---------- low-level open ----------
 
+let _db = null;
 function openDB() {
+  if (_db) return Promise.resolve(_db);
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
 
@@ -150,8 +152,12 @@ function openDB() {
       }
     };
 
-    req.onsuccess = e => resolve(e.target.result);
-    req.onerror   = e => reject(e.target.error);
+    req.onsuccess = e => {
+      _db = e.target.result;
+      _db.onversionchange = () => { _db.close(); _db = null; };
+      resolve(_db);
+    };
+    req.onerror = e => reject(e.target.error);
   });
 }
 
@@ -160,6 +166,8 @@ function openDB() {
 function dbGet(store, key) {
   return openDB().then(db => new Promise((resolve, reject) => {
     const tx  = db.transaction(store, 'readonly');
+    tx.onerror  = e => reject(e.target.error);
+    tx.onabort  = () => reject(tx.error || new Error('Transaction aborted'));
     const req = tx.objectStore(store).get(key);
     req.onsuccess = e => resolve(e.target.result);
     req.onerror   = e => reject(e.target.error);
@@ -169,6 +177,8 @@ function dbGet(store, key) {
 function dbPut(store, value) {
   return openDB().then(db => new Promise((resolve, reject) => {
     const tx  = db.transaction(store, 'readwrite');
+    tx.onerror  = e => reject(e.target.error);
+    tx.onabort  = () => reject(tx.error || new Error('Transaction aborted'));
     const req = tx.objectStore(store).put(value);
     req.onsuccess = e => resolve(e.target.result);
     req.onerror   = e => reject(e.target.error);
@@ -178,6 +188,8 @@ function dbPut(store, value) {
 function dbAdd(store, value) {
   return openDB().then(db => new Promise((resolve, reject) => {
     const tx  = db.transaction(store, 'readwrite');
+    tx.onerror  = e => reject(e.target.error);
+    tx.onabort  = () => reject(tx.error || new Error('Transaction aborted'));
     const req = tx.objectStore(store).add(value);
     req.onsuccess = e => resolve(e.target.result);
     req.onerror   = e => reject(e.target.error);
@@ -187,6 +199,8 @@ function dbAdd(store, value) {
 function dbDelete(store, key) {
   return openDB().then(db => new Promise((resolve, reject) => {
     const tx  = db.transaction(store, 'readwrite');
+    tx.onerror  = e => reject(e.target.error);
+    tx.onabort  = () => reject(tx.error || new Error('Transaction aborted'));
     const req = tx.objectStore(store).delete(key);
     req.onsuccess = () => resolve();
     req.onerror   = e => reject(e.target.error);
@@ -196,6 +210,8 @@ function dbDelete(store, key) {
 function dbGetAll(store) {
   return openDB().then(db => new Promise((resolve, reject) => {
     const tx  = db.transaction(store, 'readonly');
+    tx.onerror  = e => reject(e.target.error);
+    tx.onabort  = () => reject(tx.error || new Error('Transaction aborted'));
     const req = tx.objectStore(store).getAll();
     req.onsuccess = e => resolve(e.target.result);
     req.onerror   = e => reject(e.target.error);
@@ -205,6 +221,8 @@ function dbGetAll(store) {
 function dbGetByIndex(store, indexName, value) {
   return openDB().then(db => new Promise((resolve, reject) => {
     const tx    = db.transaction(store, 'readonly');
+    tx.onerror  = e => reject(e.target.error);
+    tx.onabort  = () => reject(tx.error || new Error('Transaction aborted'));
     const index = tx.objectStore(store).index(indexName);
     const req   = index.get(value);
     req.onsuccess = e => resolve(e.target.result);
@@ -230,31 +248,47 @@ function setConfig(key, value) {
  *   { duplicate: true,  existing: <record> }   if DNI already exists
  *   { duplicate: false, id: <new key> }         on success
  */
-function saveSolicitud(solicitud) {
-  return dbGetByIndex('solicitudes', 'dni', solicitud.dni).then(existing => {
-    if (existing) {
+async function saveSolicitud(solicitud) {
+  const now = new Date().toISOString();
+  const newRecord = Object.assign({}, solicitud, {
+    fecha_procesado:  now,
+    fecha_modificado: now,
+  });
+
+  // Fix 3: if dni is missing, skip the duplicate check and just insert
+  if (!solicitud.dni) {
+    const id = await dbAdd('solicitudes', newRecord);
+    return { duplicate: false, id };
+  }
+
+  // dni is present — check for duplicate first
+  const existing = await dbGetByIndex('solicitudes', 'dni', solicitud.dni);
+  if (existing) {
+    return { duplicate: true, existing };
+  }
+
+  // Fix 5: catch ConstraintError from a race condition
+  try {
+    const newId = await dbAdd('solicitudes', newRecord);
+    return { duplicate: false, id: newId };
+  } catch (err) {
+    if (err.name === 'ConstraintError') {
+      const existing = await dbGetByIndex('solicitudes', 'dni', solicitud.dni);
       return { duplicate: true, existing };
     }
-    const now = new Date().toISOString();
-    const record = Object.assign({}, solicitud, {
-      fecha_procesado:   now,
-      fecha_modificado:  now,
-    });
-    return dbAdd('solicitudes', record).then(id => ({ duplicate: false, id }));
-  });
+    throw err;
+  }
 }
 
 /**
  * updateSolicitud — merges `changes` into an existing record by id.
  */
-function updateSolicitud(id, changes) {
-  return dbGet('solicitudes', id).then(record => {
-    if (!record) throw new Error(`Solicitud id=${id} not found`);
-    const updated = Object.assign({}, record, changes, {
-      fecha_modificado: new Date().toISOString(),
-    });
-    return dbPut('solicitudes', updated);
-  }).then(() => undefined);
+async function updateSolicitud(id, changes) {
+  const record = await dbGet('solicitudes', id);
+  if (!record) throw new Error(`Solicitud id=${id} not found`);
+  // Fix 4: strip protected fields before merging
+  const { id: _id, fecha_procesado: _fp, ...safeChanges } = changes;
+  await dbPut('solicitudes', { ...record, ...safeChanges, id, fecha_modificado: new Date().toISOString() });
 }
 
 /**
