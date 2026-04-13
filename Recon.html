@@ -2557,24 +2557,46 @@ async function confirmarEnvioCorreo(profKeyEncoded, consolidado) {
     return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
   };
 
-  const applyTmpl = (tmpl, subs) => tmpl ? Object.entries(subs).reduce((s,[k,v])=>s.replace(k,v), tmpl) : null;
+  const applyTmpl = (tmpl, subs) => tmpl ? Object.entries(subs).reduce((s,[k,v])=>s.replace(new RegExp(k.replace(/[{}]/g,'\\$&'),'g'),v), tmpl) : null;
+
+  // Helper: nombre de fichero canónico para carta e informe
+  // Formato: {CODIGO_UPM}_{Nombre_Asignatura}_{Apellido_Ponente}_{APELLIDOS_ALUMNO}.pdf
+  const cartaFilename = (it) => {
+    const asigSlug = (it.asig.nombre_upm||'').replace(/\s+/g,'_').replace(/[^A-Za-z0-9_ÀàÁáÉéÍíÓóÚúÑñ]/g,'');
+    const ponSlug  = (it.asig.ponente_pie||it.asig.nombre_pila||'').split(',')[0].trim().replace(/\s+/g,'_').replace(/[^A-Za-z0-9_ÀàÁáÉéÍíÓóÚúÑñ]/g,'');
+    const alumSlug = (it.sol.personalData?.apellidos||'').toUpperCase().replace(/\s+/g,'_').replace(/[^A-Z_]/g,'');
+    const codigo   = it.asig.codigo_upm || '';
+    return `${codigo}_${asigSlug}_${ponSlug}_${alumSlug}.pdf`;
+  };
 
   if (consolidado) {
-    const asigList = pendItems.map(it=>`  • ${it.asig.nombre_upm} (${(it.sol.personalData?.apellidos||'')+' '+(it.sol.personalData?.nombre||'')})`).join('\n');
+    const asigList = pendItems.map(it => {
+      const alumName = `${it.sol.personalData?.apellidos||''} ${it.sol.personalData?.nombre||''}`.trim();
+      return `  • ${it.asig.codigo_upm||''} ${it.asig.nombre_upm} — ${alumName} (carta adjunta: ${cartaFilename(it)})`;
+    }).join('\n');
     const subs = { '{tratamiento}': p.tratamiento, '{nombre_profesor}': p.nombre_pila||p.nombre, '{nombre_asignatura}': 'las siguientes asignaturas', '{nombre_alumno}': 'varios alumnos', '{universidad_origen}': '—', '{titulacion_origen}': '—' };
-    const asunto   = applyTmpl(tmplAsunto, subs) || `Solicitud de informe de reconocimiento de estudios — diversas asignaturas`;
-    const cuerpo   = applyTmpl(tmplCuerpo, subs) || `${p.tratamiento} ${p.nombre_pila||p.nombre},\n\nLe escribimos desde la Subcomisión de Reconocimiento de Estudios de la ETSII (UPM) para solicitarle informe sobre el reconocimiento de las siguientes asignaturas:\n\n${asigList}\n\nQueda a su disposición para cualquier consulta.\n\nSubcomisión de Reconocimiento de Estudios\nETSII — UPM`;
+    const asunto = applyTmpl(tmplAsunto, subs) || `Solicitud de informe de reconocimiento de estudios — diversas asignaturas`;
+    const cuerpo = applyTmpl(tmplCuerpo, subs) || `${p.tratamiento} ${p.nombre_pila||p.nombre},\n\nLe escribimos desde la Subcomisión de Reconocimiento de Estudios de la ETSII (UPM) para solicitarle informe sobre el reconocimiento de las siguientes asignaturas:\n\n${asigList}\n\nQueda a su disposición para cualquier consulta.\n\nSubcomisión de Reconocimiento de Estudios\nETSII — UPM`;
     window.location.href = buildMailto(asunto, cuerpo);
   } else {
-    // Open one mailto per item sequentially (open first, mark all)
     for (let i = 0; i < pendItems.length; i++) {
       const it   = pendItems[i];
       const name = `${it.sol.personalData?.apellidos||''} ${it.sol.personalData?.nombre||''}`.trim();
-      const subs = { '{tratamiento}': p.tratamiento, '{nombre_profesor}': p.nombre_pila||p.nombre, '{nombre_asignatura}': it.asig.nombre_upm||'—', '{nombre_alumno}': name, '{universidad_origen}': it.sol.personalData?.universidad_origen||'—', '{titulacion_origen}': it.sol.personalData?.titulacion_origen||'—' };
-      const asunto = applyTmpl(tmplAsunto, subs) || `Solicitud de informe de reconocimiento de estudios — ${it.asig.nombre_upm}`;
-      const cuerpo = applyTmpl(tmplCuerpo, subs) || `${p.tratamiento} ${p.nombre_pila||p.nombre},\n\nLe escribimos desde la Subcomisión de Reconocimiento de Estudios de la ETSII (UPM) para solicitarle informe sobre el reconocimiento de la asignatura ${it.asig.nombre_upm} para el/la alumno/a ${name}, que solicita reconocimiento de estudios parciales cursados en ${it.sol.personalData?.universidad_origen||'—'} (${it.sol.personalData?.titulacion_origen||'—'}).\n\nQueda a su disposición para cualquier consulta.\n\nSubcomisión de Reconocimiento de Estudios\nETSII — UPM`;
+      const fname = cartaFilename(it);
+      const subs = {
+        '{tratamiento}':       p.tratamiento,
+        '{nombre_profesor}':   p.nombre_pila||p.nombre,
+        '{nombre_asignatura}': it.asig.nombre_upm||'—',
+        '{nombre_alumno}':     name,
+        '{universidad_origen}': it.sol.personalData?.universidad_origen||'—',
+        '{titulacion_origen}':  it.sol.personalData?.titulacion_origen||'—',
+        '{nombre_fichero}':     fname,
+      };
+      const asunto = applyTmpl(tmplAsunto, subs) ||
+        `Solicitud de informe — ${it.asig.codigo_upm} ${it.asig.nombre_upm} — ${name}`;
+      const cuerpo = applyTmpl(tmplCuerpo, subs) ||
+        `${p.tratamiento} ${p.nombre_pila||p.nombre},\n\nLe escribimos desde la Subcomisión de Reconocimiento de Estudios de la ETSII (UPM) para solicitarle informe sobre el reconocimiento de la asignatura ${it.asig.nombre_upm} (cód. ${it.asig.codigo_upm||'—'}) para el/la alumno/a ${name}, que solicita reconocimiento de estudios parciales cursados en ${it.sol.personalData?.universidad_origen||'—'} (${it.sol.personalData?.titulacion_origen||'—'}).\n\nLe adjuntamos la documentación en el fichero ${fname}.\n\nQueda a su disposición para cualquier consulta.\n\nSubcomisión de Reconocimiento de Estudios\nETSII — UPM`;
       if (i === 0) window.location.href = buildMailto(asunto, cuerpo);
-      // For subsequent ones open in new tab with slight delay (browser may block, but we try)
       else setTimeout(() => window.open(buildMailto(asunto, cuerpo)), i * 800);
     }
   }
@@ -2683,48 +2705,74 @@ function toggleInformeMotivo(btn, motivoEncoded) {
   btn.textContent = isHidden ? 'Ocultar' : 'Ver motivo';
 }
 
+// ── Parsea el nombre del fichero de informe de profesor ──────────────────
+// Formato: {CODIGO_UPM}_{Nombre_Asig}_{Ponente}_{APELLIDOS_ALUMNO}[-N].pdf
+// Devuelve { codigoUpm, apellidosHint } o {} si no reconoce el patrón
+function parseInformeFilename(filename) {
+  const base = filename.replace(/\.pdf$/i,'').replace(/\s*\(\d+\)\s*$/, '').replace(/-\d+$/, '');
+  const parts = base.split('_');
+  if (!parts.length) return {};
+
+  // Primer segmento = código UPM (solo dígitos)
+  const codigoUpm = /^\d{5,8}$/.test(parts[0]) ? parts[0] : null;
+  if (!codigoUpm) return {};
+
+  // Segmentos en MAYÚSCULAS completas al final = apellidos alumno
+  const apellidoParts = [];
+  for (let i = parts.length - 1; i > 0; i--) {
+    const clean = parts[i].replace(/[^A-Za-zÀ-ÿ]/g,'');
+    if (clean && clean === clean.toUpperCase() && clean.length > 1) {
+      apellidoParts.unshift(parts[i]);
+    } else break;
+  }
+  const apellidosHint = apellidoParts.join(' ').replace(/_/g,' ') || null;
+
+  return { codigoUpm, apellidosHint };
+}
+
 async function handleInformeFile(file) {
   if (!file) return;
   const procEl = document.getElementById('informe-proc');
   const errEl  = document.getElementById('informe-err');
-  procEl.innerHTML = '<div class="spin"></div><div class="proc-title">Analizando informe…</div><div class="proc-detail">Extrayendo texto</div>';
+  procEl.innerHTML = '<div class="spin"></div><div class="proc-title">Analizando informe…</div><div class="proc-detail">Extrayendo texto del PDF</div>';
   procEl.classList.add('on');
   errEl.classList.remove('on');
 
   try {
     let text = '';
-    let imageData = null;
+    let imagePages = []; // array of base64 strings, one per page rendered
     const name = file.name.toLowerCase();
 
     if (file.type === 'application/pdf' || name.endsWith('.pdf')) {
       const ab  = await file.arrayBuffer();
       const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(ab) }).promise;
-      for (let i = 1; i <= Math.min(pdf.numPages, 5); i++) {
-        const p  = await pdf.getPage(i);
-        const tc = await p.getTextContent();
-        text += tc.items.map(t=>t.str).join(' ') + '\n';
+      // Extract text from all pages (informe is typically p.2)
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const pg = await pdf.getPage(i);
+        const tc = await pg.getTextContent();
+        text += tc.items.map(t => t.str).join(' ') + '\n';
       }
+      // If text is sparse (scanned signature-heavy doc), render key pages as images
       if (!isTextLegible(text)) {
-        // PDF scan — render page as image
-        const page     = await pdf.getPage(1);
-        const viewport = page.getViewport({ scale: 1.5 });
-        const canvas   = document.createElement('canvas');
-        canvas.width   = viewport.width; canvas.height = viewport.height;
-        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-        imageData = canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+        procEl.querySelector('.proc-detail').textContent = 'PDF escaneado — renderizando páginas…';
+        for (let i = 1; i <= Math.min(pdf.numPages, 3); i++) {
+          const pg       = await pdf.getPage(i);
+          const viewport = pg.getViewport({ scale: 1.5 });
+          const canvas   = document.createElement('canvas');
+          canvas.width   = viewport.width; canvas.height = viewport.height;
+          await pg.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+          imagePages.push(canvas.toDataURL('image/jpeg', 0.85).split(',')[1]);
+        }
       }
     } else if (name.endsWith('.docx') || name.endsWith('.doc')) {
-      // Extract text from docx ZIP XML
-      const ab   = await file.arrayBuffer();
-      const arr  = new Uint8Array(ab);
-      // Try pako inflate as zip entry (simple text scan for XML content)
-      const str  = new TextDecoder('utf-8', { fatal: false }).decode(arr);
+      const ab  = await file.arrayBuffer();
+      const str = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(ab));
       const xmlMatch = str.match(/<w:t[^>]*>([^<]+)/g) || [];
       text = xmlMatch.map(m => m.replace(/<w:t[^>]*>/,'')).join(' ');
       if (!text.trim()) text = str.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().substring(0,4000);
     } else if (file.type.startsWith('image/')) {
-      const ab  = await file.arrayBuffer();
-      imageData = btoa(String.fromCharCode(...new Uint8Array(ab)));
+      const ab = await file.arrayBuffer();
+      imagePages.push(btoa(String.fromCharCode(...new Uint8Array(ab))));
     } else {
       text = await file.text();
     }
@@ -2734,57 +2782,134 @@ async function handleInformeFile(file) {
     const apiKey = S.apiKey || (await getConfig('apikey'));
     if (!apiKey) throw new Error('No hay clave API configurada. Configúrala en Administración.');
 
-    const content = [];
-    if (imageData) {
-      content.push({ type: 'image', source: { type: 'base64', media_type: file.type.startsWith('image/') ? file.type : 'image/jpeg', data: imageData } });
-    }
-    content.push({ type: 'text', text:
-      `Analiza este informe de un profesor sobre reconocimiento de asignatura universitaria.\nDevuelve SOLO JSON sin markdown:\n{"decision":"favorable"|"desfavorable"|"duda","motivo":"...breve max 200 chars..."}\n\n${text.substring(0,3000)}`
-    });
+    // Parsear nombre del fichero para pistas de identificación
+    const fnHints = parseInformeFilename(file.name);
 
-    const raw   = await callClaude(content, { model: 'claude-haiku-4-5-20251001', maxTokens: 300 });
+    // Prompt específico para el formato exacto de la carta + anexo de la ETSII
+    const promptText = `Eres un asistente que analiza informes de reconocimiento de créditos de la ETSII-UPM.
+El documento tiene DOS partes:
+- Página 1: carta de solicitud de informe al profesor (generada por la ETSII)
+- Página 2: ANEXO que el profesor devuelve firmado, con una tabla que incluye la columna "INFORME FAVORABLE Si / No" y una sección "MOTIVACIÓN / ACLARACIONES"
+
+Tu tarea: extraer del ANEXO:
+1. La decisión del profesor en la columna "INFORME FAVORABLE Si / No" (busca "Sí", "Si", "SÍ", "SI" = favorable; "No", "NO" = desfavorable; celda vacía o ilegible = duda)
+2. El texto de la sección "MOTIVACIÓN / ACLARACIONES" (max 400 chars)
+3. El nombre del solicitante (línea "Solicitante:")
+4. El DNI/NIE (línea "Documento de Identidad:")
+5. El código de asignatura UPM (número en la columna de asignaturas de destino, ej: 55000068)
+
+Devuelve SOLO JSON sin markdown:
+{"decision":"favorable"|"desfavorable"|"duda","motivo":"...","solicitante":"...","dni":"...","codigo_asignatura":"..."}
+
+Texto del documento:
+${text.substring(0, 4000)}`;
+
+    const content = [];
+    // Add rendered pages as images if available (for scanned docs)
+    imagePages.forEach(imgB64 => {
+      content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: imgB64 } });
+    });
+    content.push({ type: 'text', text: promptText });
+
+    const raw   = await callClaude(content, { model: 'claude-haiku-4-5-20251001', maxTokens: 400 });
     const clean = raw.replace(/```json\n?|```/g,'').trim();
     let parsed;
-    try { parsed = JSON.parse(clean); } catch { parsed = { decision: 'duda', motivo: raw.substring(0,200) }; }
+    try { parsed = JSON.parse(clean); }
+    catch { parsed = { decision: 'duda', motivo: raw.substring(0, 200), solicitante: '', dni: '', codigo_asignatura: '' }; }
+
+    // Merge filename hints into parsed result
+    if (!parsed.codigo_asignatura && fnHints.codigoUpm) parsed.codigo_asignatura = fnHints.codigoUpm;
+    if (!parsed.solicitante && fnHints.apellidosHint) parsed.solicitante = fnHints.apellidosHint;
 
     procEl.classList.remove('on');
-    // Show assignment modal
-    openInformeAsignModal(file.name, parsed.decision, parsed.motivo);
+    openInformeAsignModal(file.name, parsed);
 
   } catch(e) {
     procEl.classList.remove('on');
-    errEl.textContent = 'Error: ' + (e.message||String(e));
+    errEl.textContent = 'Error: ' + (e.message || String(e));
     errEl.classList.add('on');
   }
 }
 
-async function openInformeAsignModal(filename, decision, motivo) {
+async function openInformeAsignModal(filename, parsed) {
+  // parsed = { decision, motivo, solicitante, dni, codigo_asignatura }
+  const { decision, motivo, solicitante, dni, codigo_asignatura } = parsed;
   const solicitudes = await getAllSolicitudes();
   const modal = document.getElementById('modal-letter');
 
   const decisionPill = decision === 'favorable'
-    ? '<span class="estado-pill ep-favorable">Favorable</span>'
+    ? '<span class="estado-pill ep-favorable">✓ Favorable</span>'
     : decision === 'desfavorable'
-    ? '<span class="estado-pill ep-desfavorable">Desfavorable</span>'
-    : '<span class="estado-pill ep-duda">En duda</span>';
+    ? '<span class="estado-pill ep-desfavorable">✗ Desfavorable</span>'
+    : '<span class="estado-pill ep-duda">⚠ En duda — revisa manualmente</span>';
 
+  // ── Auto-match solicitud ──────────────────────────────────────────────────
+  // Priority: 1) DNI exacto  2) apellidos por norma()  3) sin match
+  let autoSolId = null;
+  if (dni) {
+    const byDni = solicitudes.find(s => (s.personalData?.pasaporte_nie_dni||'').trim() === dni.trim());
+    if (byDni) autoSolId = byDni.id;
+  }
+  if (!autoSolId && solicitante) {
+    const solNorm = norm(solicitante);
+    const byName  = solicitudes.find(s => {
+      const n = norm(`${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`);
+      return n.includes(solNorm) || solNorm.includes(n.split(' ')[0]);
+    });
+    if (byName) autoSolId = byName.id;
+  }
+
+  // ── Auto-match asignatura ─────────────────────────────────────────────────
+  let autoAsigIdx = null;
+  if (autoSolId && codigo_asignatura) {
+    const sol = solicitudes.find(s => s.id === autoSolId);
+    const idx = (sol?.asignaturas||[]).findIndex(a =>
+      String(a.codigo_upm||'').trim() === String(codigo_asignatura).trim()
+    );
+    if (idx >= 0) autoAsigIdx = idx;
+  }
+
+  const autoMatch = autoSolId !== null && autoAsigIdx !== null;
+  const autoSol   = autoSolId ? solicitudes.find(s => s.id === autoSolId) : null;
+  const autoAsig  = autoSol && autoAsigIdx !== null ? (autoSol.asignaturas||[])[autoAsigIdx] : null;
+
+  // ── Build select options ──────────────────────────────────────────────────
   const solOptions = solicitudes.map(s => {
-    const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
-    return `<option value="${s.id}">${name} (${s.personalData?.pasaporte_nie_dni||'—'})</option>`;
+    const sname = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+    return `<option value="${s.id}"${s.id===autoSolId?' selected':''}>${sname} (${s.personalData?.pasaporte_nie_dni||'—'})</option>`;
   }).join('');
 
-  modal.innerHTML = `<div class="modal">
+  const asigOptions = autoSol ? (autoSol.asignaturas||[]).map((a,i) =>
+    `<option value="${i}"${i===autoAsigIdx?' selected':''}>${a.codigo_upm||'?'} — ${a.nombre_upm||'?'} [${a.estado_asig||'?'}]</option>`
+  ).join('') : '<option value="">— Primero selecciona alumno —</option>';
+
+  const autoInfo = autoMatch
+    ? `<div style="background:rgba(74,222,128,.08);border:1px solid var(--green);border-radius:6px;padding:8px 12px;font-size:12px;color:var(--green);margin-bottom:12px">
+        ✓ Auto-identificado: <strong>${autoSol ? `${autoSol.personalData?.apellidos||''} ${autoSol.personalData?.nombre||''}`.trim() : ''}</strong>
+        — asignatura <strong>${autoAsig?.codigo_upm} ${autoAsig?.nombre_upm}</strong>
+       </div>`
+    : `<div style="background:rgba(251,191,36,.08);border:1px solid var(--amber);border-radius:6px;padding:8px 12px;font-size:12px;color:var(--amber);margin-bottom:12px">
+        ⚠ No se pudo identificar automáticamente. Selecciona manualmente.${solicitante?` (Nombre detectado: "${solicitante}")`:''}${codigo_asignatura?` (Código: ${codigo_asignatura})`:''}
+       </div>`;
+
+  const motDecoded = motivo || 'Sin motivación registrada.';
+
+  modal.innerHTML = `<div class="modal" style="max-width:620px">
     <div class="modal-head">
-      <h2>Asignar informe recibido</h2>
+      <h2>Informe recibido</h2>
       <button class="modal-close" onclick="document.getElementById('modal-letter').classList.remove('on')">✕</button>
     </div>
-    <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:12px;margin-bottom:14px">
-      <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-        <span style="font-size:12px;color:var(--tx2)">${filename}</span>
+
+    <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:12px;margin-bottom:12px">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;flex-wrap:wrap">
+        <span style="font-size:11px;color:var(--tx3);word-break:break-all">${filename}</span>
         ${decisionPill}
       </div>
-      <div style="font-size:12px;color:var(--tx2);font-style:italic">${motivo||'Sin motivo detectado.'}</div>
+      <div style="font-size:12px;color:var(--tx1);font-style:italic;max-height:80px;overflow-y:auto">"${motDecoded}"</div>
     </div>
+
+    ${autoInfo}
+
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px">
       <div>
         <label class="form-label">Solicitud (alumno)</label>
@@ -2796,17 +2921,26 @@ async function openInformeAsignModal(filename, decision, motivo) {
       <div>
         <label class="form-label">Asignatura</label>
         <select class="form-input" id="inf-asig-sel">
-          <option value="">— Primero selecciona alumno —</option>
+          ${asigOptions}
         </select>
       </div>
     </div>
+    <div style="margin-bottom:14px">
+      <label class="form-label">Corrección de decisión (si Claude se equivocó)</label>
+      <select class="form-input" id="inf-dec-sel" style="width:200px">
+        <option value="favorable"${decision==='favorable'?' selected':''}>✓ Favorable</option>
+        <option value="desfavorable"${decision==='desfavorable'?' selected':''}>✗ Desfavorable</option>
+        <option value="duda"${decision==='duda'?' selected':''}>⚠ En duda</option>
+      </select>
+    </div>
     <div style="display:flex;gap:8px">
-      <button class="btn btn-primary" onclick="confirmarInformeAsign('${encodeURIComponent(filename)}','${decision}','${encodeURIComponent(motivo||'')}')">Guardar informe</button>
+      <button class="btn btn-primary" onclick="confirmarInformeAsign('${encodeURIComponent(filename)}','${encodeURIComponent(motDecoded)}')">
+        Guardar informe
+      </button>
       <button class="btn btn-secondary" onclick="document.getElementById('modal-letter').classList.remove('on')">Cancelar</button>
     </div>
   </div>`;
   modal.classList.add('on');
-  // Store solicitudes for the dropdown helper
   modal._infSolicitudes = solicitudes;
 }
 
@@ -2823,9 +2957,10 @@ function updateInformeAsigSelect() {
   ).join('');
 }
 
-async function confirmarInformeAsign(filenameEnc, decision, motivoEnc) {
-  const solId  = parseInt(document.getElementById('inf-sol-sel')?.value);
+async function confirmarInformeAsign(filenameEnc, motivoEnc) {
+  const solId   = parseInt(document.getElementById('inf-sol-sel')?.value);
   const asigIdx = parseInt(document.getElementById('inf-asig-sel')?.value);
+  const decision = document.getElementById('inf-dec-sel')?.value || 'duda';
   if (!solId || isNaN(asigIdx)) return alert('Selecciona alumno y asignatura.');
 
   const filename = decodeURIComponent(filenameEnc);
@@ -2833,16 +2968,24 @@ async function confirmarInformeAsign(filenameEnc, decision, motivoEnc) {
   const s        = await dbGet('solicitudes', solId);
   if (!s) return;
 
+  const newEstado = decision === 'favorable' ? 'favorable'
+                  : decision === 'desfavorable' ? 'desfavorable'
+                  : 'en_duda';
+
   const newAsig = (s.asignaturas||[]).map((a, i) => {
     if (i !== asigIdx) return a;
-    const newEstado = decision === 'favorable' ? 'favorable'
-                    : decision === 'desfavorable' ? 'desfavorable'
-                    : 'en_duda';
-    return { ...a, estado_asig: newEstado, resolucion: decision,
-             _informe: { filename, decision, motivo, fecha: new Date().toISOString() } };
+    return { ...a,
+      estado_asig: newEstado,
+      resolucion:  decision,
+      _informe: { filename, decision, motivo, fecha: new Date().toISOString() },
+    };
   });
 
-  await updateSolicitud(solId, { asignaturas: newAsig, clasificacion: autoClassify(newAsig), estado: autoClassify(newAsig) });
+  await updateSolicitud(solId, {
+    asignaturas:   newAsig,
+    clasificacion: autoClassify(newAsig),
+    estado:        autoClassify(newAsig),
+  });
   document.getElementById('modal-letter').classList.remove('on');
   renderInformes();
 }
