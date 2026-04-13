@@ -552,64 +552,94 @@ function updateSeedUI() {
 }
 
 async function loadSeedIfNeeded() {
-  // Comprobar si ya hay caché en IndexedDB
-  const cachedIQ = await dbGet('precedentes_cache', '05IQ');
-  const cachedPlansIQ = await dbGet('planes_cache', '05IQ');
-
-  if (cachedIQ && cachedPlansIQ) {
-    // Arranque rápido — cargar desde IndexedDB
-    const [iq, ir, ti] = await Promise.all([
-      dbGet('precedentes_cache', '05IQ'),
-      dbGet('precedentes_cache', '05IR'),
-      dbGet('precedentes_cache', '05TI'),
-    ]);
-    S.precedentes = [
-      ...(iq?.data || []).map(r => ({...r, _grado:'05IQ'})),
-      ...(ir?.data || []).map(r => ({...r, _grado:'05IR'})),
-      ...(ti?.data || []).map(r => ({...r, _grado:'05TI'})),
-    ];
-    const [pIQ, pIR, pTI] = await Promise.all([
-      dbGet('planes_cache', '05IQ'),
-      dbGet('planes_cache', '05IR'),
-      dbGet('planes_cache', '05TI'),
-    ]);
-    S.excelData = [pIQ?.data || null, pIR?.data || null, pTI?.data || null];
-    S.seedLoaded = true;
-    updateSeedUI();
-    return;
-  }
-
-  // Primera vez: descomprimir y cachear
-  setSeedStatus('Cargando precedentes históricos…');
+  // TODO completo en try/catch para que cualquier fallo sea visible en la UI
   try {
-    // PREC_PDF_IQ contiene todos los grados comprimidos en un único blob
+    setSeedStatus('Comprobando caché…');
+
+    // Comprobar si ya hay caché en IndexedDB
+    let cachedIQ, cachedPlansIQ;
+    try {
+      cachedIQ     = await dbGet('precedentes_cache', '05IQ');
+      cachedPlansIQ = await dbGet('planes_cache', '05IQ');
+    } catch(dbErr) {
+      console.warn('IndexedDB no disponible, cargando solo en memoria:', dbErr);
+      // Continuar sin caché — cargar igualmente desde recon-data.js
+      cachedIQ = null;
+      cachedPlansIQ = null;
+    }
+
+    if (cachedIQ && cachedPlansIQ) {
+      // Arranque rápido — cargar desde IndexedDB
+      setSeedStatus('Cargando desde caché…');
+      let iq, ir, ti, pIQ, pIR, pTI;
+      try {
+        [iq, ir, ti]   = await Promise.all([
+          dbGet('precedentes_cache', '05IQ'),
+          dbGet('precedentes_cache', '05IR'),
+          dbGet('precedentes_cache', '05TI'),
+        ]);
+        [pIQ, pIR, pTI] = await Promise.all([
+          dbGet('planes_cache', '05IQ'),
+          dbGet('planes_cache', '05IR'),
+          dbGet('planes_cache', '05TI'),
+        ]);
+      } catch(dbErr) {
+        console.warn('Error leyendo caché, recargando desde datos originales:', dbErr);
+        cachedIQ = null; // forzar recarga
+      }
+
+      if (cachedIQ) {
+        S.precedentes = [
+          ...(iq?.data  || []).map(r => ({...r, _grado:'05IQ'})),
+          ...(ir?.data  || []).map(r => ({...r, _grado:'05IR'})),
+          ...(ti?.data  || []).map(r => ({...r, _grado:'05TI'})),
+        ];
+        S.excelData = [pIQ?.data || null, pIR?.data || null, pTI?.data || null];
+        S.seedLoaded = true;
+        setSeedStatus('');
+        updateSeedUI();
+        return;
+      }
+    }
+
+    // Primera vez (o caché no disponible): descomprimir desde recon-data.js
+    setSeedStatus('Cargando precedentes históricos…');
+
+    if (typeof PREC_PDF_IQ === 'undefined') {
+      throw new Error('recon-data.js no está cargado. Asegúrate de que el archivo existe junto a Recon.html.');
+    }
+
     const prec = decompress(PREC_PDF_IQ);
+    console.log('Precedentes grados:', Object.keys(prec));
     for (const [grado, recs] of Object.entries(prec)) {
-      await dbPut('precedentes_cache', { key: grado, data: recs });
       recs.forEach(r => { S.precedentes.push({...r, _grado: grado}); });
+      try { await dbPut('precedentes_cache', { key: grado, data: recs }); } catch(_) {}
     }
 
     setSeedStatus('Cargando planes de estudio…');
-    // EXCEL_IQ_B64 contiene todos los grados comprimidos en un único blob
+
+    if (typeof EXCEL_IQ_B64 === 'undefined') {
+      throw new Error('EXCEL_IQ_B64 no está definido en recon-data.js.');
+    }
+
     const exc = decompress(EXCEL_IQ_B64);
+    console.log('Planes grados:', Object.keys(exc));
     const gradoOrder = ['05IQ','05IR','05TI'];
     for (const [grado, rows] of Object.entries(exc)) {
-      await dbPut('planes_cache', { key: grado, data: rows });
       const idx = gradoOrder.indexOf(grado);
       if (idx >= 0) S.excelData[idx] = rows;
+      try { await dbPut('planes_cache', { key: grado, data: rows }); } catch(_) {}
     }
 
     S.seedLoaded = true;
     setSeedStatus('');
     updateSeedUI();
+    console.log(`Seed cargado: ${S.precedentes.length} precedentes`);
+
   } catch(err) {
     const msg = 'Error cargando datos: ' + (err.message || String(err));
     setSeedStatus(msg, true);
     console.error('Seed load error:', err);
-    // Fallback: mostrar alerta si el elemento aún no existe en el DOM
-    if (!document.getElementById('seed-status')) {
-      setTimeout(() => alert('Error al cargar datos internos:\n' + msg), 100);
-    }
   }
 }
 
