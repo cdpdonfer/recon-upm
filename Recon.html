@@ -1405,6 +1405,7 @@ async function openAsignarConvocatoria(solicitudId) {
   if (!s) return;
   const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
   const modal = document.getElementById('modal-letter');
+  const opts = convocatorias.map(c=>`<option value="${c.id}"${s.convocatoria_id===c.id?' selected':''}>${c.nombre}${c.curso_academico?' ('+c.curso_academico+')':''}</option>`).join('');
   modal.innerHTML = `<div class="modal">
     <div class="modal-head">
       <h2>Asignar convocatoria — ${name}</h2>
@@ -1413,14 +1414,49 @@ async function openAsignarConvocatoria(solicitudId) {
     <p style="color:var(--tx2);font-size:13px;margin-bottom:12px">Selecciona la convocatoria a la que pertenece esta solicitud:</p>
     <select class="form-input" id="conv-assign-sel" style="margin-bottom:14px">
       <option value="">— Sin convocatoria —</option>
-      ${convocatorias.map(c=>`<option value="${c.id}"${s.convocatoria_id===c.id?' selected':''}>${c.nombre} (${formatDate(c.fecha)})</option>`).join('')}
+      ${opts}
     </select>
-    <div style="display:flex;gap:8px">
+    <div style="display:flex;gap:8px;margin-bottom:16px">
       <button class="btn btn-primary" onclick="confirmAsignarConvocatoria(${solicitudId})">Guardar</button>
       <button class="btn btn-secondary" onclick="document.getElementById('modal-letter').classList.remove('on')">Cancelar</button>
+      <button class="btn btn-secondary btn-sm" onclick="document.getElementById('quick-conv-form').style.display=document.getElementById('quick-conv-form').style.display==='none'?'block':'none'" style="margin-left:auto">+ Nueva convocatoria</button>
+    </div>
+    <div id="quick-conv-form" style="display:none;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:14px">
+      <p style="font-size:12px;font-weight:600;color:var(--accent);margin-bottom:10px;text-transform:uppercase;letter-spacing:.05em">Nueva convocatoria</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+        <div>
+          <label class="form-label">Nombre</label>
+          <input class="form-input" id="qc-nombre" placeholder="Ej: Extranjeros">
+        </div>
+        <div>
+          <label class="form-label">Curso académico</label>
+          <input class="form-input" id="qc-curso" value="2026-27">
+        </div>
+        <div>
+          <label class="form-label">Fecha</label>
+          <input class="form-input" type="date" id="qc-fecha">
+        </div>
+        <div>
+          <label class="form-label">Nº Acta</label>
+          <input class="form-input" id="qc-acta" placeholder="Ej: 42">
+        </div>
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="quickCrearYAsignar(${solicitudId})">Crear y seleccionar</button>
     </div>
   </div>`;
   modal.classList.add('on');
+}
+
+async function quickCrearYAsignar(solicitudId) {
+  const nombre = document.getElementById('qc-nombre')?.value?.trim();
+  const curso  = document.getElementById('qc-curso')?.value?.trim() || '2026-27';
+  const fecha  = document.getElementById('qc-fecha')?.value;
+  const acta   = document.getElementById('qc-acta')?.value?.trim();
+  if (!nombre) return alert('Introduce un nombre para la convocatoria.');
+  const newId = await addConvocatoria({ nombre, curso_academico: curso, fecha, numero_acta: acta, numero_sesion: acta, estado: 'borrador' });
+  document.getElementById('modal-letter').classList.remove('on');
+  await updateSolicitud(solicitudId, { convocatoria_id: newId });
+  renderSolicitudes();
 }
 
 async function confirmAsignarConvocatoria(solicitudId) {
@@ -1604,10 +1640,14 @@ async function renderConvocatorias() {
 
     <div class="card" id="nueva-conv-form" style="display:none">
       <div class="card-header"><h2>Nueva convocatoria</h2></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px">
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:10px;margin-bottom:12px">
         <div>
           <label class="form-label">Nombre</label>
-          <input class="form-input" id="nc-nombre" placeholder="Ej: Junio 2025">
+          <input class="form-input" id="nc-nombre" placeholder="Ej: Extranjeros">
+        </div>
+        <div>
+          <label class="form-label">Curso académico</label>
+          <input class="form-input" id="nc-curso" placeholder="Ej: 2026-27" value="2026-27">
         </div>
         <div>
           <label class="form-label">Fecha</label>
@@ -1631,7 +1671,7 @@ async function renderConvocatorias() {
   } else {
     html += `<div class="table-wrap"><table>
       <thead><tr>
-        <th>Nombre</th><th>Fecha</th><th>Nº Alumnos</th><th>Estado</th><th>Acciones</th>
+        <th>Nombre</th><th>Curso</th><th>Fecha</th><th>Nº Alumnos</th><th>Estado</th><th>Acciones</th>
       </tr></thead><tbody>`;
     convocatorias
       .sort((a,b) => new Date(b.fecha||b.created_at) - new Date(a.fecha||a.created_at))
@@ -1642,6 +1682,7 @@ async function renderConvocatorias() {
           : '<span class="badge b-amber">Borrador</span>';
         html += `<tr>
           <td><strong>${c.nombre||'—'}</strong></td>
+          <td style="color:var(--tx3);font-size:12px">${c.curso_academico||'—'}</td>
           <td>${formatDate(c.fecha)||'—'}</td>
           <td style="text-align:center">${nAlumnos}</td>
           <td>${estadoBadge}</td>
@@ -1667,10 +1708,11 @@ function toggleNuevaConvForm() {
 
 async function crearConvocatoria() {
   const nombre = document.getElementById('nc-nombre')?.value?.trim();
+  const curso  = document.getElementById('nc-curso')?.value?.trim() || '2026-27';
   const fecha  = document.getElementById('nc-fecha')?.value;
   const acta   = document.getElementById('nc-acta')?.value?.trim();
   if (!nombre) return alert('Introduce un nombre para la convocatoria.');
-  await addConvocatoria({ nombre, fecha, numero_acta: acta, numero_sesion: acta, estado: 'borrador' });
+  await addConvocatoria({ nombre, curso_academico: curso, fecha, numero_acta: acta, numero_sesion: acta, estado: 'borrador' });
   renderConvocatorias();
 }
 
@@ -2563,6 +2605,14 @@ async function init() {
 
   // Cargar seed DESPUÉS de que el DOM esté listo para mostrar progreso
   await loadSeedIfNeeded();
+
+  // Seed 3 convocatorias por defecto si no existe ninguna
+  const convs = await getAllConvocatorias();
+  if (!convs.length) {
+    for (const nombre of ['Extranjeros', 'Traslado', 'Ampliación']) {
+      await addConvocatoria({ nombre, curso_academico: '2026-27', estado: 'borrador' });
+    }
+  }
 
   // Ofrecer importar backup si la BD está vacía
   const sols = await getAllSolicitudes();
