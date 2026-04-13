@@ -1504,19 +1504,97 @@ async function openSolicitudDetail(id) {
   const estadoOpts = ['automatico','pendiente','favorable','desfavorable','manual','en_duda','comision']
     .map(e=>`<option value="${e}">${e}</option>`).join('');
 
-  const asigRows = (s.asignaturas||[]).map((a,i)=>`<tr>
-    <td style="color:var(--tx3)">${i+1}</td>
-    <td><span class="code">${a.codigo_upm||'—'}</span></td>
-    <td>${a.nombre_upm||'—'}</td>
-    <td>
-      <select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px">
-        ${estadoOpts.replace(`value="${a.estado_asig||'pendiente'}"`,`value="${a.estado_asig||'pendiente'}" selected`)}
-      </select>
-    </td>
-    <td><input class="form-input" data-asig="${i}" data-field="resolucion"
-               value="${String(a.resolucion||'').replace(/"/g,'&quot;')}" style="font-size:11px;padding:3px 6px"></td>
-    <td style="font-size:11px;color:var(--tx3)">${(a._precMatches||[]).map(p=>`Nº${p.numero}`).slice(0,3).join(', ')||'—'}</td>
-  </tr>`).join('');
+  // ── Cálculo de nota media ponderada (solo ECTS, titulaciones españolas) ──
+  // Detecta si es titulación española mirando el país de origen
+  const esEspanola = ['españa','spain','es'].some(x => (s.personalData?.pais_origen||'').toLowerCase().includes(x));
+  function calcNotaMedia(origs) {
+    const validos = (origs||[]).filter(o => o.nombre_orig && parseFloat(o.nota) > 0 && parseFloat(o.creditos) > 0);
+    if (!validos.length) return null;
+    const totalCr  = validos.reduce((sum,o) => sum + parseFloat(o.creditos), 0);
+    const totalPts = validos.reduce((sum,o) => sum + parseFloat(o.nota) * parseFloat(o.creditos), 0);
+    return totalCr > 0 ? (totalPts / totalCr).toFixed(2) : null;
+  }
+
+  // ── Color de fila por estado ──────────────────────────────────────────────
+  const rowBg = { automatico:'rgba(74,222,128,.07)', favorable:'rgba(74,222,128,.07)',
+    desfavorable:'rgba(248,113,113,.08)', en_duda:'rgba(251,191,36,.08)',
+    pendiente:'', manual:'rgba(56,189,248,.07)', comision:'' };
+
+  // ── Render función (reutilizable para ordenar) ────────────────────────────
+  function renderAsigRows(asigs, sortKey, sortDir) {
+    const sorted = [...asigs.map((a,i)=>({...a,_origIdx:i}))].sort((a,b) => {
+      let va, vb;
+      if (sortKey==='codigo')   { va=a.codigo_upm||''; vb=b.codigo_upm||''; }
+      else if (sortKey==='nombre') { va=a.nombre_upm||''; vb=b.nombre_upm||''; }
+      else if (sortKey==='estado') { va=a.estado_asig||''; vb=b.estado_asig||''; }
+      else if (sortKey==='ponente'){ va=a.ponente_pie||''; vb=b.ponente_pie||''; }
+      else if (sortKey==='nota') {
+        va = parseFloat(calcNotaMedia(a.origen)||0); vb = parseFloat(calcNotaMedia(b.origen)||0);
+        return sortDir==='asc' ? va-vb : vb-va;
+      }
+      else { return 0; }
+      return sortDir==='asc' ? va.localeCompare(vb,'es') : vb.localeCompare(va,'es');
+    });
+
+    return sorted.map(a => {
+      const i    = a._origIdx;
+      const est  = a.estado_asig || 'pendiente';
+      const bg   = rowBg[est] || '';
+      const origs = (a.origen||[]).filter(o => o.nombre_orig);
+      const notaMedia = (esEspanola && origs.length > 1) ? calcNotaMedia(origs) : null;
+
+      // Fila de asignaturas de origen expandidas
+      const origDetalles = origs.map((o,oi) => {
+        const nota = o.nota ? `<span style="font-weight:600;color:${parseFloat(o.nota)>=5?'var(--green)':'var(--red)'}">${o.nota}</span>` : '—';
+        return `<tr style="background:var(--bg);font-size:11px" id="orig-row-${id}-${i}-${oi}">
+          <td colspan="2" style="padding:4px 8px 4px 32px;color:var(--tx3)">${oi+1}) ${o.codigo_orig?`<span class="code" style="font-size:10px">${o.codigo_orig}</span> `:''}${o.nombre_orig}</td>
+          <td style="text-align:center">${nota}</td>
+          <td style="text-align:center;color:var(--tx2)">${o.creditos||'—'} cr</td>
+          <td style="color:var(--tx3)">${o.anio||'—'}</td>
+          <td colspan="3"></td>
+        </tr>`;
+      }).join('');
+
+      const notaBadge = notaMedia
+        ? `<span style="font-size:10px;background:var(--surface2);padding:1px 6px;border-radius:10px;margin-left:4px;color:${parseFloat(notaMedia)>=5?'var(--green)':'var(--red)'}">∑${notaMedia}</span>`
+        : '';
+
+      const hasOrig = origs.length > 0;
+      const expandBtn = hasOrig
+        ? `<button onclick="toggleOrigRow(${id},${i},${origs.length})" id="orig-btn-${id}-${i}"
+             style="background:none;border:none;cursor:pointer;color:var(--tx3);font-size:11px;padding:2px 4px" title="Mostrar asignaturas de origen">▶</button>`
+        : '';
+
+      return `<tr style="background:${bg}" id="asig-row-${id}-${i}">
+        <td style="color:var(--tx3);white-space:nowrap">${expandBtn}${i+1}</td>
+        <td><span class="code" style="font-size:11px">${a.codigo_upm||'—'}</span></td>
+        <td style="min-width:180px">
+          <span style="font-size:12px">${a.nombre_upm||'—'}</span>
+          ${notaBadge}
+          ${a.ponente_pie?`<div style="font-size:10px;color:var(--tx3);margin-top:1px">${a.ponente_pie}${a.nombre_depto?` · ${a.nombre_depto}`:''}</div>`:''}
+        </td>
+        <td>
+          <select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px;background:${bg||'var(--surface)'}"
+                  onchange="this.closest('tr').style.background=({'automatico':'rgba(74,222,128,.07)','favorable':'rgba(74,222,128,.07)','desfavorable':'rgba(248,113,113,.08)','en_duda':'rgba(251,191,36,.08)','manual':'rgba(56,189,248,.07)'}[this.value]||'')">
+            ${estadoOpts.replace(`value="${est}"`,`value="${est}" selected`)}
+          </select>
+        </td>
+        <td><input class="form-input" data-asig="${i}" data-field="resolucion"
+                   value="${String(a.resolucion||'').replace(/"/g,'&quot;')}" style="font-size:11px;padding:3px 6px;min-width:90px"></td>
+        <td style="font-size:11px;color:var(--tx2)">${a.creditos_upm||'—'}</td>
+        <td style="font-size:11px;color:var(--tx3)">${a.tipo||'—'}</td>
+        <td style="font-size:11px;color:var(--tx3)">${(a._precMatches||[]).map(p=>`Nº${p.numero}`).slice(0,3).join(', ')||'—'}</td>
+      </tr>
+      ${origDetalles}`;
+    }).join('');
+  }
+
+  // Estado inicial de ordenación
+  const asigRows = renderAsigRows(s.asignaturas||[], '', 'asc');
+
+  // Guardar asignaturas en window para el ordenador
+  window[`_asigs_${id}`] = s.asignaturas || [];
+  window[`_sortState_${id}`] = { key: '', dir: 'asc' };
 
   let html = `
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap">
@@ -1553,10 +1631,21 @@ async function openSolicitudDetail(id) {
         <span class="badge b-blue">${s.asignaturas?.length||0} total</span>
         <button class="btn btn-primary btn-sm" onclick="saveSolicitudDetail(${id})" style="margin-left:auto">Guardar cambios</button>
       </div>
+      <div style="font-size:11px;color:var(--tx3);margin-bottom:6px">
+        Haz clic en el encabezado para ordenar · ▶ para ver asignaturas de origen
+        ${esEspanola ? '· <span style="color:var(--green)">∑nota</span> = media ponderada por créditos ECTS' : ''}
+      </div>
       <div class="table-wrap">
-        <table id="asig-table-${id}"><thead><tr>
-          <th>#</th><th>Código UPM</th><th>Asignatura UPM</th><th>Estado</th><th>Resolución</th><th>Precedentes</th>
-        </tr></thead><tbody>
+        <table id="asig-table-${id}" style="font-size:12px"><thead><tr>
+          <th style="width:32px">#</th>
+          <th style="cursor:pointer" onclick="sortAsigTable(${id},'codigo')">Código UPM ↕</th>
+          <th style="cursor:pointer" onclick="sortAsigTable(${id},'nombre')">Asignatura UPM ↕</th>
+          <th style="cursor:pointer" onclick="sortAsigTable(${id},'estado')">Estado ↕</th>
+          <th>Resolución</th>
+          <th>Cr.UPM</th>
+          <th>Tipo</th>
+          <th style="cursor:pointer" onclick="sortAsigTable(${id},'ponente')">Precedentes / Ponente ↕</th>
+        </tr></thead><tbody id="asig-tbody-${id}">
           ${asigRows}
         </tbody></table>
       </div>
@@ -1602,6 +1691,91 @@ async function openSolicitudDetail(id) {
   }
 
   sec.innerHTML = html;
+}
+
+function sortAsigTable(id, key) {
+  const state = window[`_sortState_${id}`] || { key:'', dir:'asc' };
+  const dir   = state.key === key && state.dir === 'asc' ? 'desc' : 'asc';
+  window[`_sortState_${id}`] = { key, dir };
+  const asigs = window[`_asigs_${id}`] || [];
+  // Collect current edits before re-render
+  const tbody = document.getElementById(`asig-tbody-${id}`);
+  if (!tbody) return;
+  const updated = asigs.map((a, i) => {
+    const estEl = document.querySelector(`[data-asig="${i}"][data-field="estado_asig"]`);
+    const resEl = document.querySelector(`[data-asig="${i}"][data-field="resolucion"]`);
+    return { ...a,
+      estado_asig: estEl ? estEl.value : a.estado_asig,
+      resolucion:  resEl ? resEl.value : a.resolucion,
+    };
+  });
+  window[`_asigs_${id}`] = updated;
+  // Re-render rows inline (reuse renderAsigRows from closure — need to call openSolicitudDetail is overkill)
+  // Instead inject HTML directly
+  const esEspanola = ['españa','spain','es'].some(x => (document.querySelector('[data-pd="pais_origen"]')?.value||'').toLowerCase().includes(x));
+  const estadoOpts = ['automatico','pendiente','favorable','desfavorable','manual','en_duda','comision'].map(e=>`<option value="${e}">${e}</option>`).join('');
+  const rowBg = { automatico:'rgba(74,222,128,.07)', favorable:'rgba(74,222,128,.07)', desfavorable:'rgba(248,113,113,.08)', en_duda:'rgba(251,191,36,.08)', pendiente:'', manual:'rgba(56,189,248,.07)', comision:'' };
+  function calcNota(origs) {
+    const v = (origs||[]).filter(o=>o.nombre_orig&&parseFloat(o.nota)>0&&parseFloat(o.creditos)>0);
+    if (!v.length) return null;
+    const tc=v.reduce((s,o)=>s+parseFloat(o.creditos),0);
+    const tp=v.reduce((s,o)=>s+parseFloat(o.nota)*parseFloat(o.creditos),0);
+    return tc>0?(tp/tc).toFixed(2):null;
+  }
+  const sorted = [...updated.map((a,i)=>({...a,_origIdx:i}))].sort((a,b)=>{
+    let va,vb;
+    if (key==='codigo')    {va=a.codigo_upm||'';vb=b.codigo_upm||'';}
+    else if(key==='nombre'){va=a.nombre_upm||'';vb=b.nombre_upm||'';}
+    else if(key==='estado'){va=a.estado_asig||'';vb=b.estado_asig||'';}
+    else if(key==='ponente'){va=a.ponente_pie||'';vb=b.ponente_pie||'';}
+    else if(key==='nota')  {va=parseFloat(calcNota(a.origen)||0);vb=parseFloat(calcNota(b.origen)||0);return dir==='asc'?va-vb:vb-va;}
+    else return 0;
+    return dir==='asc'?va.localeCompare(vb,'es'):vb.localeCompare(va,'es');
+  });
+  tbody.innerHTML = sorted.map(a => {
+    const i=a._origIdx, est=a.estado_asig||'pendiente', bg=rowBg[est]||'';
+    const origs=(a.origen||[]).filter(o=>o.nombre_orig);
+    const nota=(esEspanola&&origs.length>1)?calcNota(origs):null;
+    const notaBadge=nota?`<span style="font-size:10px;background:var(--surface2);padding:1px 6px;border-radius:10px;margin-left:4px;color:${parseFloat(nota)>=5?'var(--green)':'var(--red)'}">∑${nota}</span>`:'';
+    const origDetalles=origs.map((o,oi)=>`<tr style="background:var(--bg);font-size:11px">
+      <td colspan="2" style="padding:4px 8px 4px 32px;color:var(--tx3)">${oi+1}) ${o.codigo_orig?`<span class="code" style="font-size:10px">${o.codigo_orig}</span> `:''}${o.nombre_orig}</td>
+      <td style="text-align:center">${o.nota?`<span style="font-weight:600;color:${parseFloat(o.nota)>=5?'var(--green)':'var(--red)'}">${o.nota}</span>`:'—'}</td>
+      <td style="text-align:center;color:var(--tx2)">${o.creditos||'—'} cr</td>
+      <td style="color:var(--tx3)">${o.anio||'—'}</td>
+      <td colspan="3"></td></tr>`).join('');
+    const expandBtn=origs.length?`<button onclick="toggleOrigRow(${id},${i},${origs.length})" id="orig-btn-${id}-${i}" style="background:none;border:none;cursor:pointer;color:var(--tx3);font-size:11px;padding:2px 4px">▶</button>`:'';
+    return `<tr style="background:${bg}" id="asig-row-${id}-${i}">
+      <td style="color:var(--tx3);white-space:nowrap">${expandBtn}${i+1}</td>
+      <td><span class="code" style="font-size:11px">${a.codigo_upm||'—'}</span></td>
+      <td style="min-width:180px"><span style="font-size:12px">${a.nombre_upm||'—'}</span>${notaBadge}${a.ponente_pie?`<div style="font-size:10px;color:var(--tx3)">${a.ponente_pie}${a.nombre_depto?' · '+a.nombre_depto:''}</div>`:''}</td>
+      <td><select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px;background:${bg||'var(--surface)'}" onchange="this.closest('tr').style.background=({'automatico':'rgba(74,222,128,.07)','favorable':'rgba(74,222,128,.07)','desfavorable':'rgba(248,113,113,.08)','en_duda':'rgba(251,191,36,.08)','manual':'rgba(56,189,248,.07)'}[this.value]||'')">${estadoOpts.replace(`value="${est}"`,`value="${est}" selected`)}</select></td>
+      <td><input class="form-input" data-asig="${i}" data-field="resolucion" value="${String(a.resolucion||'').replace(/"/g,'&quot;')}" style="font-size:11px;padding:3px 6px;min-width:90px"></td>
+      <td style="font-size:11px;color:var(--tx2)">${a.creditos_upm||'—'}</td>
+      <td style="font-size:11px;color:var(--tx3)">${a.tipo||'—'}</td>
+      <td style="font-size:11px;color:var(--tx3)">${(a._precMatches||[]).map(p=>`Nº${p.numero}`).slice(0,3).join(', ')||'—'}</td>
+    </tr>${origDetalles}`;
+  }).join('');
+}
+
+function toggleOrigRow(id, asigIdx, nOrigs) {
+  const btn = document.getElementById(`orig-btn-${id}-${asigIdx}`);
+  // Filas de origen están intercaladas en el tbody como <tr> normales sin id fijo
+  // Las buscamos por contenido: son las que siguen al tr principal con colspan
+  const mainRow = document.getElementById(`asig-row-${id}-${asigIdx}`);
+  if (!mainRow) return;
+  let visible = btn?.textContent.trim() === '▼';
+  // Toggle: mostrar u ocultar las N filas de origen que siguen al tr principal
+  let next = mainRow.nextElementSibling;
+  let count = 0;
+  while (next && count < nOrigs) {
+    // Son las filas con fondo var(--bg) y font-size:11px (no tienen id)
+    if (!next.id || next.id.startsWith('orig-row-')) {
+      next.style.display = visible ? 'none' : '';
+      count++;
+      next = next.nextElementSibling;
+    } else break;
+  }
+  if (btn) btn.textContent = visible ? '▶' : '▼';
 }
 
 async function saveSolicitudDetail(id) {
