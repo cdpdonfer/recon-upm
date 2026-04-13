@@ -10,114 +10,238 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
 <script src="recon-data.js"></script>
 <style>
-* { box-sizing: border-box; margin: 0; padding: 0; }
-body {
-  font-family: system-ui, -apple-system, sans-serif;
-  background: #f0ede8;
-  color: #1c1a17;
-  padding: 24px;
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+:root {
+  --bg:#0f172a; --surface:#1e293b; --s2:#263348; --border:#334155; --borderS:#475569;
+  --tx:#e2e8f0; --tx2:#94a3b8; --tx3:#64748b;
+  --blue:#38bdf8; --blueDark:#0284c7; --blueBg:rgba(56,189,248,.1);
+  --green:#4ade80; --greenBg:rgba(74,222,128,.1); --greenB:rgba(74,222,128,.3);
+  --amber:#fbbf24; --amberBg:rgba(251,191,36,.1); --amberB:rgba(251,191,36,.3);
+  --red:#f87171; --redBg:rgba(248,113,113,.1); --redB:rgba(248,113,113,.3);
+  --purple:#c084fc; --purpleBg:rgba(192,132,252,.1); --purpleB:rgba(192,132,252,.3);
+  --orange:#fb923c;
+  --r:8px; --rL:12px;
 }
-#test-panel {
-  max-width: 680px;
-  margin: 0 auto;
-  background: #faf9f7;
-  border: 1px solid #ddd9d2;
-  border-radius: 8px;
-  padding: 24px;
-}
-#test-panel h1 {
-  font-size: 1.1rem;
-  font-weight: 600;
-  margin-bottom: 4px;
-  color: #1c1a17;
-}
-#test-panel p.subtitle {
-  font-size: 0.8rem;
-  color: #9c9690;
-  margin-bottom: 20px;
-}
-.test-result {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 6px;
-  margin-bottom: 8px;
-  font-size: 0.875rem;
-  line-height: 1.4;
-}
-.test-result.pass {
-  background: #e8f5ed;
-  border: 1px solid #a8d9bc;
-  color: #1a5c38;
-}
-.test-result.fail {
-  background: #fdf0f0;
-  border: 1px solid #f5a8a8;
-  color: #8b1a1a;
-}
-.test-result.pending {
-  background: #fff8e8;
-  border: 1px solid #f5d580;
-  color: #7a4a00;
-}
-.test-badge {
-  font-weight: 700;
-  font-size: 0.75rem;
-  min-width: 40px;
-  text-align: center;
-  padding: 1px 6px;
-  border-radius: 3px;
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-.test-result.pass .test-badge { background: #1a5c38; color: #fff; }
-.test-result.fail .test-badge { background: #8b1a1a; color: #fff; }
-.test-result.pending .test-badge { background: #7a4a00; color: #fff; }
-.test-name { font-weight: 500; }
-.test-detail { font-size: 0.78rem; opacity: 0.8; margin-top: 2px; }
-#summary {
-  margin-top: 16px;
-  padding: 12px 14px;
-  border-radius: 6px;
-  font-size: 0.875rem;
-  font-weight: 500;
-}
-#summary.all-pass {
-  background: #e8f5ed;
-  border: 1px solid #a8d9bc;
-  color: #1a5c38;
-}
-#summary.has-fail {
-  background: #fdf0f0;
-  border: 1px solid #f5a8a8;
-  color: #8b1a1a;
-}
-#summary.running {
-  background: #fff8e8;
-  border: 1px solid #f5d580;
-  color: #7a4a00;
-}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Inter',sans-serif;background:var(--bg);color:var(--tx);min-height:100vh;font-size:14px;line-height:1.5}
+
+/* ── TOPBAR ── */
+.topbar{background:var(--surface);border-bottom:1px solid var(--border);padding:0 20px;display:flex;align-items:center;height:48px;gap:12px;position:sticky;top:0;z-index:50}
+.topbar-logo{font-size:15px;font-weight:700;color:var(--blue);letter-spacing:-.3px}
+.topbar-logo span{color:var(--tx2);font-weight:300}
+.topbar-right{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:12px;color:var(--tx3)}
+.topbar-db-status{display:flex;align-items:center;gap:5px;padding:3px 10px;border-radius:20px;background:var(--s2);font-size:11px}
+.topbar-db-status.ok{color:var(--green)}
+.topbar-db-status.warn{color:var(--amber)}
+
+/* ── LAYOUT ── */
+.layout{display:flex;min-height:calc(100vh - 48px)}
+.sidebar{width:220px;flex-shrink:0;background:var(--surface);border-right:1px solid var(--border);padding:14px 10px;overflow-y:auto;position:sticky;top:48px;height:calc(100vh - 48px)}
+.main{flex:1;padding:20px 24px;overflow-y:auto;min-width:0}
+
+/* ── NAV ── */
+.nav-section{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--tx3);padding:0 8px;margin:14px 0 4px}
+.nav-item{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:var(--r);cursor:pointer;font-size:13px;color:var(--tx2);transition:all .12s;margin-bottom:1px;border:none;background:none;width:100%;text-align:left;font-family:'Inter',sans-serif}
+.nav-item:hover{background:var(--s2);color:var(--tx)}
+.nav-item.active{background:var(--blueBg);color:var(--blue);font-weight:500}
+.nav-item svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8;flex-shrink:0}
+.nav-badge{margin-left:auto;background:var(--red);color:white;border-radius:10px;padding:1px 6px;font-size:10px;font-weight:700}
+
+/* ── ALERT BANNER (intervención humana requerida) ── */
+.alert-banner{background:var(--redBg);border:1px solid var(--redB);border-radius:var(--r);padding:10px 14px;margin-bottom:14px;display:flex;align-items:center;gap:10px;animation:pulse-border 2s infinite}
+@keyframes pulse-border{0%,100%{border-color:var(--redB)}50%{border-color:var(--red)}}
+.alert-banner svg{width:18px;height:18px;stroke:var(--red);fill:none;stroke-width:2;flex-shrink:0}
+.alert-banner-text{flex:1;font-size:13px;color:var(--red);font-weight:500}
+
+/* ── CARDS ── */
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);padding:16px 18px;margin-bottom:14px}
+.card-header{display:flex;align-items:center;gap:8px;margin-bottom:14px}
+.card-header h2{font-size:14px;font-weight:600;color:var(--tx)}
+.card-header svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2}
+
+/* ── BADGES ── */
+.badge{font-size:11px;padding:2px 8px;border-radius:20px;font-weight:500}
+.b-blue{background:var(--blueBg);color:var(--blue)}
+.b-green{background:var(--greenBg);color:var(--green)}
+.b-amber{background:var(--amberBg);color:var(--amber)}
+.b-red{background:var(--redBg);color:var(--red)}
+.b-purple{background:var(--purpleBg);color:var(--purple)}
+.b-orange{background:rgba(251,146,60,.1);color:var(--orange)}
+
+/* ── ESTADO PILLS ── */
+.estado-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:20px;font-size:11px;font-weight:600}
+.ep-auto{background:var(--greenBg);color:var(--green)}
+.ep-comision{background:var(--blueBg);color:var(--blue)}
+.ep-duda{background:var(--redBg);color:var(--red);animation:pulse-border 2s infinite}
+.ep-nuevo{background:var(--s2);color:var(--tx2)}
+.ep-enviado{background:var(--amberBg);color:var(--amber)}
+.ep-resuelto{background:var(--greenBg);color:var(--green)}
+.ep-pendiente{background:var(--s2);color:var(--tx3)}
+.ep-favorable{background:var(--greenBg);color:var(--green)}
+.ep-desfavorable{background:var(--redBg);color:var(--red)}
+
+/* ── DROPZONE ── */
+.dz{border:1.5px dashed var(--border);border-radius:var(--r);padding:20px 14px;text-align:center;cursor:pointer;background:var(--bg);transition:all .15s}
+.dz:hover,.dz.over{border-color:var(--blue);background:var(--blueBg)}
+.dz svg{width:26px;height:26px;stroke:var(--tx3);fill:none;stroke-width:1.5;margin-bottom:7px}
+.dz p{font-size:12px;color:var(--tx2)}.dz strong{color:var(--blue)}
+.dz input{display:none}
+.file-ok{display:flex;align-items:center;gap:7px;padding:8px 12px;border-radius:var(--r);background:var(--greenBg);border:1px solid var(--greenB);font-size:12px;color:var(--green);font-weight:500;margin-top:8px}
+.file-ok svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2.5}
+
+/* ── BUTTONS ── */
+.btn{display:inline-flex;align-items:center;gap:7px;padding:8px 16px;border-radius:var(--r);font-family:'Inter',sans-serif;font-size:13px;font-weight:500;cursor:pointer;border:1px solid transparent;transition:all .12s}
+.btn svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2}
+.btn-primary{background:var(--blue);color:#0f172a;border-color:var(--blue)}.btn-primary:hover{background:#7dd3fc}
+.btn-primary:disabled{background:var(--border);border-color:var(--border);color:var(--tx3);cursor:not-allowed}
+.btn-secondary{background:var(--s2);color:var(--tx);border-color:var(--border)}.btn-secondary:hover{background:var(--borderS)}
+.btn-danger{background:var(--redBg);color:var(--red);border-color:var(--redB)}.btn-danger:hover{background:var(--redB)}
+.btn-success{background:var(--greenBg);color:var(--green);border-color:var(--greenB)}.btn-success:hover{background:var(--greenB)}
+.btn-sm{padding:4px 10px;font-size:11px}
+
+/* ── FORMS ── */
+.form-label{font-size:12px;color:var(--tx2);display:block;margin-bottom:4px}
+.form-input{width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r);font-size:13px;font-family:'Inter',sans-serif;background:var(--bg);color:var(--tx)}
+.form-input:focus{outline:none;border-color:var(--blue)}
+.form-input::placeholder{color:var(--tx3)}
+select.form-input{cursor:pointer}
+
+/* ── TABLES ── */
+.table-wrap{overflow-x:auto;border-radius:var(--r);border:1px solid var(--border)}
+table{width:100%;border-collapse:collapse;font-size:12px}
+thead th{background:var(--s2);padding:8px 10px;text-align:left;font-weight:600;font-size:10px;color:var(--tx3);text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--border);white-space:nowrap}
+tbody td{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:middle;line-height:1.4}
+tbody tr:last-child td{border-bottom:none}
+tbody tr:hover td{background:var(--s2)}
+.code{font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--tx2)}
+
+/* ── PROCESSING BOX ── */
+.proc-box{background:var(--blueBg);border:1px solid rgba(56,189,248,.3);border-radius:var(--r);padding:16px 18px;text-align:center;display:none;margin-top:12px}
+.proc-box.on{display:block}
+.spin{width:24px;height:24px;margin:0 auto 9px;border:2.5px solid var(--border);border-top-color:var(--blue);border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.proc-title{font-size:13px;font-weight:500;color:var(--blue)}
+.proc-detail{font-size:11px;color:var(--tx2);margin-top:2px}
+
+/* ── ERROR BOX ── */
+.err-box{background:var(--redBg);border:1px solid var(--redB);border-radius:var(--r);padding:11px 14px;font-size:13px;color:var(--red);display:none;margin-top:10px}
+.err-box.on{display:block}
+
+/* ── TABS ── */
+.tabbar{display:flex;gap:2px;border-bottom:1.5px solid var(--border);margin-bottom:18px}
+.tab{padding:8px 14px;font-size:12px;font-weight:400;color:var(--tx2);cursor:pointer;border:none;background:none;border-bottom:2px solid transparent;margin-bottom:-1.5px;transition:all .12s;font-family:'Inter',sans-serif}
+.tab:hover{color:var(--tx)}
+.tab.active{color:var(--blue);border-bottom-color:var(--blue);font-weight:600}
+.tab-content{display:none}.tab-content.active{display:block}
+
+/* ── STAT CARDS ── */
+.stats-row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.stat-card{background:var(--s2);border-radius:var(--r);padding:10px 16px;flex:1;min-width:100px;border:1px solid var(--border)}
+.stat-card dt{font-size:10px;color:var(--tx3);margin-bottom:4px;text-transform:uppercase;letter-spacing:.04em}
+.stat-card dd{font-size:22px;font-weight:700}
+.stat-card.green dd{color:var(--green)}
+.stat-card.blue dd{color:var(--blue)}
+.stat-card.amber dd{color:var(--amber)}
+.stat-card.red dd{color:var(--red)}
+.stat-card.purple dd{color:var(--purple)}
+
+/* ── MODAL ── */
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100;display:none;align-items:center;justify-content:center}
+.modal-overlay.on{display:flex}
+.modal{background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);padding:24px 26px;width:700px;max-width:95vw;max-height:90vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.modal-head{display:flex;align-items:center;gap:10px;margin-bottom:18px}
+.modal-head h2{font-size:15px;font-weight:600;flex:1}
+.modal-close{background:none;border:none;cursor:pointer;color:var(--tx3);font-size:20px;line-height:1;padding:2px}
+.modal-close:hover{color:var(--tx)}
+
+/* ── LETTER PREVIEW ── */
+.letter-preview{background:white;color:#000;border-radius:var(--r);padding:24px 28px;font-family:Arial,sans-serif;font-size:12.5px;line-height:1.6;margin-bottom:14px;min-height:200px}
+.lp-table{width:100%;border-collapse:collapse;margin:10px 0;font-size:11px}
+.lp-table th{background:#1a4a7a;color:white;padding:5px 8px;text-align:center;font-weight:600}
+.lp-table td{border:1px solid #ccc;padding:5px 8px;vertical-align:top}
+
+/* ── MISC ── */
+.divider{border:none;border-top:1px solid var(--border);margin:14px 0}
+pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--tx2);white-space:pre-wrap;max-height:500px;overflow-y:auto;background:var(--bg);padding:12px;border-radius:var(--r);border:1px solid var(--border);line-height:1.6}
+@media(max-width:900px){.layout{flex-direction:column}.sidebar{width:100%;height:auto;position:relative;top:0}}
 </style>
 </head>
 <body>
 
-<div id="test-panel">
-  <h1>ReconUPM — IndexedDB Layer Tests</h1>
-  <p class="subtitle">Verifying DB module before building UI. Results appear as each test completes.</p>
-  <div id="test-results"></div>
-  <div id="summary" class="running">Running tests…</div>
+<!-- ── TOPBAR ── -->
+<div class="topbar">
+  <div class="topbar-logo">Recon<span>UPM</span></div>
+  <div class="topbar-right">
+    <div class="topbar-db-status ok" id="dbStatus">
+      <svg width="10" height="10" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="currentColor"/></svg>
+      BD activa
+    </div>
+    <button class="btn btn-secondary" style="font-size:11px;padding:4px 10px" onclick="exportBackup()">↓ Exportar BD</button>
+  </div>
 </div>
+
+<div class="layout">
+<!-- ── SIDEBAR ── -->
+<div class="sidebar">
+  <div class="nav-section">Flujo de trabajo</div>
+  <button class="nav-item active" id="nav-nueva" onclick="showSection('nueva')">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+    Nueva Solicitud
+  </button>
+  <button class="nav-item" id="nav-solicitudes" onclick="showSection('solicitudes')">
+    <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+    Solicitudes
+    <span class="nav-badge" id="badge-duda" style="display:none">!</span>
+  </button>
+  <button class="nav-item" id="nav-convocatorias" onclick="showSection('convocatorias')">
+    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+    Convocatorias
+  </button>
+  <div class="nav-section">Profesores</div>
+  <button class="nav-item" id="nav-correos" onclick="showSection('correos')">
+    <svg viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+    Correos
+    <span class="nav-badge" id="badge-correos" style="display:none">0</span>
+  </button>
+  <button class="nav-item" id="nav-informes" onclick="showSection('informes')">
+    <svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+    Informes
+  </button>
+  <div class="nav-section">Análisis</div>
+  <button class="nav-item" id="nav-estadisticas" onclick="showSection('estadisticas')">
+    <svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+    Estadísticas
+  </button>
+  <button class="nav-item" id="nav-admin" onclick="showSection('admin')">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    Administración
+  </button>
+</div>
+
+<!-- ── MAIN CONTENT ── -->
+<div class="main">
+  <div id="sec-nueva"         class="section-content"></div>
+  <div id="sec-solicitudes"   class="section-content" style="display:none"></div>
+  <div id="sec-convocatorias" class="section-content" style="display:none"></div>
+  <div id="sec-correos"       class="section-content" style="display:none"></div>
+  <div id="sec-informes"      class="section-content" style="display:none"></div>
+  <div id="sec-estadisticas"  class="section-content" style="display:none"></div>
+  <div id="sec-admin"         class="section-content" style="display:none"></div>
+</div>
+</div>
+
+<!-- MODALS -->
+<div id="modal-duplicate" class="modal-overlay"></div>
+<div id="modal-letter"    class="modal-overlay"></div>
 
 <script>
 /* ============================================================
+   // ── DB ─────────────────────────────────────────────────
    IndexedDB MODULE — ReconUPM v2
    ============================================================ */
 
 const DB_NAME    = 'ReconUPM';
 const DB_VERSION = 1;
-
-// ---------- low-level open ----------
 
 let _db = null;
 function openDB() {
@@ -128,25 +252,18 @@ function openDB() {
     req.onupgradeneeded = function(e) {
       const db = e.target.result;
 
-      // solicitudes
       if (!db.objectStoreNames.contains('solicitudes')) {
         const sol = db.createObjectStore('solicitudes', { keyPath: 'id', autoIncrement: true });
         sol.createIndex('dni',            'dni',            { unique: true });
         sol.createIndex('estado',         'estado',         { unique: false });
         sol.createIndex('convocatoria_id','convocatoria_id',{ unique: false });
       }
-
-      // config
       if (!db.objectStoreNames.contains('config')) {
         db.createObjectStore('config', { keyPath: 'key' });
       }
-
-      // precedentes_cache
       if (!db.objectStoreNames.contains('precedentes_cache')) {
         db.createObjectStore('precedentes_cache', { keyPath: 'key' });
       }
-
-      // planes_cache
       if (!db.objectStoreNames.contains('planes_cache')) {
         db.createObjectStore('planes_cache', { keyPath: 'key' });
       }
@@ -160,8 +277,6 @@ function openDB() {
     req.onerror = e => reject(e.target.error);
   });
 }
-
-// ---------- generic CRUD helpers ----------
 
 function dbGet(store, key) {
   return openDB().then(db => new Promise((resolve, reject) => {
@@ -230,8 +345,6 @@ function dbGetByIndex(store, indexName, value) {
   }));
 }
 
-// ---------- config shorthand ----------
-
 function getConfig(key) {
   return dbGet('config', key).then(r => r?.value);
 }
@@ -240,14 +353,6 @@ function setConfig(key, value) {
   return dbPut('config', { key, value });
 }
 
-// ---------- solicitudes helpers ----------
-
-/**
- * saveSolicitud — inserts a new solicitud after checking DNI uniqueness.
- * Returns:
- *   { duplicate: true,  existing: <record> }   if DNI already exists
- *   { duplicate: false, id: <new key> }         on success
- */
 async function saveSolicitud(solicitud) {
   const now = new Date().toISOString();
   const newRecord = Object.assign({}, solicitud, {
@@ -255,19 +360,14 @@ async function saveSolicitud(solicitud) {
     fecha_modificado: now,
   });
 
-  // Fix 3: if dni is missing, skip the duplicate check and just insert
   if (!solicitud.dni) {
     const id = await dbAdd('solicitudes', newRecord);
     return { duplicate: false, id };
   }
 
-  // dni is present — check for duplicate first
   const existing = await dbGetByIndex('solicitudes', 'dni', solicitud.dni);
-  if (existing) {
-    return { duplicate: true, existing };
-  }
+  if (existing) return { duplicate: true, existing };
 
-  // Fix 5: catch ConstraintError from a race condition
   try {
     const newId = await dbAdd('solicitudes', newRecord);
     return { duplicate: false, id: newId };
@@ -280,171 +380,111 @@ async function saveSolicitud(solicitud) {
   }
 }
 
-/**
- * updateSolicitud — merges `changes` into an existing record by id.
- */
 async function updateSolicitud(id, changes) {
   const record = await dbGet('solicitudes', id);
   if (!record) throw new Error(`Solicitud id=${id} not found`);
-  // Fix 4: strip protected fields before merging
   const { id: _id, fecha_procesado: _fp, ...safeChanges } = changes;
   await dbPut('solicitudes', { ...record, ...safeChanges, id, fecha_modificado: new Date().toISOString() });
 }
 
-/**
- * deleteSolicitud — removes a solicitud by id.
- */
 function deleteSolicitud(id) {
   return dbDelete('solicitudes', id);
 }
 
-/**
- * getAllSolicitudes — returns every solicitud record.
- */
 function getAllSolicitudes() {
   return dbGetAll('solicitudes');
 }
 
 
 /* ============================================================
-   TEST PANEL
+   // ── STATE ───────────────────────────────────────────────
+   Estado global de la aplicación
    ============================================================ */
 
-(async function runTests() {
-  const resultsEl = document.getElementById('test-results');
-  const summaryEl = document.getElementById('summary');
-  let passed = 0;
-  let failed  = 0;
+const S = {
+  // Solicitud en curso (Nueva Solicitud)
+  pdfFile:     null,
+  pdfText:     '',
+  pdfPages:    [],   // base64 imágenes de páginas (fallback)
+  certPages:   [],
+  personalData: {},
+  asignaturas: [],
+  clasificacion: null, // 'automatico'|'comision'|'en_duda'
+  currentSolicitudId: null,
 
-  function addResult(status, name, detail) {
-    const wrap  = document.createElement('div');
-    wrap.className = `test-result ${status}`;
+  // Datos de referencia (cargados desde IndexedDB / recon-data.js)
+  precedentes: {},  // { '05IQ': [...], '05IR': [...], '05TI': [...] }
+  planes:      {},  // { '05IQ': [...], '05IR': [...], '05TI': [...] }
 
-    const badge = document.createElement('span');
-    badge.className = 'test-badge';
-    badge.textContent = status === 'pass' ? 'PASS' : 'FAIL';
+  // Config
+  apiKey: '',
+};
 
-    const body = document.createElement('div');
-    const nameEl = document.createElement('div');
-    nameEl.className = 'test-name';
-    nameEl.textContent = name;
-    body.appendChild(nameEl);
 
-    if (detail) {
-      const detailEl = document.createElement('div');
-      detailEl.className = 'test-detail';
-      detailEl.textContent = detail;
-      body.appendChild(detailEl);
-    }
+/* ============================================================
+   // ── NAV ─────────────────────────────────────────────────
+   Navegación entre secciones
+   ============================================================ */
 
-    wrap.appendChild(badge);
-    wrap.appendChild(body);
-    resultsEl.appendChild(wrap);
+function showSection(name) {
+  document.querySelectorAll('.section-content').forEach(el => el.style.display = 'none');
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+  const sec = document.getElementById('sec-' + name);
+  const nav = document.getElementById('nav-' + name);
+  if (sec) sec.style.display = 'block';
+  if (nav) nav.classList.add('active');
+  const renders = {
+    nueva:          renderNueva,
+    solicitudes:    renderSolicitudes,
+    convocatorias:  renderConvocatorias,
+    correos:        renderCorreos,
+    informes:       renderInformes,
+    estadisticas:   renderEstadisticas,
+    admin:          renderAdmin,
+  };
+  if (renders[name]) renders[name]();
+}
 
-    if (status === 'pass') passed++;
-    else failed++;
+
+/* ============================================================
+   // ── RENDER stubs ─────────────────────────────────────────
+   Funciones de renderizado (se implementan en tasks siguientes)
+   ============================================================ */
+
+function renderNueva()         { /* Task 8 */ }
+function renderSolicitudes()   { /* Task 9 */ }
+function renderConvocatorias() { /* Plan 2 */ }
+function renderCorreos()       { /* Plan 2 */ }
+function renderInformes()      { /* Plan 2 */ }
+function renderEstadisticas()  { /* Plan 3 */ }
+function renderAdmin()         { /* Plan 3 */ }
+
+function exportBackup()        { /* Task 10 */ }
+
+
+/* ============================================================
+   // ── INIT ─────────────────────────────────────────────────
+   Inicialización al cargar
+   ============================================================ */
+
+(async function init() {
+  try {
+    await openDB();
+    document.getElementById('dbStatus').className = 'topbar-db-status ok';
+    document.getElementById('dbStatus').innerHTML =
+      '<svg width="10" height="10" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="currentColor"/></svg> BD activa';
+  } catch (err) {
+    document.getElementById('dbStatus').className = 'topbar-db-status warn';
+    document.getElementById('dbStatus').innerHTML =
+      '<svg width="10" height="10" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="currentColor"/></svg> BD error';
+    console.error('IndexedDB init error:', err);
   }
 
-  async function test(name, fn) {
-    try {
-      const detail = await fn();
-      addResult('pass', name, detail || null);
-    } catch (err) {
-      addResult('fail', name, String(err));
-    }
-  }
+  // Load API key from config
+  S.apiKey = (await getConfig('apiKey')) || '';
 
-  // ---- test 1: openDB ----
-  await test('openDB() succeeds', async () => {
-    const db = await openDB();
-    const stores = Array.from(db.objectStoreNames);
-    if (!stores.includes('solicitudes'))     throw new Error('missing store: solicitudes');
-    if (!stores.includes('config'))          throw new Error('missing store: config');
-    if (!stores.includes('precedentes_cache')) throw new Error('missing store: precedentes_cache');
-    if (!stores.includes('planes_cache'))    throw new Error('missing store: planes_cache');
-    return `stores: ${stores.join(', ')}`;
-  });
-
-  // ---- test 2: setConfig / getConfig round-trip ----
-  await test('setConfig / getConfig round-trip', async () => {
-    await setConfig('__test_key__', 'hello_db');
-    const val = await getConfig('__test_key__');
-    if (val !== 'hello_db') throw new Error(`expected "hello_db", got ${JSON.stringify(val)}`);
-    return `stored and retrieved value: "${val}"`;
-  });
-
-  // ---- test 3: saveSolicitud creates record ----
-  let savedId;
-  await test('saveSolicitud creates a new record', async () => {
-    const res = await saveSolicitud({
-      dni: '__TEST_DNI_001__',
-      nombre: 'Test User',
-      titulacion: '05IQ',
-      estado: 'pendiente',
-      convocatoria_id: 1,
-    });
-    if (res.duplicate) throw new Error('unexpected duplicate flag on first insert');
-    if (!res.id)       throw new Error('no id returned');
-    savedId = res.id;
-    return `created record with id=${res.id}`;
-  });
-
-  // ---- test 4: saveSolicitud detects duplicate DNI ----
-  await test('saveSolicitud rejects duplicate DNI', async () => {
-    const res = await saveSolicitud({
-      dni: '__TEST_DNI_001__',
-      nombre: 'Another User',
-      titulacion: '05IQ',
-      estado: 'pendiente',
-      convocatoria_id: 1,
-    });
-    if (!res.duplicate) throw new Error('expected duplicate=true, got false');
-    if (!res.existing)  throw new Error('expected existing record in response');
-    return `duplicate detected; existing id=${res.existing.id}`;
-  });
-
-  // ---- test 5: getAllSolicitudes returns array ----
-  await test('getAllSolicitudes returns an array', async () => {
-    const all = await getAllSolicitudes();
-    if (!Array.isArray(all)) throw new Error('not an array');
-    if (all.length === 0)    throw new Error('array is empty after insert');
-    const found = all.find(r => r.dni === '__TEST_DNI_001__');
-    if (!found) throw new Error('test record not found in getAll');
-    if (!found.fecha_procesado)  throw new Error('fecha_procesado missing');
-    if (!found.fecha_modificado) throw new Error('fecha_modificado missing');
-    return `${all.length} record(s); test record verified with timestamps`;
-  });
-
-  // ---- test 6: updateSolicitud merges changes ----
-  await test('updateSolicitud merges changes', async () => {
-    if (!savedId) throw new Error('no savedId from earlier test');
-    await updateSolicitud(savedId, { estado: 'aprobado' });
-    const updated = await dbGet('solicitudes', savedId);
-    if (updated.estado !== 'aprobado') throw new Error(`estado not updated; got ${updated.estado}`);
-    if (updated.nombre !== 'Test User') throw new Error('original field lost after update');
-    return `estado updated to "${updated.estado}", other fields preserved`;
-  });
-
-  // ---- test 7: deleteSolicitud removes record ----
-  await test('deleteSolicitud removes the record', async () => {
-    if (!savedId) throw new Error('no savedId from earlier test');
-    await deleteSolicitud(savedId);
-    const gone = await dbGet('solicitudes', savedId);
-    if (gone !== undefined) throw new Error('record still present after delete');
-    return `record id=${savedId} deleted and confirmed absent`;
-  });
-
-  // ---- cleanup: remove test config key ----
-  await test('Cleanup — remove test config entry', async () => {
-    await dbDelete('config', '__test_key__');
-    const val = await getConfig('__test_key__');
-    if (val !== undefined) throw new Error('config entry not removed');
-    return 'test config key removed';
-  });
-
-  // ---- summary ----
-  summaryEl.textContent = `${passed + failed} tests — ${passed} passed, ${failed} failed`;
-  summaryEl.className   = failed === 0 ? 'all-pass' : 'has-fail';
+  // Render initial section
+  showSection('nueva');
 })();
 </script>
 </body>
