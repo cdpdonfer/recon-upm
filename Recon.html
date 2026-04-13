@@ -521,19 +521,886 @@ function showSection(name) {
 
 
 /* ============================================================
-   // ── RENDER stubs ─────────────────────────────────────────
-   Funciones de renderizado (se implementan en tasks siguientes)
+   // ── PARSE / SEED ─────────────────────────────────────────
+   Carga de datos de precedentes y planes desde recon-data.js
    ============================================================ */
 
-function renderNueva()         { /* Task 8 */ }
-function renderSolicitudes()   { /* Task 9 */ }
-function renderConvocatorias() { /* Plan 2 */ }
-function renderCorreos()       { /* Plan 2 */ }
-function renderInformes()      { /* Plan 2 */ }
-function renderEstadisticas()  { /* Plan 3 */ }
-function renderAdmin()         { /* Plan 3 */ }
+// Descomprimir blob pako-gzip → objeto JS
+function decompress(b64) {
+  return JSON.parse(pako.inflate(
+    Uint8Array.from(atob(b64), c => c.charCodeAt(0)),
+    {to: 'string'}
+  ));
+}
 
-function exportBackup()        { /* Task 10 */ }
+function setSeedStatus(msg, isError = false) {
+  const el = document.getElementById('seed-status');
+  if (!el) return;
+  el.textContent = msg;
+  el.style.color = isError ? 'var(--red)' : 'var(--tx3)';
+}
+
+function updateSeedUI() {
+  const gradoLabels = ['05IQ','05IR','05TI'];
+  gradoLabels.forEach((g, i) => {
+    const el = document.getElementById('plan-' + g);
+    if (!el) return;
+    const nPlanes = S.excelData[i]?.length || 0;
+    const nPrec   = S.precedentes.filter(p => p._grado === g).length;
+    el.textContent = `${nPlanes} asignaturas · ${nPrec} precedentes`;
+  });
+}
+
+async function loadSeedIfNeeded() {
+  // Comprobar si ya hay caché en IndexedDB
+  const cachedIQ = await dbGet('precedentes_cache', '05IQ');
+  const cachedPlansIQ = await dbGet('planes_cache', '05IQ');
+
+  if (cachedIQ && cachedPlansIQ) {
+    // Arranque rápido — cargar desde IndexedDB
+    const [iq, ir, ti] = await Promise.all([
+      dbGet('precedentes_cache', '05IQ'),
+      dbGet('precedentes_cache', '05IR'),
+      dbGet('precedentes_cache', '05TI'),
+    ]);
+    S.precedentes = [
+      ...(iq?.data || []).map(r => ({...r, _grado:'05IQ'})),
+      ...(ir?.data || []).map(r => ({...r, _grado:'05IR'})),
+      ...(ti?.data || []).map(r => ({...r, _grado:'05TI'})),
+    ];
+    const [pIQ, pIR, pTI] = await Promise.all([
+      dbGet('planes_cache', '05IQ'),
+      dbGet('planes_cache', '05IR'),
+      dbGet('planes_cache', '05TI'),
+    ]);
+    S.excelData = [pIQ?.data || null, pIR?.data || null, pTI?.data || null];
+    S.seedLoaded = true;
+    updateSeedUI();
+    return;
+  }
+
+  // Primera vez: descomprimir y cachear
+  setSeedStatus('Cargando precedentes históricos…');
+  try {
+    // PREC_PDF_IQ contiene todos los grados comprimidos en un único blob
+    const prec = decompress(PREC_PDF_IQ);
+    for (const [grado, recs] of Object.entries(prec)) {
+      await dbPut('precedentes_cache', { key: grado, data: recs });
+      recs.forEach(r => { S.precedentes.push({...r, _grado: grado}); });
+    }
+
+    setSeedStatus('Cargando planes de estudio…');
+    // EXCEL_IQ_B64 contiene todos los grados comprimidos en un único blob
+    const exc = decompress(EXCEL_IQ_B64);
+    const gradoOrder = ['05IQ','05IR','05TI'];
+    for (const [grado, rows] of Object.entries(exc)) {
+      await dbPut('planes_cache', { key: grado, data: rows });
+      const idx = gradoOrder.indexOf(grado);
+      if (idx >= 0) S.excelData[idx] = rows;
+    }
+
+    S.seedLoaded = true;
+    setSeedStatus('');
+    updateSeedUI();
+  } catch(err) {
+    setSeedStatus('Error cargando datos: ' + err.message, true);
+    console.error('Seed load error:', err);
+  }
+}
+
+
+/* ============================================================
+   // ── CLAUDE ───────────────────────────────────────────────
+   Llamadas a la API con optimización de tokens
+   ============================================================ */
+
+async function callClaude(content, {model='claude-haiku-4-5-20251001', maxTokens=8000} = {}) {
+  const apiKey = S.apiKey || document.getElementById('apikey-input')?.value?.trim();
+  if (!apiKey) throw new Error('No hay clave API configurada.');
+  const messages = [{role:'user', content: Array.isArray(content) ? content : [{type:'text', text:content}]}];
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+    },
+    body: JSON.stringify({model, max_tokens: maxTokens, messages}),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(`Claude API ${r.status}: ${e.error?.message || r.statusText}`);
+  }
+  const d = await r.json();
+  return d.content.find(b => b.type === 'text')?.text || '';
+}
+
+function isTextLegible(text) {
+  if (!text || text.trim().length < 100) return false;
+  const hasPersonalData = /[A-ZÁÉÍÓÚ]{3,}[\s,]+[A-ZÁÉÍÓÚ]{3,}|DNI|NIE|PASAPORTE/i.test(text);
+  const hasSubjects = /\d{7,8}\s+[A-ZÁÉÍÓÚ]/i.test(text);
+  return hasPersonalData || hasSubjects;
+}
+
+function buildPrompt() {
+  const content = [];
+  const textLegible = isTextLegible(S.pdfText);
+
+  if (textLegible && (!S.pdfPages || !S.pdfPages.length)) {
+    // Solo texto — modo económico para PDFs digitales
+    content.push({type:'text', text:`TEXTO DEL PDF:\n${S.pdfText}`});
+  } else {
+    // Modo visión — máx 6 páginas
+    const pagesToSend = (S.pdfPages || []).slice(0, 6);
+    pagesToSend.forEach((b64, i) => {
+      content.push({type:'text', text:`=== Página ${i+1} ===`});
+      content.push({type:'image', source:{type:'base64', media_type:'image/jpeg', data:b64}});
+    });
+    if (textLegible) {
+      content.push({type:'text', text:`\nTEXTO EXTRAÍDO:\n${S.pdfText.substring(0, 3000)}`});
+    }
+  }
+
+  if (S.certPages && S.certPages.length) {
+    content.push({type:'text', text:'\n=== CERTIFICADO ACADÉMICO ==='});
+    S.certPages.slice(0, 3).forEach((b64, i) => {
+      content.push({type:'text', text:`Página certificado ${i+1}:`});
+      content.push({type:'image', source:{type:'base64', media_type:'image/jpeg', data:b64}});
+    });
+  }
+
+  content.push({type:'text', text:`
+Eres gestor académico UPM. Devuelve ÚNICAMENTE JSON válido sin markdown.
+
+{"datos_personales":{"apellidos":"","nombre":"","pasaporte_nie_dni":"","nacionalidad":"","telefono":"","email":"","titulacion_origen":"","universidad_origen":"","pais_origen":"","titulacion_destino":"","fecha_solicitud":""},"asignaturas":[{"codigo_upm":"","nombre_upm":"","origen":[{"codigo_orig":"","nombre_orig":"","nota":"","creditos":"","anio":""},{"codigo_orig":"","nombre_orig":"","nota":"","creditos":"","anio":""},{"codigo_orig":"","nombre_orig":"","nota":"","creditos":"","anio":""}]}]}
+
+NOTAS: origen siempre 3 elementos (rellenar con vacíos si faltan). Notas en letras→números. titulacion_destino es la titulación UPM destino.`});
+
+  return content;
+}
+
+
+/* ============================================================
+   // ── ENRICH ───────────────────────────────────────────────
+   Cruce con planes de estudio y precedentes; clasificación
+   ============================================================ */
+
+function enrichExcel(rows) {
+  const idx = {};
+  S.excelData.forEach((d) => {
+    if (!d) return;
+    d.forEach(r => {
+      const c = String(r['CÓDIGO'] || r['CODIGO'] || '').trim();
+      if (c && !idx[c]) idx[c] = r;
+    });
+  });
+  return rows.map(r => {
+    const c = String(r.codigo_upm || '').trim();
+    const match = idx[c];
+    if (match) {
+      const tratamiento  = (match['TRATAMIENTO'] || '').trim();
+      const nombrePila   = (match['NOMBRE DE PILA'] || '').trim();
+      const ponentePie   = (match['PONENTE PIE  DE PAGINA'] || match['PONENTE'] || '').trim();
+      const emailKey     = Object.keys(match).find(k => String(match[k]).includes('@')) || '';
+      const emailPonente = emailKey ? match[emailKey] : '';
+      return {
+        ...r,
+        creditos_upm:  match['CRÉDITOS'] || match['CREDITOS'] || '',
+        tipo:          match['TIPO'] || '',
+        curso:         match['CURSO'] || match['CURSO / ESPECIALIDAD'] || '',
+        nombre_depto:  match['NOMBRE DEPARTAMENTO'] || '',
+        ponente_pie:   ponentePie,
+        nombre_pila:   nombrePila,
+        tratamiento,
+        email_ponente: emailPonente,
+        _excelMatch:   true,
+      };
+    }
+    return {...r, _excelMatch: false};
+  });
+}
+
+function detectGrado() {
+  const titDest = norm(S.personalData.titulacion_destino || '');
+  if (titDest.includes('05IR')) return '05IR';
+  if (titDest.includes('05IQ')) return '05IQ';
+  if (titDest.includes('05TI')) return '05TI';
+  if (titDest.includes('ORGANIZACION') || titDest.includes('ORGANIZACI')) return '05IR';
+  if (titDest.includes('QUIMICA') || titDest.includes('QUIM')) return '05IQ';
+  if (titDest.includes('TECNOLOG')) return '05TI';
+  const counts = S.excelData.map(d => {
+    if (!d) return 0;
+    const codes = new Set(d.map(r => String(r['CÓDIGO'] || r['CODIGO'] || '').trim()));
+    return S.asignaturas.filter(a => codes.has(String(a.codigo_upm || '').trim())).length;
+  });
+  const best = counts.indexOf(Math.max(...counts));
+  return counts[best] === 0 ? null : ['05IQ','05IR','05TI'][best];
+}
+
+function codigoMatch(p, codigoUPM) {
+  return (p.reconocidas || []).some(r => {
+    const rc = r.codigo.trim();
+    return rc === codigoUPM || '5'+rc === codigoUPM || rc === '5'+codigoUPM ||
+           rc.replace(/^5/, '55') === codigoUPM;
+  });
+}
+
+// Umbrales v2 — corregidos respecto a v1
+const UNIV_CONFIRM = 0.6,  UNIV_DOUBT = 0.4;
+const TIT_CONFIRM  = 0.65, TIT_DOUBT  = 0.50;
+const ASIG_CONFIRM = 0.45;
+
+function enrichPrec(rows) {
+  const grado      = detectGrado();
+  const univOrigen = S.personalData.universidad_origen || '';
+  const titOrigen  = norm(S.personalData.titulacion_origen || '');
+
+  const porGrado = grado ? S.precedentes.filter(p => p._grado === grado) : S.precedentes;
+  if (!porGrado.length) return noPrec(rows);
+
+  // Paso 2: universidad — confirmado ≥0.6, duda 0.4-0.59
+  let univDuda = false;
+  const porUnivConfirm = porGrado.filter(p =>
+    (p.titulaciones || []).some(t => univSimilarity(t.universidad, univOrigen) >= UNIV_CONFIRM)
+  );
+  const porUnivDuda = porUnivConfirm.length === 0
+    ? porGrado.filter(p =>
+        (p.titulaciones || []).some(t => {
+          const s = univSimilarity(t.universidad, univOrigen);
+          return s >= UNIV_DOUBT && s < UNIV_CONFIRM;
+        })
+      )
+    : [];
+  const porUniv = porUnivConfirm.length > 0 ? porUnivConfirm
+    : (porUnivDuda.length > 0 ? (univDuda = true, porUnivDuda) : []);
+  if (!porUniv.length) return noPrec(rows);
+
+  // Paso 3: titulación — confirmado ≥0.65, duda 0.50-0.64
+  let titDuda = false;
+  const porTitConfirm = porUniv.filter(p =>
+    (p.titulaciones || []).some(t =>
+      univSimilarity(t.universidad, univOrigen) >= UNIV_DOUBT &&
+      similarity(t.titulacion, titOrigen) >= TIT_CONFIRM
+    )
+  );
+  const porTitDuda = porTitConfirm.length === 0
+    ? porUniv.filter(p =>
+        (p.titulaciones || []).some(t => {
+          const s = similarity(t.titulacion, titOrigen);
+          return s >= TIT_DOUBT && s < TIT_CONFIRM &&
+            univSimilarity(t.universidad, univOrigen) >= UNIV_DOUBT;
+        })
+      )
+    : [];
+  const porTit = porTitConfirm.length > 0 ? porTitConfirm
+    : (porTitDuda.length > 0 ? (titDuda = true, porTitDuda) : []);
+  if (!porTit.length) return noPrec(rows);
+
+  const hayDuda = univDuda || titDuda;
+
+  // Paso 4: cruce asignatura a asignatura
+  return rows.map(row => {
+    const codigoUPM     = String(row.codigo_upm || '').trim();
+    const solOrigenNames = (row.origen || []).filter(o => o.nombre_orig).map(o => norm(o.nombre_orig));
+
+    const matches = porTit.filter(p => {
+      if (!codigoMatch(p, codigoUPM)) return false;
+      if (solOrigenNames.length === 0) return true;
+      return (p.titulaciones || []).some(t =>
+        univSimilarity(t.universidad, univOrigen) >= UNIV_DOUBT &&
+        similarity(t.titulacion, titOrigen) >= TIT_DOUBT &&
+        (t.asigs_reconocimiento || []).some(pa =>
+          solOrigenNames.some(sn => similarity(pa, sn) >= ASIG_CONFIRM)
+        )
+      );
+    });
+
+    const estadoAsig = matches.length > 0
+      ? (hayDuda ? 'en_duda' : 'automatico')
+      : 'pendiente';
+
+    return {
+      ...row,
+      _precMatches: matches,
+      _precCount:   matches.length,
+      estado_asig:  estadoAsig,
+      resolucion:   matches.length > 0 && !hayDuda ? 'Favorable' : '',
+    };
+  });
+}
+
+function noPrec(rows) {
+  return rows.map(r => ({...r, _precMatches:[], _precCount:0, estado_asig:'pendiente', resolucion:''}));
+}
+
+// Clasifica la solicitud completa según sus asignaturas
+// TODAS automatico → 'automatico'; alguna en_duda → 'en_duda'; cualquier pendiente → 'comision'
+function autoClassify(asignaturas) {
+  const estados = asignaturas.map(a => a.estado_asig || 'pendiente');
+  if (estados.some(e => e === 'en_duda'))      return 'en_duda';
+  if (estados.every(e => e === 'automatico'))  return 'automatico';
+  return 'comision';
+}
+
+
+/* ============================================================
+   // ── BACKUP ───────────────────────────────────────────────
+   Exportar/importar backup JSON
+   ============================================================ */
+
+async function exportBackup() {
+  try {
+    const [solicitudes, config, precCache, planCache] = await Promise.all([
+      dbGetAll('solicitudes'),
+      dbGetAll('config'),
+      dbGetAll('precedentes_cache'),
+      dbGetAll('planes_cache'),
+    ]);
+    const backup = {
+      version: 1,
+      fecha: new Date().toISOString(),
+      solicitudes,
+      config: config.filter(c => c.key !== 'apikey'), // no exportar la API key
+      precedentes_cache: precCache,
+      planes_cache: planCache,
+    };
+    const json = JSON.stringify(backup, null, 2);
+    const blob = new Blob([json], {type:'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `recon-backup-${new Date().toISOString().split('T')[0]}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    await setConfig('ultima_exportacion', new Date().toISOString());
+  } catch(e) {
+    alert('Error al exportar: ' + e.message);
+  }
+}
+
+async function importBackup(file) {
+  try {
+    const text = await file.text();
+    const backup = JSON.parse(text);
+    if (!backup.version || !backup.solicitudes) throw new Error('Formato de backup inválido.');
+    const ok = window.confirm(
+      `Importar backup del ${formatDate(backup.fecha)}?\n` +
+      `${backup.solicitudes.length} solicitudes serán AÑADIDAS (no borra las existentes).\n\nContinuar?`
+    );
+    if (!ok) return;
+    let importadas = 0, omitidas = 0;
+    for (const s of backup.solicitudes) {
+      const {id, ...rest} = s;
+      const dni = rest.personalData?.pasaporte_nie_dni?.trim();
+      if (dni) {
+        const existing = await dbGetByIndex('solicitudes', 'dni', dni);
+        if (existing) { omitidas++; continue; }
+      }
+      await dbAdd('solicitudes', rest);
+      importadas++;
+    }
+    if (backup.precedentes_cache) {
+      for (const item of backup.precedentes_cache) {
+        const existing = await dbGet('precedentes_cache', item.key);
+        if (!existing) await dbPut('precedentes_cache', item);
+      }
+    }
+    alert(`Importación completada:\n✅ ${importadas} solicitudes importadas\n⏭ ${omitidas} omitidas (DNI duplicado)`);
+    renderSolicitudes();
+  } catch(e) {
+    alert('Error importando backup: ' + e.message);
+  }
+}
+
+
+/* ============================================================
+   // ── RENDER — NUEVA ───────────────────────────────────────
+   Sección Nueva Solicitud
+   ============================================================ */
+
+function renderNueva() {
+  const sec = document.getElementById('sec-nueva');
+  if (sec._rendered) return;
+  sec._rendered = true;
+  sec.innerHTML = `
+<div style="max-width:760px">
+  <div style="margin-bottom:18px">
+    <h2 style="font-size:18px;font-weight:700;margin-bottom:4px">Nueva Solicitud</h2>
+    <p style="color:var(--tx3);font-size:13px">Procesa una nueva solicitud de reconocimiento de créditos</p>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <svg viewBox="0 0 24 24" stroke="var(--blue)"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+      <h2>PDF de Solicitud</h2>
+      <span class="badge b-blue">Obligatorio</span>
+    </div>
+    <div class="dz" id="pdfDZ" onclick="document.getElementById('pdfIn').click()"
+         ondragover="event.preventDefault();this.classList.add('over')"
+         ondragleave="this.classList.remove('over')"
+         ondrop="event.preventDefault();this.classList.remove('over');handlePdfFile(event.dataTransfer.files[0])">
+      <input type="file" id="pdfIn" accept=".pdf" onchange="handlePdfFile(this.files[0])">
+      <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+      <p>Arrastra el PDF o <strong>selecciona el archivo</strong></p>
+    </div>
+    <div id="pdfOk"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <svg viewBox="0 0 24 24" stroke="var(--amber)"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+      <h2>Certificado Académico</h2>
+      <span class="badge b-amber">Opcional — notas y créditos</span>
+    </div>
+    <div class="dz" id="certDZ" onclick="document.getElementById('certIn').click()"
+         ondragover="event.preventDefault();this.classList.add('over')"
+         ondragleave="this.classList.remove('over')"
+         ondrop="event.preventDefault();this.classList.remove('over');handleCertFile(event.dataTransfer.files[0])">
+      <input type="file" id="certIn" accept=".pdf" onchange="handleCertFile(this.files[0])">
+      <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+      <p>Arrastra el certificado o <strong>selecciónalo</strong></p>
+    </div>
+    <div id="certOk"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <svg viewBox="0 0 24 24" stroke="var(--green)"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+      <h2>Datos internos</h2>
+      <span class="badge b-green">Cargados automáticamente</span>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+      <div style="background:var(--bg);border-radius:var(--r);padding:10px;border:1px solid var(--border)">
+        <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--tx3);margin-bottom:3px">05IQ</div>
+        <div style="font-size:11px;color:var(--tx2)" id="plan-05IQ">Cargando…</div>
+      </div>
+      <div style="background:var(--bg);border-radius:var(--r);padding:10px;border:1px solid var(--border)">
+        <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--tx3);margin-bottom:3px">05IR</div>
+        <div style="font-size:11px;color:var(--tx2)" id="plan-05IR">Cargando…</div>
+      </div>
+      <div style="background:var(--bg);border-radius:var(--r);padding:10px;border:1px solid var(--border)">
+        <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--tx3);margin-bottom:3px">05TI</div>
+        <div style="font-size:11px;color:var(--tx2)" id="plan-05TI">Cargando…</div>
+      </div>
+    </div>
+    <div style="margin-top:8px;font-size:11px;color:var(--tx3)" id="seed-status"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <svg viewBox="0 0 24 24" stroke="var(--purple)"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+      <h2>API Anthropic</h2>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input type="password" id="apikey-input" class="form-input"
+             placeholder="sk-ant-api03-…"
+             style="flex:1;font-family:'JetBrains Mono',monospace;font-size:11px">
+      <button class="btn btn-secondary btn-sm" onclick="toggleApiVis()">👁</button>
+    </div>
+    <p style="font-size:11px;color:var(--tx3);margin-top:6px">La clave se guarda localmente en IndexedDB.</p>
+  </div>
+
+  <div id="errbox" class="err-box"></div>
+  <div style="display:flex;gap:9px;flex-wrap:wrap;margin-top:4px">
+    <button class="btn btn-primary" id="procbtn" onclick="startProcessing()">
+      <svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+      Procesar con IA
+    </button>
+    <button class="btn btn-secondary" onclick="resetNueva()">
+      <svg viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.42"/></svg>
+      Limpiar
+    </button>
+  </div>
+  <div class="proc-box" id="procbox">
+    <div class="spin"></div>
+    <div class="proc-title" id="pst">Iniciando…</div>
+    <div class="proc-detail" id="pdt"></div>
+  </div>
+</div>`;
+
+  getConfig('apikey').then(k => {
+    const el = document.getElementById('apikey-input');
+    if (el && k) el.value = k;
+  });
+  if (S.seedLoaded) updateSeedUI();
+}
+
+async function handlePdfFile(file) {
+  if (!file || file.type !== 'application/pdf') return showErr('Selecciona un archivo PDF válido.');
+  hideErr();
+  S.pdfFile = file;
+  document.getElementById('pdfOk').innerHTML = '<div style="font-size:12px;color:var(--tx3);padding:6px">Procesando PDF…</div>';
+  try {
+    const ab  = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({data: new Uint8Array(ab)}).promise;
+    let fullText = '';
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const p  = await pdf.getPage(i);
+      const tc = await p.getTextContent();
+      fullText += tc.items.map(t => t.str).join(' ') + '\n';
+    }
+    S.pdfText  = fullText;
+    S.pdfPages = [];
+    for (let i = 1; i <= Math.min(pdf.numPages, 8); i++) {
+      const page     = await pdf.getPage(i);
+      const viewport = page.getViewport({scale: 1.5});
+      const canvas   = document.createElement('canvas');
+      canvas.width   = viewport.width;
+      canvas.height  = viewport.height;
+      await page.render({canvasContext: canvas.getContext('2d'), viewport}).promise;
+      S.pdfPages.push(canvas.toDataURL('image/jpeg', 0.85).split(',')[1]);
+    }
+    document.getElementById('pdfOk').innerHTML = `
+      <div class="file-ok">
+        <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+        ${file.name} — ${pdf.numPages} páginas · texto ${isTextLegible(S.pdfText) ? 'legible (modo económico)' : 'no extraíble (modo visión)'}
+      </div>`;
+  } catch(e) {
+    showErr('Error procesando PDF: ' + e.message);
+    document.getElementById('pdfOk').innerHTML = '';
+  }
+}
+
+async function handleCertFile(file) {
+  if (!file || file.type !== 'application/pdf') return showErr('Selecciona un PDF para el certificado.');
+  hideErr();
+  document.getElementById('certOk').innerHTML = '<div style="font-size:12px;color:var(--tx3);padding:6px">Procesando certificado…</div>';
+  try {
+    const ab  = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({data: new Uint8Array(ab)}).promise;
+    S.certPages = [];
+    for (let i = 1; i <= Math.min(pdf.numPages, 4); i++) {
+      const page     = await pdf.getPage(i);
+      const viewport = page.getViewport({scale: 1.5});
+      const canvas   = document.createElement('canvas');
+      canvas.width   = viewport.width;
+      canvas.height  = viewport.height;
+      await page.render({canvasContext: canvas.getContext('2d'), viewport}).promise;
+      S.certPages.push(canvas.toDataURL('image/jpeg', 0.85).split(',')[1]);
+    }
+    document.getElementById('certOk').innerHTML = `
+      <div class="file-ok">
+        <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+        ${file.name} — ${pdf.numPages} páginas de certificado
+      </div>`;
+  } catch(e) { showErr('Error en certificado: ' + e.message); }
+}
+
+function toggleApiVis() {
+  const inp = document.getElementById('apikey-input');
+  inp.type = inp.type === 'password' ? 'text' : 'password';
+}
+
+function resetNueva() {
+  S.pdfFile = null; S.pdfText = ''; S.pdfPages = []; S.certPages = [];
+  S.personalData = {}; S.asignaturas = []; S.clasificacion = null; S.currentSolicitudId = null;
+  const sec = document.getElementById('sec-nueva');
+  sec._rendered = false;
+  renderNueva();
+}
+
+function showErr(msg) {
+  const el = document.getElementById('errbox');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('on');
+}
+function hideErr() {
+  const el = document.getElementById('errbox');
+  if (el) el.classList.remove('on');
+}
+
+function setPS(title, detail = '') {
+  const t = document.getElementById('pst');
+  const d = document.getElementById('pdt');
+  if (t) t.textContent = title;
+  if (d) d.textContent = detail;
+}
+
+async function startProcessing() {
+  hideErr();
+  const apiKey = document.getElementById('apikey-input')?.value?.trim();
+  if (!apiKey) return showErr('Introduce tu clave API de Anthropic.');
+  if (!S.pdfPages?.length && !isTextLegible(S.pdfText))
+    return showErr('Primero carga el PDF de solicitud.');
+  if (!S.seedLoaded) return showErr('Los datos internos aún se están cargando. Espera un momento.');
+
+  await setConfig('apikey', apiKey);
+  S.apiKey = apiKey;
+
+  document.getElementById('procbox').classList.add('on');
+  document.getElementById('procbtn').disabled = true;
+
+  try {
+    setPS('Claude analizando la solicitud…', 'Extrayendo datos personales y asignaturas');
+    const raw   = await callClaude(buildPrompt());
+    const clean = raw.replace(/```json\n?|```/g, '').trim();
+    let parsed;
+    try { parsed = JSON.parse(clean); }
+    catch { throw new Error('Claude devolvió JSON inválido. Intenta de nuevo.'); }
+
+    S.personalData = parsed.datos_personales || {};
+    let rows = parsed.asignaturas || [];
+    setPS('Cruzando con planes de estudio…', `${rows.length} asignaturas encontradas`);
+    rows = enrichExcel(rows);
+    setPS('Buscando precedentes…', `Comparando contra ${S.precedentes.length} registros`);
+    rows = enrichPrec(rows);
+    S.asignaturas    = rows;
+    S.clasificacion  = autoClassify(rows);
+
+    const result = await saveSolicitud({
+      personalData:  S.personalData,
+      asignaturas:   S.asignaturas,
+      clasificacion: S.clasificacion,
+      estado:        S.clasificacion,
+      dni:           S.personalData.pasaporte_nie_dni?.trim() || '',
+      pdfText:       S.pdfText.substring(0, 5000),
+    });
+
+    document.getElementById('procbox').classList.remove('on');
+    document.getElementById('procbtn').disabled = false;
+
+    if (result.duplicate) {
+      showDuplicateModal(result.existing, S);
+      return;
+    }
+
+    S.currentSolicitudId = result.id;
+    showSection('solicitudes');
+    setTimeout(() => openSolicitudDetail(result.id), 100);
+
+  } catch(err) {
+    document.getElementById('procbox').classList.remove('on');
+    document.getElementById('procbtn').disabled = false;
+    showErr(err.message || String(err));
+  }
+}
+
+function showDuplicateModal(existing, newData) {
+  const modal     = document.getElementById('modal-duplicate');
+  const dni       = existing.personalData?.pasaporte_nie_dni || '';
+  const nameEx    = `${existing.personalData?.apellidos||''} ${existing.personalData?.nombre||''}`.trim();
+  const nameNew   = `${newData.personalData?.apellidos||''} ${newData.personalData?.nombre||''}`.trim();
+  modal.innerHTML = `
+    <div class="modal">
+      <div class="modal-head">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--amber)" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        <h2>Alumno duplicado</h2>
+      </div>
+      <p style="color:var(--tx2);margin-bottom:14px;font-size:13px">El DNI/NIE <strong style="color:var(--tx)">${dni}</strong> ya existe en la base de datos.</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px">
+        <div style="background:var(--bg);border-radius:var(--r);padding:12px;border:1px solid var(--border)">
+          <div style="font-size:10px;color:var(--tx3);margin-bottom:4px;text-transform:uppercase">Registro existente</div>
+          <div style="font-weight:600">${nameEx}</div>
+          <div style="font-size:11px;color:var(--tx3)">${formatDate(existing.fecha_procesado)} · ${existing.asignaturas?.length||0} asig. · ${statePill(existing.clasificacion||'nuevo')}</div>
+        </div>
+        <div style="background:var(--bg);border-radius:var(--r);padding:12px;border:1px solid var(--border)">
+          <div style="font-size:10px;color:var(--tx3);margin-bottom:4px;text-transform:uppercase">Nueva solicitud</div>
+          <div style="font-weight:600">${nameNew}</div>
+          <div style="font-size:11px;color:var(--tx3)">Hoy · ${newData.asignaturas?.length||0} asig. · ${statePill(newData.clasificacion||'nuevo')}</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-danger" onclick="resolveDuplicate('replace',${existing.id})">Reemplazar registro existente</button>
+        <button class="btn btn-secondary" onclick="resolveDuplicate('merge',${existing.id})">Fusionar (revisión manual)</button>
+        <button class="btn btn-secondary" onclick="closeDuplicateModal()">Cancelar</button>
+      </div>
+    </div>`;
+  modal.classList.add('on');
+}
+
+async function resolveDuplicate(action, existingId) {
+  closeDuplicateModal();
+  if (action === 'replace') {
+    await deleteSolicitud(existingId);
+    const newId = await dbAdd('solicitudes', {
+      personalData:  S.personalData,
+      asignaturas:   S.asignaturas,
+      clasificacion: S.clasificacion,
+      estado:        S.clasificacion,
+      dni:           S.personalData.pasaporte_nie_dni?.trim() || '',
+      pdfText:       S.pdfText.substring(0, 5000),
+      fecha_procesado:  new Date().toISOString(),
+      fecha_modificado: new Date().toISOString(),
+    });
+    S.currentSolicitudId = newId;
+  } else {
+    await updateSolicitud(existingId, {
+      estado: 'en_duda',
+      _mergeCandidate: { personalData: S.personalData, asignaturas: S.asignaturas },
+    });
+    S.currentSolicitudId = existingId;
+  }
+  showSection('solicitudes');
+  setTimeout(() => openSolicitudDetail(S.currentSolicitudId), 100);
+}
+
+function closeDuplicateModal() {
+  document.getElementById('modal-duplicate').classList.remove('on');
+}
+
+
+/* ============================================================
+   // ── RENDER — SOLICITUDES ─────────────────────────────────
+   Listado y detalle de solicitudes
+   ============================================================ */
+
+async function renderSolicitudes() {
+  const sec        = document.getElementById('sec-solicitudes');
+  const solicitudes = await getAllSolicitudes();
+  const enDuda     = solicitudes.filter(s => s.estado === 'en_duda' || s.clasificacion === 'en_duda');
+
+  let html = `
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
+      <h2 style="font-size:18px;font-weight:700">Solicitudes</h2>
+      <span style="color:var(--tx3);font-size:13px">${solicitudes.length} registros</span>
+    </div>`;
+
+  if (enDuda.length) {
+    html += `<div class="alert-banner">
+      <svg viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <div class="alert-banner-text">${enDuda.length} solicitud${enDuda.length>1?'es':''} requiere${enDuda.length>1?'n':''} tu revisión (similitud insuficiente)</div>
+    </div>`;
+  }
+
+  if (!solicitudes.length) {
+    html += `<div style="text-align:center;padding:60px 20px;color:var(--tx3)">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin-bottom:12px"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+      <p>No hay solicitudes. <button class="btn btn-secondary btn-sm" onclick="showSection('nueva')">Procesar la primera</button></p>
+    </div>`;
+  } else {
+    html += `<div class="table-wrap"><table>
+      <thead><tr>
+        <th>Alumno</th><th>DNI/NIE</th><th>Universidad origen</th>
+        <th>Asig.</th><th>Clasificación</th><th>Fecha</th><th></th>
+      </tr></thead><tbody>`;
+    solicitudes
+      .sort((a,b) => new Date(b.fecha_procesado) - new Date(a.fecha_procesado))
+      .forEach(s => {
+        const name   = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim() || '—';
+        const univ   = s.personalData?.universidad_origen || '—';
+        const nAsig  = s.asignaturas?.length || 0;
+        const clasif = s.clasificacion || s.estado || 'nuevo';
+        const isAlert = clasif === 'en_duda';
+        html += `<tr style="${isAlert?'background:var(--redBg)':''}">
+          <td><strong>${name}</strong></td>
+          <td><span class="code">${s.personalData?.pasaporte_nie_dni||'—'}</span></td>
+          <td style="font-size:11px;color:var(--tx2)">${univ}</td>
+          <td style="text-align:center">${nAsig}</td>
+          <td>${statePill(clasif)}</td>
+          <td style="font-size:11px;color:var(--tx3)">${formatDate(s.fecha_procesado)}</td>
+          <td><button class="btn btn-secondary btn-sm" onclick="openSolicitudDetail(${s.id})">Ver</button></td>
+        </tr>`;
+      });
+    html += '</tbody></table></div>';
+  }
+
+  sec.innerHTML = html;
+  const badge = document.getElementById('badge-duda');
+  if (badge) { badge.style.display = enDuda.length ? 'inline' : 'none'; badge.textContent = enDuda.length; }
+}
+
+async function openSolicitudDetail(id) {
+  const s = await dbGet('solicitudes', id);
+  if (!s) return;
+  const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+  const sec  = document.getElementById('sec-solicitudes');
+  let html = `
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap">
+      <button class="btn btn-secondary btn-sm" onclick="renderSolicitudes()">← Volver</button>
+      <h2 style="font-size:18px;font-weight:700">${name}</h2>
+      ${statePill(s.clasificacion||'nuevo')}
+      ${s.clasificacion==='en_duda'?`<div class="alert-banner" style="flex:1;margin:0">
+        <svg viewBox="0 0 24 24" width="16" height="16"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/></svg>
+        <div class="alert-banner-text">Revisión humana requerida</div>
+      </div>`:''}
+    </div>
+    <div class="card">
+      <div class="card-header"><h2>Datos personales</h2></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        ${Object.entries(s.personalData||{}).map(([k,v])=>`
+          <div>
+            <div style="font-size:10px;color:var(--tx3);text-transform:uppercase;margin-bottom:2px">${k.replace(/_/g,' ')}</div>
+            <div style="font-size:13px;font-weight:500">${v||'—'}</div>
+          </div>`).join('')}
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><h2>Asignaturas</h2><span class="badge b-blue">${s.asignaturas?.length||0} total</span></div>
+      <div class="table-wrap">
+        <table><thead><tr>
+          <th>#</th><th>Código UPM</th><th>Asignatura UPM</th><th>Estado</th><th>Resolución</th><th>Precedentes</th>
+        </tr></thead><tbody>
+          ${(s.asignaturas||[]).map((a,i)=>`<tr>
+            <td style="color:var(--tx3)">${i+1}</td>
+            <td><span class="code">${a.codigo_upm||'—'}</span></td>
+            <td>${a.nombre_upm||'—'}</td>
+            <td>${statePill(a.estado_asig||'pendiente')}</td>
+            <td>${a.resolucion||'—'}</td>
+            <td style="font-size:11px;color:var(--tx3)">${(a._precMatches||[]).map(p=>`Nº${p.numero}`).slice(0,3).join(', ')||'—'}</td>
+          </tr>`).join('')}
+        </tbody></table>
+      </div>
+    </div>`;
+  sec.innerHTML = html;
+}
+
+
+/* ============================================================
+   // ── RENDER — stubs Plan 2+  ──────────────────────────────
+   ============================================================ */
+
+function renderConvocatorias() {
+  document.getElementById('sec-convocatorias').innerHTML =
+    '<div style="padding:60px;text-align:center;color:var(--tx3);font-size:13px">Convocatorias — disponible próximamente</div>';
+}
+function renderCorreos() {
+  document.getElementById('sec-correos').innerHTML =
+    '<div style="padding:60px;text-align:center;color:var(--tx3);font-size:13px">Correos — disponible próximamente</div>';
+}
+function renderInformes() {
+  document.getElementById('sec-informes').innerHTML =
+    '<div style="padding:60px;text-align:center;color:var(--tx3);font-size:13px">Informes — disponible próximamente</div>';
+}
+function renderEstadisticas() {
+  document.getElementById('sec-estadisticas').innerHTML =
+    '<div style="padding:60px;text-align:center;color:var(--tx3);font-size:13px">Estadísticas — disponible próximamente</div>';
+}
+function renderAdmin() {
+  document.getElementById('sec-admin').innerHTML = `
+    <div style="max-width:600px">
+      <h2 style="font-size:18px;font-weight:700;margin-bottom:16px">Administración</h2>
+      <div class="card">
+        <div class="card-header"><h2>Clave API Anthropic</h2></div>
+        <input type="password" id="admin-apikey" class="form-input"
+               placeholder="sk-ant-api03-…"
+               style="font-family:'JetBrains Mono',monospace;font-size:11px">
+        <button class="btn btn-primary" style="margin-top:8px" onclick="saveAdminApiKey()">Guardar</button>
+      </div>
+      <div class="card">
+        <div class="card-header"><h2>Base de datos</h2></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-secondary" onclick="exportBackup()">↓ Exportar backup</button>
+          <label class="btn btn-secondary" style="cursor:pointer">
+            ↑ Importar backup
+            <input type="file" accept=".json" style="display:none" onchange="importBackup(this.files[0])">
+          </label>
+        </div>
+      </div>
+    </div>`;
+  getConfig('apikey').then(k => {
+    const el = document.getElementById('admin-apikey');
+    if (el && k) el.value = k;
+  });
+}
+
+async function saveAdminApiKey() {
+  const k = document.getElementById('admin-apikey')?.value?.trim();
+  if (!k) return;
+  await setConfig('apikey', k);
+  S.apiKey = k;
+  alert('Clave guardada.');
+}
 
 
 /* ============================================================
@@ -541,7 +1408,7 @@ function exportBackup()        { /* Task 10 */ }
    Inicialización al cargar
    ============================================================ */
 
-(async function init() {
+async function init() {
   try {
     await openDB();
     document.getElementById('dbStatus').className = 'topbar-db-status ok';
@@ -554,12 +1421,37 @@ function exportBackup()        { /* Task 10 */ }
     console.error('IndexedDB init error:', err);
   }
 
-  // Load API key from config
-  S.apiKey = (await getConfig('apiKey')) || '';
+  // Auto-backup al cerrar (solo si hay datos)
+  window.addEventListener('beforeunload', async () => {
+    const sols = await getAllSolicitudes();
+    if (sols.length > 0) exportBackup();
+  });
 
-  // Render initial section
+  // Cargar API key guardada en memoria
+  S.apiKey = (await getConfig('apikey')) || '';
+
+  // Cargar seed de precedentes y planes
+  await loadSeedIfNeeded();
+
+  // Ofrecer importar backup si la BD está vacía
+  const sols = await getAllSolicitudes();
+  if (sols.length === 0) {
+    setTimeout(() => {
+      const statusEl = document.getElementById('seed-status');
+      if (statusEl) {
+        statusEl.innerHTML = `Base de datos vacía. <label class="btn btn-secondary btn-sm" style="cursor:pointer;display:inline-flex">
+          Importar backup
+          <input type="file" accept=".json" style="display:none" onchange="importBackup(this.files[0])">
+        </label>`;
+      }
+    }, 500);
+  }
+
+  // Mostrar sección inicial
   showSection('nueva');
-})();
+}
+
+document.addEventListener('DOMContentLoaded', init);
 </script>
 </body>
 </html>
