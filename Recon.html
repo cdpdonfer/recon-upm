@@ -1816,231 +1816,480 @@ async function genDocConv(convId, tipo) {
   }
 }
 
-async function generateActa(conv, solicitudes) {
-  const { Document, Paragraph, TextRun, Table, TableRow, TableCell, WidthType,
-          AlignmentType, HeadingLevel, BorderStyle, Packer } = docx;
+// ── DOCX helpers compartidos ─────────────────────────────
+function _b64ToBytes(b64) {
+  const bin = atob(b64);
+  const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
 
-  const miembros = (await getConfig('miembros_comision')) || [];
-  const gradoOrder = ['05TI','05IR','05IQ'];
+function _docxHelpers() {
+  const { Paragraph, TextRun, Table, TableRow, TableCell,
+          AlignmentType, WidthType, BorderStyle, ShadingType, ImageRun } = docx;
 
-  const boldPara = (text, opts={}) => new Paragraph({
-    children: [new TextRun({ text, bold: true, ...opts })],
-    alignment: AlignmentType.CENTER,
+  const bLine  = { style: BorderStyle.SINGLE, size: 4, color: '000000' };
+  const bAll   = { top: bLine, bottom: bLine, left: bLine, right: bLine };
+  const bNone  = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+  const bAllNone = { top: bNone, bottom: bNone, left: bNone, right: bNone };
+  const shadeBlue = { fill: 'C0CDE0', type: ShadingType.CLEAR };
+  const shadeGrey = { fill: 'EEEEEE', type: ShadingType.CLEAR };
+
+  // Times New Roman run
+  const r = (txt, opts = {}) => new TextRun({
+    text: String(txt || ''),
+    font: 'Times New Roman',
+    size: opts.sz || 24,
+    bold: !!opts.bold,
+    italics: !!opts.italic,
+    color: opts.color || '000000',
   });
 
-  const normalPara = (text, opts={}) => new Paragraph({
-    children: [new TextRun({ text, ...opts })],
+  // Paragraph helper
+  const p = (runs, opts = {}) => new Paragraph({
+    alignment: opts.center ? AlignmentType.CENTER
+             : opts.right  ? AlignmentType.RIGHT
+             : AlignmentType.LEFT,
+    spacing: { after: opts.after !== undefined ? opts.after : 120, line: 276 },
+    children: Array.isArray(runs) ? runs : [r(runs, opts)],
   });
 
-  const children = [];
+  const blank = (n = 200) => new Paragraph({ children: [r('')], spacing: { after: n } });
 
-  // Header
-  children.push(boldPara('SUBCOMISIÓN DE RECONOCIMIENTO DE ESTUDIOS', { size: 28 }));
-  children.push(boldPara('ESCUELA TÉCNICA SUPERIOR DE INGENIEROS INDUSTRIALES — UPM', { size: 22 }));
-  children.push(new Paragraph({ text: '' }));
-  children.push(boldPara(`Acta nº ${conv.numero_acta||'—'}`, { size: 26 }));
-  children.push(new Paragraph({ text: '' }));
-  children.push(normalPara(`Fecha: ${formatDate(conv.fecha)||'—'}`));
-  children.push(normalPara(`Lugar: Sala de reuniones ETSII — UPM`));
-  children.push(new Paragraph({ text: '' }));
+  // Logo paragraph using HEADER_B64
+  const logoBytes = typeof HEADER_B64 !== 'undefined' ? _b64ToBytes(HEADER_B64) : null;
+  const logoPara = logoBytes
+    ? new Paragraph({
+        spacing: { after: 0 },
+        children: [new ImageRun({ data: logoBytes, transformation: { width: 612, height: 104 }, type: 'jpg' })],
+      })
+    : p([r('ESCUELA TÉCNICA SUPERIOR DE INGENIEROS INDUSTRIALES — UPM', { bold: true, sz: 22 })], { center: true });
 
-  // Miembros
-  if (miembros.length) {
-    children.push(boldPara('Miembros de la Subcomisión', { size: 22 }));
-    miembros.forEach(m => children.push(normalPara(`• ${m}`)));
-    children.push(new Paragraph({ text: '' }));
+  // Table cell with blue header shading
+  const hCell = (text, w) => new TableCell({
+    borders: bAll,
+    width: { size: w, type: WidthType.DXA },
+    shading: shadeBlue,
+    margins: { top: 60, bottom: 60, left: 80, right: 80 },
+    children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [r(text, { bold: true, sz: 20 })] })],
+  });
+
+  const dCell = (text, w, center = false) => new TableCell({
+    borders: bAll,
+    width: { size: w, type: WidthType.DXA },
+    margins: { top: 40, bottom: 40, left: 80, right: 80 },
+    children: [new Paragraph({ alignment: center ? AlignmentType.CENTER : AlignmentType.LEFT, children: [r(text, { sz: 20 })] })],
+  });
+
+  return { r, p, blank, logoPara, hCell, dCell, bAll, bNone, bAllNone, shadeBlue, shadeGrey };
+}
+
+async function _packerSave(doc, filename) {
+  const { Packer } = docx;
+  let blob;
+  try {
+    blob = await Packer.toBlob(doc);
+  } catch(e) {
+    const b64 = await Packer.toBase64String(doc);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
   }
-
-  // Orden del día
-  children.push(boldPara('ORDEN DEL DÍA', { size: 22 }));
-  ['1. Lectura y aprobación del acta anterior.',
-   '2. Información general.',
-   '3. Resolución de solicitudes de reconocimiento de estudios.',
-   '4. Ruegos y preguntas.',
-   '5. Cierre de la sesión.',
-  ].forEach(pt => children.push(normalPara(pt)));
-  children.push(new Paragraph({ text: '' }));
-
-  // Punto 3: por grado
-  children.push(boldPara('3. Resolución de solicitudes de reconocimiento de estudios', { size: 22 }));
-  children.push(new Paragraph({ text: '' }));
-
-  for (const grado of gradoOrder) {
-    const sols = solicitudes.filter(s => {
-      const tit = norm(s.personalData?.titulacion_destino||'');
-      return tit.includes(grado);
-    });
-    if (!sols.length) continue;
-
-    children.push(new Paragraph({
-      children: [new TextRun({ text: `Grado ${grado}`, bold: true, size: 24 })],
-    }));
-    children.push(new Paragraph({ text: '' }));
-
-    const automaticos = [];
-    const comision    = [];
-    sols.forEach(s => {
-      if (s.clasificacion === 'automatico') automaticos.push(s);
-      else comision.push(s);
-    });
-
-    // Alumnos comisión
-    comision.forEach(s => {
-      const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
-      children.push(new Paragraph({
-        children: [new TextRun({ text: name, bold: true })],
-      }));
-      children.push(normalPara(
-        `Titulación origen: ${s.personalData?.titulacion_origen||'—'} — ${s.personalData?.universidad_origen||'—'}`
-      ));
-
-      // Tabla de asignaturas
-      const rows = [
-        new TableRow({ children: [
-          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Código', bold: true })] })] }),
-          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Asignatura UPM', bold: true })] })] }),
-          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Estado', bold: true })] })] }),
-          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Resolución', bold: true })] })] }),
-        ]}),
-        ...(s.asignaturas||[]).map(a => new TableRow({ children: [
-          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: a.codigo_upm||'' })] })] }),
-          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: a.nombre_upm||'' })] })] }),
-          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: a.estado_asig||'' })] })] }),
-          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: a.resolucion||'' })] })] }),
-        ]})),
-      ];
-      children.push(new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } }));
-      children.push(new Paragraph({ text: '' }));
-    });
-
-    // Automáticos
-    if (automaticos.length) {
-      children.push(new Paragraph({
-        children: [new TextRun({ text: 'PROPUESTAS POR PRECEDENTES (automáticas):', bold: true })],
-      }));
-      automaticos.forEach(s => {
-        const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
-        children.push(normalPara(`• ${name} — ${s.asignaturas?.length||0} asignatura(s)`));
-      });
-      children.push(new Paragraph({ text: '' }));
-    }
-  }
-
-  // Generate and download
-  const doc = new Document({ sections: [{ children }] });
-  const buf = await Packer.toBlob(doc);
-  const a   = document.createElement('a');
-  a.href     = URL.createObjectURL(buf);
-  a.download = `Acta_${conv.numero_acta||conv.nombre}_${(conv.fecha||'').slice(0,10)}.docx`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
   a.click();
   URL.revokeObjectURL(a.href);
 }
 
-async function generateRelacion(conv, solicitudes) {
-  const { Document, Paragraph, TextRun, Table, TableRow, TableCell, WidthType,
-          AlignmentType, Packer } = docx;
+const GRADO_NOMBRES = {
+  '05IR': 'Grado en Ingeniería de Organización Industrial',
+  '05IQ': 'Grado en Ingeniería Química',
+  '05TI': 'Grado en Ingeniería en Tecnologías Industriales',
+};
+
+// ── GENERAR ACTA ─────────────────────────────────────────
+async function generateActa(conv, solicitudes) {
+  const { Document, Paragraph, TextRun, Table, TableRow, TableCell,
+          AlignmentType, WidthType, Packer } = docx;
+  const { r, p, blank, logoPara, hCell, dCell, bAll } = _docxHelpers();
+
+  const miembros   = (await getConfig('miembros_comision')) || [];
+  const textoP1    = (await getConfig('acta_punto1')) || 'Leída el acta de la sesión anterior, es aprobada por unanimidad.';
+  const textoP2    = (await getConfig('acta_punto2')) || 'Sin información general que trasladar.';
+  const gradoOrder = ['05TI', '05IR', '05IQ'];
 
   const children = [];
 
-  // Header
-  children.push(new Paragraph({
-    children: [new TextRun({ text: 'RELACIÓN DE SOLICITUDES DE RECONOCIMIENTO DE ESTUDIOS', bold: true, size: 26 })],
-    alignment: AlignmentType.CENTER,
-  }));
-  children.push(new Paragraph({
-    children: [new TextRun({ text: `Sesión nº ${conv.numero_sesion||conv.numero_acta||'—'} — Fecha: ${formatDate(conv.fecha)||'—'}`, size: 22 })],
-    alignment: AlignmentType.CENTER,
-  }));
-  children.push(new Paragraph({ text: '' }));
+  // ── CABECERA ──────────────────────────────────────────────
+  children.push(logoPara);
+  children.push(blank(400));
+  children.push(p([r('SUBCOMISIÓN DE RECONOCIMIENTO DE ESTUDIOS', { bold: true, sz: 28 })], { center: true, after: 80 }));
+  children.push(p([r('ESCUELA TÉCNICA SUPERIOR DE INGENIEROS INDUSTRIALES', { bold: true, sz: 22 })], { center: true, after: 80 }));
+  children.push(p([r('UNIVERSIDAD POLITÉCNICA DE MADRID', { bold: true, sz: 22 })], { center: true, after: 240 }));
+  children.push(p([r(`Acta nº ${conv.numero_acta||'—'}`, { bold: true, sz: 26 })], { center: true, after: 80 }));
+  children.push(p([r(`Sesión nº ${conv.numero_sesion||conv.numero_acta||'—'}`, { sz: 22 })], { center: true, after: 240 }));
 
-  const favorable    = solicitudes.flatMap(s=>(s.asignaturas||[]).filter(a=>a.estado_asig==='favorable'||a.resolucion?.toLowerCase()==='favorable'));
-  const desfavorable = solicitudes.flatMap(s=>(s.asignaturas||[]).filter(a=>a.estado_asig==='desfavorable'||a.resolucion?.toLowerCase()==='desfavorable'));
-  const pendiente    = solicitudes.flatMap(s=>(s.asignaturas||[]).filter(a=>a.estado_asig==='pendiente'||a.estado_asig==='en_duda'));
+  // ── PÁRRAFO DE APERTURA ───────────────────────────────────
+  const hora  = conv.hora || '10:00';
+  const lugar = conv.lugar || 'Sala de reuniones de la ETSII — UPM';
+  children.push(p([
+    r('En Madrid, a '), r(formatDate(conv.fecha) || '—', { bold: true }),
+    r(`, a las ${hora} horas, se reúne en ${lugar} la Subcomisión de Reconocimiento de Estudios de la E.T.S.I. Industriales para celebrar sesión ordinaria.`),
+  ], { after: 200 }));
 
-  children.push(new Paragraph({
-    children: [new TextRun({ text: `Total solicitudes: ${solicitudes.length} | Favorables: ${favorable.length} | Desfavorables: ${desfavorable.length} | Pendientes: ${pendiente.length}` })],
-  }));
-  children.push(new Paragraph({ text: '' }));
+  // ── MIEMBROS ──────────────────────────────────────────────
+  if (miembros.length) {
+    children.push(p([r('Asisten los siguientes miembros:', { bold: true })], { after: 80 }));
+    miembros.forEach(m => {
+      const [nombre, cargo, asistencia] = Array.isArray(m) ? m : [m, '', 'Asiste'];
+      children.push(p([
+        r(`• ${nombre}`, { bold: true }),
+        r(cargo ? ` — ${cargo}` : ''),
+        r(asistencia ? ` (${asistencia})` : ' (Asiste)', { italic: true }),
+      ], { after: 60 }));
+    });
+    children.push(blank(200));
+  }
 
-  const gradoOrder = ['05TI','05IR','05IQ'];
+  // ── ORDEN DEL DÍA ─────────────────────────────────────────
+  children.push(p([r('ORDEN DEL DÍA', { bold: true, sz: 24 })], { center: true, after: 160 }));
+  [
+    '1. Lectura y aprobación del acta de la sesión anterior.',
+    '2. Información general.',
+    '3. Reconocimiento de estudios.',
+    '4. Ruegos y preguntas.',
+    '5. Cierre de la sesión.',
+  ].forEach(pt => children.push(p([r(pt)], { after: 80 })));
+  children.push(blank(240));
+
+  // ── PUNTO 1 ───────────────────────────────────────────────
+  children.push(p([r('1. Lectura y aprobación del acta de la sesión anterior.', { bold: true })], { after: 80 }));
+  children.push(p([r(textoP1)], { after: 200 }));
+
+  // ── PUNTO 2 ───────────────────────────────────────────────
+  children.push(p([r('2. Información general.', { bold: true })], { after: 80 }));
+  children.push(p([r(textoP2)], { after: 200 }));
+
+  // ── PUNTO 3: RECONOCIMIENTO ───────────────────────────────
+  children.push(p([r('3. Reconocimiento de estudios.', { bold: true })], { after: 80 }));
+  children.push(p([
+    r(`Se presentan a la Subcomisión las solicitudes de reconocimiento de estudios correspondientes a la convocatoria `),
+    r(conv.nombre || '', { bold: true }),
+    r(conv.curso_academico ? `, curso académico ${conv.curso_academico}.` : '.'),
+  ], { after: 200 }));
 
   for (const grado of gradoOrder) {
-    const sols = solicitudes
-      .filter(s => norm(s.personalData?.titulacion_destino||'').includes(grado))
-      .sort((a,b) => {
+    const gradoSols = solicitudes
+      .filter(s => (s.personalData?.titulacion_destino || '').toUpperCase().includes(grado))
+      .sort((a, b) => {
         const na = `${a.personalData?.apellidos||''} ${a.personalData?.nombre||''}`;
         const nb = `${b.personalData?.apellidos||''} ${b.personalData?.nombre||''}`;
-        return na.localeCompare(nb);
+        return na.localeCompare(nb, 'es');
       });
-    if (!sols.length) continue;
+    if (!gradoSols.length) continue;
 
-    children.push(new Paragraph({
-      children: [new TextRun({ text: `Grado ${grado}`, bold: true, size: 24 })],
-    }));
-    children.push(new Paragraph({ text: '' }));
+    const gradoNombre = GRADO_NOMBRES[grado] || grado;
+    children.push(p([r(`${gradoNombre} (${grado})`, { bold: true, sz: 22 })], { after: 120 }));
 
-    for (const s of sols) {
-      const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
-      children.push(new Paragraph({ children: [new TextRun({ text: name, bold: true })] }));
+    const comision    = gradoSols.filter(s => s.clasificacion !== 'automatico');
+    const automaticos = gradoSols.filter(s => s.clasificacion === 'automatico');
 
-      const makeAsigTable = (asigs, label) => {
-        if (!asigs.length) return;
-        children.push(new Paragraph({ children: [new TextRun({ text: label })] }));
+    // ── Alumnos comisión (informes de profesores) ─────────
+    for (const s of comision) {
+      const apellidos = s.personalData?.apellidos || '';
+      const nombre    = s.personalData?.nombre    || '';
+      const fullName  = `${apellidos}, ${nombre}`.trim().replace(/^,\s*|,\s*$/, '');
+      children.push(p([r(fullName, { bold: true })], { after: 60 }));
+      children.push(p([
+        r('Titulación de origen: '),
+        r(s.personalData?.titulacion_origen || '—', { italic: true }),
+        r(' — '),
+        r(s.personalData?.universidad_origen || '—', { italic: true }),
+        r(s.personalData?.pais_origen ? ` (${s.personalData.pais_origen})` : ''),
+      ], { after: 60 }));
+      children.push(p([
+        r('Titulación de destino: '),
+        r(gradoNombre, { italic: true }),
+      ], { after: 120 }));
+
+      // Tabla: código UPM | nombre UPM | asig origen | inf. favorable
+      const asigs = s.asignaturas || [];
+      if (asigs.length) {
         const rows = [
           new TableRow({ children: [
-            new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Código', bold: true })] })] }),
-            new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Asignatura', bold: true })] })] }),
-            new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Resolución', bold: true })] })] }),
+            hCell('Cód. UPM', 1200),
+            hCell('Asignatura UPM', 3200),
+            hCell('Asignatura(s) de origen', 3400),
+            hCell('Inf. Favorable\nSí / No', 1200),
           ]}),
-          ...asigs.map(a => new TableRow({ children: [
-            new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: a.codigo_upm||'' })] })] }),
-            new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: a.nombre_upm||'' })] })] }),
-            new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: a.resolucion||a.estado_asig||'' })] })] }),
-          ]})),
+          ...asigs.map(a => {
+            const origs = (a.origen || []).filter(o => o.nombre_orig);
+            const origTxt = origs.length
+              ? origs.map((o, k) => `${k+1}) ${o.codigo_orig ? o.codigo_orig+' ' : ''}${o.nombre_orig}`).join('\n')
+              : '—';
+            const informe = a.estado_asig === 'favorable'    ? 'Sí'
+                          : a.estado_asig === 'desfavorable' ? 'No'
+                          : '';
+            return new TableRow({ children: [
+              dCell(a.codigo_upm || '', 1200, true),
+              dCell(a.nombre_upm || '', 3200),
+              dCell(origTxt, 3400),
+              dCell(informe, 1200, true),
+            ]});
+          }),
         ];
-        children.push(new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } }));
-        children.push(new Paragraph({ text: '' }));
-      };
-
-      const aFav  = (s.asignaturas||[]).filter(a=>a.estado_asig==='favorable'||a.estado_asig==='automatico'||a.resolucion?.toLowerCase()==='favorable');
-      const aDesf = (s.asignaturas||[]).filter(a=>a.estado_asig==='desfavorable'||a.resolucion?.toLowerCase()==='desfavorable');
-      const aPend = (s.asignaturas||[]).filter(a=>a.estado_asig==='pendiente'||a.estado_asig==='en_duda');
-
-      makeAsigTable(aFav,  '✓ Favorables');
-      makeAsigTable(aDesf, '✗ Desfavorables');
-      makeAsigTable(aPend, '◌ Pendientes');
+        children.push(new Table({
+          width: { size: 9000, type: WidthType.DXA },
+          columnWidths: [1200, 3200, 3400, 1200],
+          rows,
+        }));
+      }
+      children.push(blank(240));
     }
-    children.push(new Paragraph({ text: '' }));
+
+    // ── Alumnos automáticos (por precedentes) ─────────────
+    if (automaticos.length) {
+      children.push(p([r('PROPUESTAS DE RECONOCIMIENTO POR PRECEDENTES', { bold: true, sz: 22 })], { after: 80 }));
+      children.push(p([r('Las siguientes solicitudes se resuelven automáticamente por existir precedente válido:')], { after: 80 }));
+      automaticos.forEach(s => {
+        const apellidos = s.personalData?.apellidos || '';
+        const nombre    = s.personalData?.nombre    || '';
+        const fullName  = `${apellidos}, ${nombre}`.trim().replace(/^,\s*|,\s*$/, '');
+        children.push(p([
+          r(`• ${fullName}`, { bold: true }),
+          r(` — ${s.personalData?.titulacion_origen || '—'} (${s.personalData?.universidad_origen || '—'})`),
+          r(` → ${gradoNombre}`),
+        ], { after: 60 }));
+      });
+      children.push(blank(200));
+    }
   }
 
-  // Pendientes por profesor
-  const byProf = {};
-  solicitudes.forEach(s => {
-    (s.asignaturas||[]).filter(a=>a.estado_asig==='pendiente'||a.estado_asig==='en_duda').forEach(a => {
-      const prof = a.ponente_pie || a.email_ponente || 'Desconocido';
-      if (!byProf[prof]) byProf[prof] = [];
-      const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
-      byProf[prof].push({ nombre_upm: a.nombre_upm, alumno: name });
-    });
+  // ── PUNTO 4 ───────────────────────────────────────────────
+  children.push(p([r('4. Ruegos y preguntas.', { bold: true })], { after: 80 }));
+  children.push(p([r('Sin intervenciones.')], { after: 200 }));
+
+  // ── PUNTO 5 CIERRE ────────────────────────────────────────
+  children.push(p([r('5. Cierre de la sesión.', { bold: true })], { after: 80 }));
+  children.push(p([
+    r(`Sin más asuntos que tratar, el/la Presidente/a levanta la sesión en Madrid, a ${formatDate(conv.fecha) || '—'}.`),
+  ], { after: 400 }));
+
+  // ── FIRMAS ────────────────────────────────────────────────
+  const firmaPresidente = (await getConfig('firma_presidente')) || 'El/La Presidente/a';
+  const firmaSecretario = (await getConfig('firma_secretario')) || 'El/La Secretario/a';
+  children.push(new Table({
+    width: { size: 9000, type: WidthType.DXA },
+    columnWidths: [4400, 200, 4400],
+    rows: [new TableRow({ children: [
+      new TableCell({
+        borders: { top: { style: 'none', size: 0, color: 'FFFFFF' }, bottom: { style: 'none', size: 0, color: 'FFFFFF' }, left: { style: 'none', size: 0, color: 'FFFFFF' }, right: { style: 'none', size: 0, color: 'FFFFFF' } },
+        children: [
+          p([r(firmaPresidente, { bold: true })], { center: true, after: 600 }),
+          p([r('Firma:')], { center: true, after: 0 }),
+          blank(400),
+        ],
+      }),
+      new TableCell({ borders: { top: { style: 'none', size: 0, color: 'FFFFFF' }, bottom: { style: 'none', size: 0, color: 'FFFFFF' }, left: { style: 'none', size: 0, color: 'FFFFFF' }, right: { style: 'none', size: 0, color: 'FFFFFF' } }, children: [blank()] }),
+      new TableCell({
+        borders: { top: { style: 'none', size: 0, color: 'FFFFFF' }, bottom: { style: 'none', size: 0, color: 'FFFFFF' }, left: { style: 'none', size: 0, color: 'FFFFFF' }, right: { style: 'none', size: 0, color: 'FFFFFF' } },
+        children: [
+          p([r(firmaSecretario, { bold: true })], { center: true, after: 600 }),
+          p([r('Firma:')], { center: true, after: 0 }),
+          blank(400),
+        ],
+      }),
+    ]})]
+  }));
+
+  const document = new Document({
+    styles: { default: { document: { run: { font: 'Times New Roman', size: 24 } } } },
+    sections: [{
+      properties: {
+        page: {
+          size: { width: 11906, height: 16838 },
+          margin: { top: 1134, right: 1134, bottom: 1417, left: 1134 },
+        },
+      },
+      children,
+    }],
   });
 
-  if (Object.keys(byProf).length) {
-    children.push(new Paragraph({ children: [new TextRun({ text: 'PENDIENTES POR PROFESOR', bold: true, size: 24 })] }));
-    children.push(new Paragraph({ text: '' }));
-    Object.entries(byProf).forEach(([prof, items]) => {
-      children.push(new Paragraph({ children: [new TextRun({ text: prof, bold: true })] }));
-      items.forEach(it => children.push(new Paragraph({ children: [new TextRun({ text: `  • ${it.nombre_upm} — ${it.alumno}` })] })));
-      children.push(new Paragraph({ text: '' }));
-    });
+  await _packerSave(document, `Acta_${conv.numero_acta||conv.nombre}_${(conv.fecha||'').slice(0,10)}.docx`);
+}
+
+// ── GENERAR RELACIÓN DE SOLICITANTES ─────────────────────
+async function generateRelacion(conv, solicitudes) {
+  const { Document, Paragraph, TextRun, Table, TableRow, TableCell,
+          AlignmentType, WidthType, Packer } = docx;
+  const { r, p, blank, logoPara, hCell, dCell, bAll } = _docxHelpers();
+
+  const gradoOrder = ['05TI', '05IR', '05IQ'];
+  const children   = [];
+
+  // ── CABECERA ──────────────────────────────────────────────
+  children.push(logoPara);
+  children.push(blank(400));
+  children.push(p([r('SUBCOMISIÓN DE RECONOCIMIENTO DE ESTUDIOS', { bold: true, sz: 26 })], { center: true, after: 80 }));
+  children.push(p([r('ESCUELA TÉCNICA SUPERIOR DE INGENIEROS INDUSTRIALES — UPM', { sz: 22 })], { center: true, after: 80 }));
+  children.push(p([r('RELACIÓN DE SOLICITANTES DE RECONOCIMIENTO DE ESTUDIOS', { bold: true, sz: 24 })], { center: true, after: 160 }));
+
+  children.push(p([
+    r(`Convocatoria: `, { bold: true }),
+    r(conv.nombre || '—'),
+    r(conv.curso_academico ? `  |  Curso académico: ${conv.curso_academico}` : ''),
+  ], { after: 80 }));
+  children.push(p([
+    r(`Sesión nº ${conv.numero_sesion || conv.numero_acta || '—'}`, { bold: true }),
+    r(`  |  Fecha: ${formatDate(conv.fecha) || '—'}`),
+  ], { after: 80 }));
+
+  // Resumen
+  const totalSols    = solicitudes.length;
+  const totalAuto    = solicitudes.filter(s => s.clasificacion === 'automatico').length;
+  const totalComision = solicitudes.filter(s => s.clasificacion !== 'automatico').length;
+  children.push(p([
+    r(`Total solicitudes: ${totalSols}  |  Por precedentes: ${totalAuto}  |  Comisión: ${totalComision}`),
+  ], { after: 240 }));
+
+  // ── POR GRADO ─────────────────────────────────────────────
+  for (const grado of gradoOrder) {
+    const gradoSols = solicitudes
+      .filter(s => (s.personalData?.titulacion_destino || '').toUpperCase().includes(grado))
+      .sort((a, b) => {
+        const na = `${a.personalData?.apellidos||''} ${a.personalData?.nombre||''}`;
+        const nb = `${b.personalData?.apellidos||''} ${b.personalData?.nombre||''}`;
+        return na.localeCompare(nb, 'es');
+      });
+    if (!gradoSols.length) continue;
+
+    const gradoNombre = GRADO_NOMBRES[grado] || grado;
+    children.push(p([r(`${gradoNombre} (${grado})`, { bold: true, sz: 24 })], { after: 120 }));
+
+    for (const s of gradoSols) {
+      const apellidos = s.personalData?.apellidos || '';
+      const nombre    = s.personalData?.nombre    || '';
+      const fullName  = `${apellidos}, ${nombre}`.trim().replace(/^,\s*|,\s*$/, '');
+      children.push(p([r(fullName, { bold: true, sz: 22 })], { after: 40 }));
+      children.push(p([
+        r('Titulación de origen: ', { bold: true }),
+        r(`${s.personalData?.titulacion_origen || '—'} — ${s.personalData?.universidad_origen || '—'}`),
+      ], { after: 40 }));
+      children.push(p([
+        r('Titulación de destino: ', { bold: true }),
+        r(gradoNombre),
+      ], { after: 100 }));
+
+      const asigs = s.asignaturas || [];
+      const aFav  = asigs.filter(a => a.estado_asig === 'favorable' || a.estado_asig === 'automatico');
+      const aDesf = asigs.filter(a => a.estado_asig === 'desfavorable');
+      const aPend = asigs.filter(a => a.estado_asig === 'pendiente' || a.estado_asig === 'en_duda' || a.estado_asig === 'correo_enviado');
+
+      const makeTable = (lista, label) => {
+        if (!lista.length) return;
+        children.push(p([r(label, { bold: true })], { after: 60 }));
+        const rows = [
+          new TableRow({ children: [
+            hCell('Cód. UPM', 1200),
+            hCell('Asignatura UPM', 3400),
+            hCell('Asignatura(s) de origen', 4400),
+          ]}),
+          ...lista.map(a => {
+            const origs = (a.origen || []).filter(o => o.nombre_orig);
+            const origTxt = origs.length
+              ? origs.map((o, k) => `${k+1}) ${o.codigo_orig ? o.codigo_orig+' ' : ''}${o.nombre_orig}`).join('\n')
+              : '—';
+            return new TableRow({ children: [
+              dCell(a.codigo_upm || '', 1200, true),
+              dCell(a.nombre_upm || '', 3400),
+              dCell(origTxt, 4400),
+            ]});
+          }),
+        ];
+        children.push(new Table({
+          width: { size: 9000, type: WidthType.DXA },
+          columnWidths: [1200, 3400, 4400],
+          rows,
+        }));
+        children.push(blank(120));
+      };
+
+      makeTable(aFav,  '✓ Informe favorable / Automático por precedente:');
+      makeTable(aDesf, '✗ Informe desfavorable:');
+      makeTable(aPend, '◌ Pendiente de informe:');
+
+      // Desglose pendientes por profesor
+      if (aPend.length) {
+        const byProf = {};
+        aPend.forEach(a => {
+          const prof = a.ponente_pie || a.email_ponente || 'Sin asignar';
+          if (!byProf[prof]) byProf[prof] = [];
+          byProf[prof].push(a.nombre_upm || a.codigo_upm || '—');
+        });
+        children.push(p([r('Pendientes por ponente:', { italic: true })], { after: 40 }));
+        Object.entries(byProf).forEach(([prof, asignos]) => {
+          children.push(p([
+            r(`  • ${prof}: `, { italic: true }),
+            r(asignos.join(', ')),
+          ], { after: 40 }));
+        });
+      }
+      children.push(blank(200));
+    }
   }
 
-  const doc = new Document({ sections: [{ children }] });
-  const buf = await Packer.toBlob(doc);
-  const a   = document.createElement('a');
-  a.href     = URL.createObjectURL(buf);
-  a.download = `Relacion_${conv.numero_sesion||conv.numero_acta||conv.nombre}_${(conv.fecha||'').slice(0,10)}.docx`;
-  a.click();
-  URL.revokeObjectURL(a.href);
+  // ── INFORMES PENDIENTES DE EMISIÓN ────────────────────────
+  const pendByProf = {};
+  solicitudes.forEach(s => {
+    const alumno = `${s.personalData?.apellidos||''}, ${s.personalData?.nombre||''}`.trim().replace(/^,\s*|,\s*$/, '');
+    (s.asignaturas || [])
+      .filter(a => a.estado_asig === 'pendiente' || a.estado_asig === 'en_duda' || a.estado_asig === 'correo_enviado')
+      .forEach(a => {
+        const prof = a.ponente_pie || a.email_ponente || 'Sin asignar';
+        if (!pendByProf[prof]) pendByProf[prof] = [];
+        pendByProf[prof].push({ alumno, asignatura: a.nombre_upm || a.codigo_upm || '—', codigo: a.codigo_upm || '' });
+      });
+  });
+
+  if (Object.keys(pendByProf).length) {
+    children.push(p([r('INFORMES PENDIENTES DE EMISIÓN', { bold: true, sz: 24 })], { center: true, after: 160 }));
+    const profRows = [
+      new TableRow({ children: [
+        hCell('Ponente', 2800),
+        hCell('Alumno/a', 2800),
+        hCell('Asignatura UPM', 3400),
+      ]}),
+      ...Object.entries(pendByProf).flatMap(([prof, items]) =>
+        items.map((it, idx) => new TableRow({ children: [
+          dCell(idx === 0 ? prof : '', 2800),
+          dCell(it.alumno, 2800),
+          dCell(it.asignatura, 3400),
+        ]}))
+      ),
+    ];
+    children.push(new Table({
+      width: { size: 9000, type: WidthType.DXA },
+      columnWidths: [2800, 2800, 3400],
+      rows: profRows,
+    }));
+  }
+
+  const document = new Document({
+    styles: { default: { document: { run: { font: 'Times New Roman', size: 24 } } } },
+    sections: [{
+      properties: {
+        page: {
+          size: { width: 11906, height: 16838 },
+          margin: { top: 1134, right: 1134, bottom: 1417, left: 1134 },
+        },
+      },
+      children,
+    }],
+  });
+
+  await _packerSave(document, `Relacion_${conv.numero_sesion||conv.numero_acta||conv.nombre}_${(conv.fecha||'').slice(0,10)}.docx`);
 }
 async function renderCorreos() {
   const sec = document.getElementById('sec-correos');
