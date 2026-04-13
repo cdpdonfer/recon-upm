@@ -1468,6 +1468,10 @@ async function openSolicitudDetail(id) {
       <h2 style="font-size:18px;font-weight:700">${name}</h2>
       ${statePill(s.clasificacion||'nuevo')}
       ${conv?`<span class="badge b-blue">📅 ${conv.nombre}</span>`:''}
+      <button class="btn btn-success btn-sm" style="margin-left:auto" onclick="exportarExcelSolicitud(${id})">
+        <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Exportar Excel
+      </button>
       ${s.clasificacion==='en_duda'?`<div class="alert-banner" style="flex:1;margin:0">
         <svg viewBox="0 0 24 24" width="16" height="16"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/></svg>
         <div class="alert-banner-text">Revisión humana requerida</div>
@@ -1518,6 +1522,62 @@ async function saveSolicitudDetail(id) {
   await updateSolicitud(id, { personalData: newPD, asignaturas: newAsig, clasificacion: newClasif, estado: newClasif });
   // Refresh detail
   openSolicitudDetail(id);
+}
+
+async function exportarExcelSolicitud(id) {
+  const s = await dbGet('solicitudes', id);
+  if (!s) return;
+  const d  = s.personalData || {};
+  const wb = XLSX.utils.book_new();
+
+  // Hoja 1 — Datos personales
+  const ws1 = XLSX.utils.aoa_to_sheet([
+    ['SOLICITUD RECONOCIMIENTO DE CRÉDITOS — UPM'], [],
+    ['Campo','Valor'],
+    ['Apellidos',           d.apellidos           || ''],
+    ['Nombre',              d.nombre              || ''],
+    ['DNI/NIE/Pasaporte',   d.pasaporte_nie_dni   || ''],
+    ['Nacionalidad',        d.nacionalidad        || ''],
+    ['Teléfono',            d.telefono            || ''],
+    ['E-mail',              d.email               || ''],
+    ['Titulación origen',   d.titulacion_origen   || ''],
+    ['Universidad origen',  d.universidad_origen  || ''],
+    ['País',                d.pais_origen         || ''],
+    ['Titulación destino UPM', d.titulacion_destino || ''],
+    ['Fecha solicitud',     d.fecha_solicitud     || ''],
+    ['Clasificación',       s.clasificacion       || ''],
+    ['Fecha procesado',     formatDate(s.fecha_procesado)],
+  ]);
+  ws1['!cols'] = [{wch:28},{wch:45}];
+  XLSX.utils.book_append_sheet(wb, ws1, 'Datos Personales');
+
+  // Hoja 2 — Asignaturas
+  const header = [
+    '#','Código UPM','Asignatura UPM','Cr.UPM','Tipo','Curso',
+    'Ponente','Departamento',
+    'Asig.Orig1','Nota1','Cr1','Año1','Cód.Orig1',
+    'Asig.Orig2','Nota2','Cr2','Año2','Cód.Orig2',
+    'Asig.Orig3','Nota3','Cr3','Año3','Cód.Orig3',
+    'Nº Precedentes','Detalle Precedentes','Resolución','Estado',
+  ];
+  const rows = (s.asignaturas || []).map((r, i) => {
+    const o  = r.origen || [];
+    const pd = (r._precMatches || []).map(p => `Nº${p.numero}(${p.curso})`).join(' | ');
+    return [
+      i+1, r.codigo_upm||'', r.nombre_upm||'', r.creditos_upm||'', r.tipo||'', r.curso||'',
+      r.ponente_pie||'', r.nombre_depto||'',
+      (o[0]||{}).nombre_orig||'', (o[0]||{}).nota||'', (o[0]||{}).creditos||'', (o[0]||{}).anio||'', (o[0]||{}).codigo_orig||'',
+      (o[1]||{}).nombre_orig||'', (o[1]||{}).nota||'', (o[1]||{}).creditos||'', (o[1]||{}).anio||'', (o[1]||{}).codigo_orig||'',
+      (o[2]||{}).nombre_orig||'', (o[2]||{}).nota||'', (o[2]||{}).creditos||'', (o[2]||{}).anio||'', (o[2]||{}).codigo_orig||'',
+      r._precCount||0, pd, r.resolucion||'', r.estado_asig||'pendiente',
+    ];
+  });
+  const ws2 = XLSX.utils.aoa_to_sheet([header, ...rows]);
+  ws2['!cols'] = [3,12,32,5,5,12,28,28,28,5,4,5,12,28,5,4,5,12,28,5,4,5,12,4,40,12,12].map(w => ({wch:w}));
+  XLSX.utils.book_append_sheet(wb, ws2, 'Asignaturas');
+
+  const apellidos = (d.apellidos || 'alumno').replace(/\s+/g, '_');
+  XLSX.writeFile(wb, `reconocimiento_${apellidos}.xlsx`);
 }
 
 
