@@ -1546,7 +1546,7 @@ async function openSolicitudDetail(id) {
       // Fila de asignaturas de origen expandidas
       const origDetalles = origs.map((o,oi) => {
         const nota = o.nota ? `<span style="font-weight:600;color:${parseFloat(o.nota)>=5?'var(--green)':'var(--red)'}">${o.nota}</span>` : '—';
-        return `<tr style="background:var(--bg);font-size:11px" id="orig-row-${id}-${i}-${oi}">
+        return `<tr style="background:var(--bg);font-size:11px;display:none" id="orig-row-${id}-${i}-${oi}">
           <td colspan="2" style="padding:4px 8px 4px 32px;color:var(--tx3)">${oi+1}) ${o.codigo_orig?`<span class="code" style="font-size:10px">${o.codigo_orig}</span> `:''}${o.nombre_orig}</td>
           <td style="text-align:center">${nota}</td>
           <td style="text-align:center;color:var(--tx2)">${o.creditos||'—'} cr</td>
@@ -1737,7 +1737,7 @@ function sortAsigTable(id, key) {
     const origs=(a.origen||[]).filter(o=>o.nombre_orig);
     const nota=(esEspanola&&origs.length>1)?calcNota(origs):null;
     const notaBadge=nota?`<span style="font-size:10px;background:var(--surface2);padding:1px 6px;border-radius:10px;margin-left:4px;color:${parseFloat(nota)>=5?'var(--green)':'var(--red)'}">∑${nota}</span>`:'';
-    const origDetalles=origs.map((o,oi)=>`<tr style="background:var(--bg);font-size:11px">
+    const origDetalles=origs.map((o,oi)=>`<tr style="background:var(--bg);font-size:11px;display:none">
       <td colspan="2" style="padding:4px 8px 4px 32px;color:var(--tx3)">${oi+1}) ${o.codigo_orig?`<span class="code" style="font-size:10px">${o.codigo_orig}</span> `:''}${o.nombre_orig}</td>
       <td style="text-align:center">${o.nota?`<span style="font-weight:600;color:${parseFloat(o.nota)>=5?'var(--green)':'var(--red)'}">${o.nota}</span>`:'—'}</td>
       <td style="text-align:center;color:var(--tx2)">${o.creditos||'—'} cr</td>
