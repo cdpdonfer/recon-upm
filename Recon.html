@@ -241,7 +241,7 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
    ============================================================ */
 
 const DB_NAME    = 'ReconUPM';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let _db = null;
 function openDB() {
@@ -266,6 +266,11 @@ function openDB() {
       }
       if (!db.objectStoreNames.contains('planes_cache')) {
         db.createObjectStore('planes_cache', { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains('convocatorias')) {
+        const conv = db.createObjectStore('convocatorias', { keyPath: 'id', autoIncrement: true });
+        conv.createIndex('fecha',  'fecha',  { unique: false });
+        conv.createIndex('estado', 'estado', { unique: false });
       }
     };
 
@@ -394,6 +399,21 @@ function deleteSolicitud(id) {
 function getAllSolicitudes() {
   return dbGetAll('solicitudes');
 }
+
+// ── Convocatorias CRUD ──────────────────────────────────────
+function getAllConvocatorias() { return dbGetAll('convocatorias'); }
+function getConvocatoria(id)   { return dbGet('convocatorias', id); }
+function addConvocatoria(data) {
+  const now = new Date().toISOString();
+  return dbAdd('convocatorias', { ...data, estado: data.estado || 'borrador', created_at: now });
+}
+function updateConvocatoria(id, changes) {
+  return getConvocatoria(id).then(rec => {
+    if (!rec) throw new Error('Convocatoria no encontrada id=' + id);
+    return dbPut('convocatorias', { ...rec, ...changes, id });
+  });
+}
+function deleteConvocatoria(id) { return dbDelete('convocatorias', id); }
 
 
 /* ============================================================
@@ -1281,12 +1301,33 @@ function closeDuplicateModal() {
    ============================================================ */
 
 async function renderSolicitudes() {
-  const sec        = document.getElementById('sec-solicitudes');
-  const solicitudes = await getAllSolicitudes();
-  const enDuda     = solicitudes.filter(s => s.estado === 'en_duda' || s.clasificacion === 'en_duda');
+  const sec         = document.getElementById('sec-solicitudes');
+  const [solicitudes, convocatorias] = await Promise.all([getAllSolicitudes(), getAllConvocatorias()]);
+  const enDuda      = solicitudes.filter(s => s.estado === 'en_duda' || s.clasificacion === 'en_duda');
+  const convMap     = Object.fromEntries(convocatorias.map(c => [c.id, c]));
+
+  // Read current filter values if filter bar already exists
+  const fEstado  = document.getElementById('sol-f-estado')?.value  || '';
+  const fSearch  = document.getElementById('sol-f-search')?.value  || '';
+  const fConvoc  = document.getElementById('sol-f-convoc')?.value  || '';
+
+  const badge = document.getElementById('badge-duda');
+  if (badge) { badge.style.display = enDuda.length ? 'inline' : 'none'; badge.textContent = enDuda.length; }
+
+  let filtered = solicitudes.slice().sort((a,b) => new Date(b.fecha_procesado) - new Date(a.fecha_procesado));
+  if (fEstado) filtered = filtered.filter(s => (s.clasificacion||s.estado||'nuevo') === fEstado);
+  if (fConvoc) filtered = filtered.filter(s => String(s.convocatoria_id||'') === fConvoc);
+  if (fSearch) {
+    const q = fSearch.toLowerCase();
+    filtered = filtered.filter(s => {
+      const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.toLowerCase();
+      const dni  = (s.personalData?.pasaporte_nie_dni||'').toLowerCase();
+      return name.includes(q) || dni.includes(q);
+    });
+  }
 
   let html = `
-    <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap">
       <h2 style="font-size:18px;font-weight:700">Solicitudes</h2>
       <span style="color:var(--tx3);font-size:13px">${solicitudes.length} registros</span>
     </div>`;
@@ -1298,86 +1339,185 @@ async function renderSolicitudes() {
     </div>`;
   }
 
+  // Filter bar
+  html += `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center">
+    <select class="form-input" id="sol-f-estado" style="width:160px" onchange="renderSolicitudes()">
+      <option value="">Todos los estados</option>
+      <option value="automatico"${fEstado==='automatico'?' selected':''}>Automático</option>
+      <option value="comision"${fEstado==='comision'?' selected':''}>Comisión</option>
+      <option value="en_duda"${fEstado==='en_duda'?' selected':''}>En duda</option>
+      <option value="nuevo"${fEstado==='nuevo'?' selected':''}>Nuevo</option>
+      <option value="resuelto"${fEstado==='resuelto'?' selected':''}>Resuelto</option>
+    </select>
+    <select class="form-input" id="sol-f-convoc" style="width:200px" onchange="renderSolicitudes()">
+      <option value="">Todas las convocatorias</option>
+      <option value="none"${fConvoc==='none'?' selected':''}>Sin convocatoria</option>
+      ${convocatorias.map(c=>`<option value="${c.id}"${fConvoc===String(c.id)?' selected':''}>${c.nombre}</option>`).join('')}
+    </select>
+    <input type="text" class="form-input" id="sol-f-search" style="flex:1;min-width:160px" placeholder="Buscar por nombre o DNI…"
+           value="${fSearch.replace(/"/g,'&quot;')}" oninput="renderSolicitudes()">
+    <span style="color:var(--tx3);font-size:12px">${filtered.length} resultado${filtered.length!==1?'s':''}</span>
+  </div>`;
+
   if (!solicitudes.length) {
     html += `<div style="text-align:center;padding:60px 20px;color:var(--tx3)">
       <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin-bottom:12px"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
       <p>No hay solicitudes. <button class="btn btn-secondary btn-sm" onclick="showSection('nueva')">Procesar la primera</button></p>
     </div>`;
+  } else if (!filtered.length) {
+    html += `<div style="text-align:center;padding:40px 20px;color:var(--tx3);font-size:13px">No hay resultados para los filtros aplicados.</div>`;
   } else {
     html += `<div class="table-wrap"><table>
       <thead><tr>
         <th>Alumno</th><th>DNI/NIE</th><th>Universidad origen</th>
-        <th>Asig.</th><th>Clasificación</th><th>Fecha</th><th></th>
+        <th>Asig.</th><th>Clasificación</th><th>Convocatoria</th><th>Fecha</th><th></th>
       </tr></thead><tbody>`;
-    solicitudes
-      .sort((a,b) => new Date(b.fecha_procesado) - new Date(a.fecha_procesado))
-      .forEach(s => {
-        const name   = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim() || '—';
-        const univ   = s.personalData?.universidad_origen || '—';
-        const nAsig  = s.asignaturas?.length || 0;
-        const clasif = s.clasificacion || s.estado || 'nuevo';
-        const isAlert = clasif === 'en_duda';
-        html += `<tr style="${isAlert?'background:var(--redBg)':''}">
-          <td><strong>${name}</strong></td>
-          <td><span class="code">${s.personalData?.pasaporte_nie_dni||'—'}</span></td>
-          <td style="font-size:11px;color:var(--tx2)">${univ}</td>
-          <td style="text-align:center">${nAsig}</td>
-          <td>${statePill(clasif)}</td>
-          <td style="font-size:11px;color:var(--tx3)">${formatDate(s.fecha_procesado)}</td>
-          <td><button class="btn btn-secondary btn-sm" onclick="openSolicitudDetail(${s.id})">Ver</button></td>
-        </tr>`;
-      });
+    filtered.forEach(s => {
+      const name    = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim() || '—';
+      const univ    = s.personalData?.universidad_origen || '—';
+      const nAsig   = s.asignaturas?.length || 0;
+      const clasif  = s.clasificacion || s.estado || 'nuevo';
+      const isAlert = clasif === 'en_duda';
+      const conv    = s.convocatoria_id ? (convMap[s.convocatoria_id]?.nombre || '—') : '—';
+      html += `<tr style="${isAlert?'background:var(--redBg)':''}">
+        <td><strong>${name}</strong></td>
+        <td><span class="code">${s.personalData?.pasaporte_nie_dni||'—'}</span></td>
+        <td style="font-size:11px;color:var(--tx2)">${univ}</td>
+        <td style="text-align:center">${nAsig}</td>
+        <td>${statePill(clasif)}</td>
+        <td style="font-size:11px;color:var(--tx2)">${conv}</td>
+        <td style="font-size:11px;color:var(--tx3)">${formatDate(s.fecha_procesado)}</td>
+        <td style="display:flex;gap:4px;flex-wrap:wrap">
+          <button class="btn btn-secondary btn-sm" onclick="openSolicitudDetail(${s.id})">Ver</button>
+          <button class="btn btn-secondary btn-sm" onclick="openAsignarConvocatoria(${s.id})"
+                  title="Asignar a convocatoria">📅</button>
+        </td>
+      </tr>`;
+    });
     html += '</tbody></table></div>';
   }
 
   sec.innerHTML = html;
-  const badge = document.getElementById('badge-duda');
-  if (badge) { badge.style.display = enDuda.length ? 'inline' : 'none'; badge.textContent = enDuda.length; }
+}
+
+async function openAsignarConvocatoria(solicitudId) {
+  const [s, convocatorias] = await Promise.all([dbGet('solicitudes', solicitudId), getAllConvocatorias()]);
+  if (!s) return;
+  const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+  const modal = document.getElementById('modal-letter');
+  modal.innerHTML = `<div class="modal">
+    <div class="modal-head">
+      <h2>Asignar convocatoria — ${name}</h2>
+      <button class="modal-close" onclick="document.getElementById('modal-letter').classList.remove('on')">✕</button>
+    </div>
+    <p style="color:var(--tx2);font-size:13px;margin-bottom:12px">Selecciona la convocatoria a la que pertenece esta solicitud:</p>
+    <select class="form-input" id="conv-assign-sel" style="margin-bottom:14px">
+      <option value="">— Sin convocatoria —</option>
+      ${convocatorias.map(c=>`<option value="${c.id}"${s.convocatoria_id===c.id?' selected':''}>${c.nombre} (${formatDate(c.fecha)})</option>`).join('')}
+    </select>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-primary" onclick="confirmAsignarConvocatoria(${solicitudId})">Guardar</button>
+      <button class="btn btn-secondary" onclick="document.getElementById('modal-letter').classList.remove('on')">Cancelar</button>
+    </div>
+  </div>`;
+  modal.classList.add('on');
+}
+
+async function confirmAsignarConvocatoria(solicitudId) {
+  const val = document.getElementById('conv-assign-sel')?.value;
+  const convId = val ? parseInt(val) : null;
+  await updateSolicitud(solicitudId, { convocatoria_id: convId });
+  document.getElementById('modal-letter').classList.remove('on');
+  renderSolicitudes();
 }
 
 async function openSolicitudDetail(id) {
-  const s = await dbGet('solicitudes', id);
+  const [s, convocatorias] = await Promise.all([dbGet('solicitudes', id), getAllConvocatorias()]);
   if (!s) return;
-  const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
-  const sec  = document.getElementById('sec-solicitudes');
+  const name  = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+  const sec   = document.getElementById('sec-solicitudes');
+  const conv  = s.convocatoria_id ? convocatorias.find(c=>c.id===s.convocatoria_id) : null;
+
+  const pdFields = Object.entries(s.personalData||{});
+  const pdHtml = pdFields.map(([k,v])=>`
+    <div>
+      <label class="form-label" style="text-transform:uppercase;font-size:10px">${k.replace(/_/g,' ')}</label>
+      <input class="form-input" data-pd="${k}" value="${String(v||'').replace(/"/g,'&quot;')}" style="font-size:12px">
+    </div>`).join('');
+
+  const estadoOpts = ['automatico','pendiente','favorable','desfavorable','manual','en_duda','comision']
+    .map(e=>`<option value="${e}">${e}</option>`).join('');
+
+  const asigRows = (s.asignaturas||[]).map((a,i)=>`<tr>
+    <td style="color:var(--tx3)">${i+1}</td>
+    <td><span class="code">${a.codigo_upm||'—'}</span></td>
+    <td>${a.nombre_upm||'—'}</td>
+    <td>
+      <select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px">
+        ${estadoOpts.replace(`value="${a.estado_asig||'pendiente'}"`,`value="${a.estado_asig||'pendiente'}" selected`)}
+      </select>
+    </td>
+    <td><input class="form-input" data-asig="${i}" data-field="resolucion"
+               value="${String(a.resolucion||'').replace(/"/g,'&quot;')}" style="font-size:11px;padding:3px 6px"></td>
+    <td style="font-size:11px;color:var(--tx3)">${(a._precMatches||[]).map(p=>`Nº${p.numero}`).slice(0,3).join(', ')||'—'}</td>
+  </tr>`).join('');
+
   let html = `
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap">
       <button class="btn btn-secondary btn-sm" onclick="renderSolicitudes()">← Volver</button>
       <h2 style="font-size:18px;font-weight:700">${name}</h2>
       ${statePill(s.clasificacion||'nuevo')}
+      ${conv?`<span class="badge b-blue">📅 ${conv.nombre}</span>`:''}
       ${s.clasificacion==='en_duda'?`<div class="alert-banner" style="flex:1;margin:0">
         <svg viewBox="0 0 24 24" width="16" height="16"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/></svg>
         <div class="alert-banner-text">Revisión humana requerida</div>
       </div>`:''}
     </div>
-    <div class="card">
-      <div class="card-header"><h2>Datos personales</h2></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-        ${Object.entries(s.personalData||{}).map(([k,v])=>`
-          <div>
-            <div style="font-size:10px;color:var(--tx3);text-transform:uppercase;margin-bottom:2px">${k.replace(/_/g,' ')}</div>
-            <div style="font-size:13px;font-weight:500">${v||'—'}</div>
-          </div>`).join('')}
+    <div class="card" id="sol-detail-card-${id}">
+      <div class="card-header">
+        <h2>Datos personales</h2>
+        <button class="btn btn-primary btn-sm" onclick="saveSolicitudDetail(${id})">Guardar cambios</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px" id="pd-fields-${id}">
+        ${pdHtml}
       </div>
     </div>
     <div class="card">
-      <div class="card-header"><h2>Asignaturas</h2><span class="badge b-blue">${s.asignaturas?.length||0} total</span></div>
+      <div class="card-header">
+        <h2>Asignaturas</h2>
+        <span class="badge b-blue">${s.asignaturas?.length||0} total</span>
+        <button class="btn btn-primary btn-sm" onclick="saveSolicitudDetail(${id})" style="margin-left:auto">Guardar cambios</button>
+      </div>
       <div class="table-wrap">
-        <table><thead><tr>
+        <table id="asig-table-${id}"><thead><tr>
           <th>#</th><th>Código UPM</th><th>Asignatura UPM</th><th>Estado</th><th>Resolución</th><th>Precedentes</th>
         </tr></thead><tbody>
-          ${(s.asignaturas||[]).map((a,i)=>`<tr>
-            <td style="color:var(--tx3)">${i+1}</td>
-            <td><span class="code">${a.codigo_upm||'—'}</span></td>
-            <td>${a.nombre_upm||'—'}</td>
-            <td>${statePill(a.estado_asig||'pendiente')}</td>
-            <td>${a.resolucion||'—'}</td>
-            <td style="font-size:11px;color:var(--tx3)">${(a._precMatches||[]).map(p=>`Nº${p.numero}`).slice(0,3).join(', ')||'—'}</td>
-          </tr>`).join('')}
+          ${asigRows}
         </tbody></table>
       </div>
     </div>`;
   sec.innerHTML = html;
+}
+
+async function saveSolicitudDetail(id) {
+  const s = await dbGet('solicitudes', id);
+  if (!s) return;
+  // Collect personal data changes
+  const newPD = { ...s.personalData };
+  document.querySelectorAll('[data-pd]').forEach(el => { newPD[el.dataset.pd] = el.value; });
+  // Collect asignatura changes
+  const newAsig = (s.asignaturas||[]).map((a,i) => {
+    const estEl = document.querySelector(`[data-asig="${i}"][data-field="estado_asig"]`);
+    const resEl = document.querySelector(`[data-asig="${i}"][data-field="resolucion"]`);
+    return { ...a,
+      estado_asig: estEl ? estEl.value : a.estado_asig,
+      resolucion:  resEl ? resEl.value : a.resolucion,
+    };
+  });
+  const newClasif = autoClassify(newAsig);
+  await updateSolicitud(id, { personalData: newPD, asignaturas: newAsig, clasificacion: newClasif, estado: newClasif });
+  // Refresh detail
+  openSolicitudDetail(id);
 }
 
 
@@ -1385,17 +1525,904 @@ async function openSolicitudDetail(id) {
    // ── RENDER — stubs Plan 2+  ──────────────────────────────
    ============================================================ */
 
-function renderConvocatorias() {
-  document.getElementById('sec-convocatorias').innerHTML =
-    '<div style="padding:60px;text-align:center;color:var(--tx3);font-size:13px">Convocatorias — disponible próximamente</div>';
+async function renderConvocatorias() {
+  const sec = document.getElementById('sec-convocatorias');
+  const convocatorias = await getAllConvocatorias();
+  const solicitudes   = await getAllSolicitudes();
+
+  const countMap = {};
+  solicitudes.forEach(s => { if (s.convocatoria_id) countMap[s.convocatoria_id] = (countMap[s.convocatoria_id]||0)+1; });
+
+  let html = `
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap">
+      <h2 style="font-size:18px;font-weight:700">Convocatorias</h2>
+      <button class="btn btn-primary btn-sm" onclick="toggleNuevaConvForm()">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+        Nueva convocatoria
+      </button>
+    </div>
+
+    <div class="card" id="nueva-conv-form" style="display:none">
+      <div class="card-header"><h2>Nueva convocatoria</h2></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px">
+        <div>
+          <label class="form-label">Nombre</label>
+          <input class="form-input" id="nc-nombre" placeholder="Ej: Junio 2025">
+        </div>
+        <div>
+          <label class="form-label">Fecha</label>
+          <input class="form-input" type="date" id="nc-fecha">
+        </div>
+        <div>
+          <label class="form-label">Nº Acta</label>
+          <input class="form-input" id="nc-acta" placeholder="Ej: 42">
+        </div>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-primary" onclick="crearConvocatoria()">Crear</button>
+        <button class="btn btn-secondary" onclick="toggleNuevaConvForm()">Cancelar</button>
+      </div>
+    </div>`;
+
+  if (!convocatorias.length) {
+    html += `<div style="text-align:center;padding:60px 20px;color:var(--tx3)">
+      <p>No hay convocatorias. Crea la primera con el botón de arriba.</p>
+    </div>`;
+  } else {
+    html += `<div class="table-wrap"><table>
+      <thead><tr>
+        <th>Nombre</th><th>Fecha</th><th>Nº Alumnos</th><th>Estado</th><th>Acciones</th>
+      </tr></thead><tbody>`;
+    convocatorias
+      .sort((a,b) => new Date(b.fecha||b.created_at) - new Date(a.fecha||a.created_at))
+      .forEach(c => {
+        const nAlumnos = countMap[c.id] || 0;
+        const estadoBadge = c.estado === 'cerrada'
+          ? '<span class="badge b-green">Cerrada</span>'
+          : '<span class="badge b-amber">Borrador</span>';
+        html += `<tr>
+          <td><strong>${c.nombre||'—'}</strong></td>
+          <td>${formatDate(c.fecha)||'—'}</td>
+          <td style="text-align:center">${nAlumnos}</td>
+          <td>${estadoBadge}</td>
+          <td style="display:flex;gap:4px;flex-wrap:wrap">
+            <button class="btn btn-secondary btn-sm" onclick="openConvocatoriaDetail(${c.id})">Ver alumnos</button>
+            <button class="btn btn-secondary btn-sm" onclick="genDocConv(${c.id},'acta')">📄 Acta</button>
+            <button class="btn btn-secondary btn-sm" onclick="genDocConv(${c.id},'relacion')">📋 Relación</button>
+            ${c.estado!=='cerrada'?`<button class="btn btn-success btn-sm" onclick="cerrarConvocatoria(${c.id})">Cerrar</button>`:''}
+            <button class="btn btn-danger btn-sm" onclick="eliminarConvocatoria(${c.id})">✕</button>
+          </td>
+        </tr>`;
+      });
+    html += '</tbody></table></div>';
+  }
+
+  sec.innerHTML = html;
 }
-function renderCorreos() {
-  document.getElementById('sec-correos').innerHTML =
-    '<div style="padding:60px;text-align:center;color:var(--tx3);font-size:13px">Correos — disponible próximamente</div>';
+
+function toggleNuevaConvForm() {
+  const el = document.getElementById('nueva-conv-form');
+  if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
 }
-function renderInformes() {
-  document.getElementById('sec-informes').innerHTML =
-    '<div style="padding:60px;text-align:center;color:var(--tx3);font-size:13px">Informes — disponible próximamente</div>';
+
+async function crearConvocatoria() {
+  const nombre = document.getElementById('nc-nombre')?.value?.trim();
+  const fecha  = document.getElementById('nc-fecha')?.value;
+  const acta   = document.getElementById('nc-acta')?.value?.trim();
+  if (!nombre) return alert('Introduce un nombre para la convocatoria.');
+  await addConvocatoria({ nombre, fecha, numero_acta: acta, numero_sesion: acta, estado: 'borrador' });
+  renderConvocatorias();
+}
+
+async function cerrarConvocatoria(id) {
+  if (!confirm('¿Marcar esta convocatoria como cerrada?')) return;
+  await updateConvocatoria(id, { estado: 'cerrada' });
+  renderConvocatorias();
+}
+
+async function eliminarConvocatoria(id) {
+  if (!confirm('¿Eliminar esta convocatoria? Las solicitudes asignadas quedarán sin convocatoria.')) return;
+  // Unassign solicitudes
+  const sols = await getAllSolicitudes();
+  for (const s of sols) {
+    if (s.convocatoria_id === id) await updateSolicitud(s.id, { convocatoria_id: null });
+  }
+  await deleteConvocatoria(id);
+  renderConvocatorias();
+}
+
+async function openConvocatoriaDetail(convId) {
+  const sec = document.getElementById('sec-convocatorias');
+  const [conv, allSols] = await Promise.all([getConvocatoria(convId), getAllSolicitudes()]);
+  if (!conv) return;
+
+  const assigned   = allSols.filter(s => s.convocatoria_id === convId);
+  const unassigned = allSols.filter(s => !s.convocatoria_id);
+
+  const assignedRows = assigned.map(s => {
+    const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim() || '—';
+    return `<tr>
+      <td><strong>${name}</strong></td>
+      <td><span class="code">${s.personalData?.pasaporte_nie_dni||'—'}</span></td>
+      <td>${s.asignaturas?.length||0}</td>
+      <td>${statePill(s.clasificacion||'nuevo')}</td>
+      <td><button class="btn btn-danger btn-sm" onclick="desasignarSolicitud(${s.id},${convId})">Quitar</button></td>
+    </tr>`;
+  }).join('');
+
+  const unassignedRows = unassigned.map(s => {
+    const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim() || '—';
+    return `<tr>
+      <td><input type="checkbox" class="add-sol-cb" value="${s.id}"></td>
+      <td><strong>${name}</strong></td>
+      <td><span class="code">${s.personalData?.pasaporte_nie_dni||'—'}</span></td>
+      <td>${s.asignaturas?.length||0}</td>
+      <td>${statePill(s.clasificacion||'nuevo')}</td>
+    </tr>`;
+  }).join('');
+
+  sec.innerHTML = `
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap">
+      <button class="btn btn-secondary btn-sm" onclick="renderConvocatorias()">← Volver</button>
+      <h2 style="font-size:18px;font-weight:700">${conv.nombre}</h2>
+      <span style="color:var(--tx3);font-size:13px">${formatDate(conv.fecha)||''}</span>
+      ${conv.estado==='cerrada'?'<span class="badge b-green">Cerrada</span>':'<span class="badge b-amber">Borrador</span>'}
+    </div>
+    <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap">
+      <button class="btn btn-secondary" onclick="genDocConv(${convId},'acta')">📄 Generar Acta .docx</button>
+      <button class="btn btn-secondary" onclick="genDocConv(${convId},'relacion')">📋 Generar Relación .docx</button>
+    </div>
+    <div class="card">
+      <div class="card-header"><h2>Alumnos asignados</h2><span class="badge b-blue">${assigned.length}</span></div>
+      ${assigned.length ? `<div class="table-wrap"><table>
+        <thead><tr><th>Alumno</th><th>DNI/NIE</th><th>Asig.</th><th>Clasificación</th><th></th></tr></thead>
+        <tbody>${assignedRows}</tbody>
+      </table></div>` : '<p style="color:var(--tx3);font-size:13px">Sin alumnos asignados.</p>'}
+    </div>
+    ${unassigned.length ? `<div class="card">
+      <div class="card-header"><h2>Añadir solicitudes</h2><span class="badge b-amber">${unassigned.length} disponibles</span></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th></th><th>Alumno</th><th>DNI/NIE</th><th>Asig.</th><th>Clasificación</th></tr></thead>
+        <tbody>${unassignedRows}</tbody>
+      </table></div>
+      <button class="btn btn-primary" style="margin-top:10px" onclick="agregarSolicitudesSeleccionadas(${convId})">Añadir seleccionadas</button>
+    </div>` : ''}`;
+}
+
+async function desasignarSolicitud(solId, convId) {
+  await updateSolicitud(solId, { convocatoria_id: null });
+  openConvocatoriaDetail(convId);
+}
+
+async function agregarSolicitudesSeleccionadas(convId) {
+  const checked = [...document.querySelectorAll('.add-sol-cb:checked')].map(el => parseInt(el.value));
+  for (const sid of checked) await updateSolicitud(sid, { convocatoria_id: convId });
+  openConvocatoriaDetail(convId);
+}
+
+async function genDocConv(convId, tipo) {
+  const [conv, allSols] = await Promise.all([getConvocatoria(convId), getAllSolicitudes()]);
+  if (!conv) return alert('Convocatoria no encontrada.');
+  const sols = allSols.filter(s => s.convocatoria_id === convId);
+  if (!sols.length) return alert('No hay solicitudes asignadas a esta convocatoria.');
+  try {
+    if (tipo === 'acta')     await generateActa(conv, sols);
+    else                     await generateRelacion(conv, sols);
+  } catch(e) {
+    alert('Error generando documento: ' + (e.message || String(e)));
+    console.error(e);
+  }
+}
+
+async function generateActa(conv, solicitudes) {
+  const { Document, Paragraph, TextRun, Table, TableRow, TableCell, WidthType,
+          AlignmentType, HeadingLevel, BorderStyle, Packer } = docx;
+
+  const miembros = (await getConfig('miembros_comision')) || [];
+  const gradoOrder = ['05TI','05IR','05IQ'];
+
+  const boldPara = (text, opts={}) => new Paragraph({
+    children: [new TextRun({ text, bold: true, ...opts })],
+    alignment: AlignmentType.CENTER,
+  });
+
+  const normalPara = (text, opts={}) => new Paragraph({
+    children: [new TextRun({ text, ...opts })],
+  });
+
+  const children = [];
+
+  // Header
+  children.push(boldPara('SUBCOMISIÓN DE RECONOCIMIENTO DE ESTUDIOS', { size: 28 }));
+  children.push(boldPara('ESCUELA TÉCNICA SUPERIOR DE INGENIEROS INDUSTRIALES — UPM', { size: 22 }));
+  children.push(new Paragraph({ text: '' }));
+  children.push(boldPara(`Acta nº ${conv.numero_acta||'—'}`, { size: 26 }));
+  children.push(new Paragraph({ text: '' }));
+  children.push(normalPara(`Fecha: ${formatDate(conv.fecha)||'—'}`));
+  children.push(normalPara(`Lugar: Sala de reuniones ETSII — UPM`));
+  children.push(new Paragraph({ text: '' }));
+
+  // Miembros
+  if (miembros.length) {
+    children.push(boldPara('Miembros de la Subcomisión', { size: 22 }));
+    miembros.forEach(m => children.push(normalPara(`• ${m}`)));
+    children.push(new Paragraph({ text: '' }));
+  }
+
+  // Orden del día
+  children.push(boldPara('ORDEN DEL DÍA', { size: 22 }));
+  ['1. Lectura y aprobación del acta anterior.',
+   '2. Información general.',
+   '3. Resolución de solicitudes de reconocimiento de estudios.',
+   '4. Ruegos y preguntas.',
+   '5. Cierre de la sesión.',
+  ].forEach(pt => children.push(normalPara(pt)));
+  children.push(new Paragraph({ text: '' }));
+
+  // Punto 3: por grado
+  children.push(boldPara('3. Resolución de solicitudes de reconocimiento de estudios', { size: 22 }));
+  children.push(new Paragraph({ text: '' }));
+
+  for (const grado of gradoOrder) {
+    const sols = solicitudes.filter(s => {
+      const tit = norm(s.personalData?.titulacion_destino||'');
+      return tit.includes(grado);
+    });
+    if (!sols.length) continue;
+
+    children.push(new Paragraph({
+      children: [new TextRun({ text: `Grado ${grado}`, bold: true, size: 24 })],
+    }));
+    children.push(new Paragraph({ text: '' }));
+
+    const automaticos = [];
+    const comision    = [];
+    sols.forEach(s => {
+      if (s.clasificacion === 'automatico') automaticos.push(s);
+      else comision.push(s);
+    });
+
+    // Alumnos comisión
+    comision.forEach(s => {
+      const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+      children.push(new Paragraph({
+        children: [new TextRun({ text: name, bold: true })],
+      }));
+      children.push(normalPara(
+        `Titulación origen: ${s.personalData?.titulacion_origen||'—'} — ${s.personalData?.universidad_origen||'—'}`
+      ));
+
+      // Tabla de asignaturas
+      const rows = [
+        new TableRow({ children: [
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Código', bold: true })] })] }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Asignatura UPM', bold: true })] })] }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Estado', bold: true })] })] }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Resolución', bold: true })] })] }),
+        ]}),
+        ...(s.asignaturas||[]).map(a => new TableRow({ children: [
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: a.codigo_upm||'' })] })] }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: a.nombre_upm||'' })] })] }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: a.estado_asig||'' })] })] }),
+          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: a.resolucion||'' })] })] }),
+        ]})),
+      ];
+      children.push(new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } }));
+      children.push(new Paragraph({ text: '' }));
+    });
+
+    // Automáticos
+    if (automaticos.length) {
+      children.push(new Paragraph({
+        children: [new TextRun({ text: 'PROPUESTAS POR PRECEDENTES (automáticas):', bold: true })],
+      }));
+      automaticos.forEach(s => {
+        const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+        children.push(normalPara(`• ${name} — ${s.asignaturas?.length||0} asignatura(s)`));
+      });
+      children.push(new Paragraph({ text: '' }));
+    }
+  }
+
+  // Generate and download
+  const doc = new Document({ sections: [{ children }] });
+  const buf = await Packer.toBlob(doc);
+  const a   = document.createElement('a');
+  a.href     = URL.createObjectURL(buf);
+  a.download = `Acta_${conv.numero_acta||conv.nombre}_${(conv.fecha||'').slice(0,10)}.docx`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+async function generateRelacion(conv, solicitudes) {
+  const { Document, Paragraph, TextRun, Table, TableRow, TableCell, WidthType,
+          AlignmentType, Packer } = docx;
+
+  const children = [];
+
+  // Header
+  children.push(new Paragraph({
+    children: [new TextRun({ text: 'RELACIÓN DE SOLICITUDES DE RECONOCIMIENTO DE ESTUDIOS', bold: true, size: 26 })],
+    alignment: AlignmentType.CENTER,
+  }));
+  children.push(new Paragraph({
+    children: [new TextRun({ text: `Sesión nº ${conv.numero_sesion||conv.numero_acta||'—'} — Fecha: ${formatDate(conv.fecha)||'—'}`, size: 22 })],
+    alignment: AlignmentType.CENTER,
+  }));
+  children.push(new Paragraph({ text: '' }));
+
+  const favorable    = solicitudes.flatMap(s=>(s.asignaturas||[]).filter(a=>a.estado_asig==='favorable'||a.resolucion?.toLowerCase()==='favorable'));
+  const desfavorable = solicitudes.flatMap(s=>(s.asignaturas||[]).filter(a=>a.estado_asig==='desfavorable'||a.resolucion?.toLowerCase()==='desfavorable'));
+  const pendiente    = solicitudes.flatMap(s=>(s.asignaturas||[]).filter(a=>a.estado_asig==='pendiente'||a.estado_asig==='en_duda'));
+
+  children.push(new Paragraph({
+    children: [new TextRun({ text: `Total solicitudes: ${solicitudes.length} | Favorables: ${favorable.length} | Desfavorables: ${desfavorable.length} | Pendientes: ${pendiente.length}` })],
+  }));
+  children.push(new Paragraph({ text: '' }));
+
+  const gradoOrder = ['05TI','05IR','05IQ'];
+
+  for (const grado of gradoOrder) {
+    const sols = solicitudes
+      .filter(s => norm(s.personalData?.titulacion_destino||'').includes(grado))
+      .sort((a,b) => {
+        const na = `${a.personalData?.apellidos||''} ${a.personalData?.nombre||''}`;
+        const nb = `${b.personalData?.apellidos||''} ${b.personalData?.nombre||''}`;
+        return na.localeCompare(nb);
+      });
+    if (!sols.length) continue;
+
+    children.push(new Paragraph({
+      children: [new TextRun({ text: `Grado ${grado}`, bold: true, size: 24 })],
+    }));
+    children.push(new Paragraph({ text: '' }));
+
+    for (const s of sols) {
+      const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+      children.push(new Paragraph({ children: [new TextRun({ text: name, bold: true })] }));
+
+      const makeAsigTable = (asigs, label) => {
+        if (!asigs.length) return;
+        children.push(new Paragraph({ children: [new TextRun({ text: label })] }));
+        const rows = [
+          new TableRow({ children: [
+            new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Código', bold: true })] })] }),
+            new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Asignatura', bold: true })] })] }),
+            new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: 'Resolución', bold: true })] })] }),
+          ]}),
+          ...asigs.map(a => new TableRow({ children: [
+            new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: a.codigo_upm||'' })] })] }),
+            new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: a.nombre_upm||'' })] })] }),
+            new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: a.resolucion||a.estado_asig||'' })] })] }),
+          ]})),
+        ];
+        children.push(new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } }));
+        children.push(new Paragraph({ text: '' }));
+      };
+
+      const aFav  = (s.asignaturas||[]).filter(a=>a.estado_asig==='favorable'||a.estado_asig==='automatico'||a.resolucion?.toLowerCase()==='favorable');
+      const aDesf = (s.asignaturas||[]).filter(a=>a.estado_asig==='desfavorable'||a.resolucion?.toLowerCase()==='desfavorable');
+      const aPend = (s.asignaturas||[]).filter(a=>a.estado_asig==='pendiente'||a.estado_asig==='en_duda');
+
+      makeAsigTable(aFav,  '✓ Favorables');
+      makeAsigTable(aDesf, '✗ Desfavorables');
+      makeAsigTable(aPend, '◌ Pendientes');
+    }
+    children.push(new Paragraph({ text: '' }));
+  }
+
+  // Pendientes por profesor
+  const byProf = {};
+  solicitudes.forEach(s => {
+    (s.asignaturas||[]).filter(a=>a.estado_asig==='pendiente'||a.estado_asig==='en_duda').forEach(a => {
+      const prof = a.ponente_pie || a.email_ponente || 'Desconocido';
+      if (!byProf[prof]) byProf[prof] = [];
+      const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+      byProf[prof].push({ nombre_upm: a.nombre_upm, alumno: name });
+    });
+  });
+
+  if (Object.keys(byProf).length) {
+    children.push(new Paragraph({ children: [new TextRun({ text: 'PENDIENTES POR PROFESOR', bold: true, size: 24 })] }));
+    children.push(new Paragraph({ text: '' }));
+    Object.entries(byProf).forEach(([prof, items]) => {
+      children.push(new Paragraph({ children: [new TextRun({ text: prof, bold: true })] }));
+      items.forEach(it => children.push(new Paragraph({ children: [new TextRun({ text: `  • ${it.nombre_upm} — ${it.alumno}` })] })));
+      children.push(new Paragraph({ text: '' }));
+    });
+  }
+
+  const doc = new Document({ sections: [{ children }] });
+  const buf = await Packer.toBlob(doc);
+  const a   = document.createElement('a');
+  a.href     = URL.createObjectURL(buf);
+  a.download = `Relacion_${conv.numero_sesion||conv.numero_acta||conv.nombre}_${(conv.fecha||'').slice(0,10)}.docx`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+async function renderCorreos() {
+  const sec = document.getElementById('sec-correos');
+  const solicitudes = await getAllSolicitudes();
+
+  // Build professor → {email, depto, tratamiento, nombre_pila, asignaturas:[{asig, solicitud}], enviados}
+  const profMap = {};
+  solicitudes.forEach(s => {
+    (s.asignaturas||[]).forEach(a => {
+      if (!a.email_ponente) return;
+      const key = a.email_ponente;
+      if (!profMap[key]) {
+        profMap[key] = {
+          email:       a.email_ponente,
+          nombre:      a.ponente_pie || a.email_ponente,
+          depto:       a.nombre_depto || '—',
+          tratamiento: a.tratamiento || 'Estimado/a Prof.',
+          nombre_pila: a.nombre_pila || '',
+          items:       [],
+        };
+      }
+      profMap[key].items.push({ asig: a, sol: s });
+    });
+  });
+
+  // Only professors with pending subjects
+  const pendProfs = Object.values(profMap).filter(p =>
+    p.items.some(it => it.asig.estado_asig === 'pendiente' || it.asig.estado_asig === 'en_duda')
+  );
+
+  const totalPend  = pendProfs.reduce((n,p) => n + p.items.filter(it=>it.asig.estado_asig==='pendiente'||it.asig.estado_asig==='en_duda').length, 0);
+  const totalAlum  = new Set(pendProfs.flatMap(p => p.items.map(it=>it.sol.id))).size;
+  const enviados   = solicitudes.flatMap(s=>(s.asignaturas||[])).filter(a=>a.correo_enviado).length;
+
+  let html = `
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
+      <h2 style="font-size:18px;font-weight:700">Correos a Profesores</h2>
+    </div>
+    <div class="stats-row">
+      <dl class="stat-card amber"><dt>Profesores pendientes</dt><dd>${pendProfs.length}</dd></dl>
+      <dl class="stat-card blue"><dt>Alumnos afectados</dt><dd>${totalAlum}</dd></dl>
+      <dl class="stat-card red"><dt>Asignaturas pendientes</dt><dd>${totalPend}</dd></dl>
+      <dl class="stat-card green"><dt>Correos enviados</dt><dd>${enviados}</dd></dl>
+    </div>`;
+
+  if (!pendProfs.length) {
+    html += `<div style="text-align:center;padding:60px 20px;color:var(--tx3);font-size:13px">
+      No hay asignaturas pendientes con profesor identificado.
+    </div>`;
+  } else {
+    html += `<div class="table-wrap"><table>
+      <thead><tr>
+        <th>Profesor</th><th>Departamento</th><th>Email</th>
+        <th>Asig. pendientes</th><th>Alumnos</th><th>Último envío</th><th></th>
+      </tr></thead><tbody>`;
+
+    pendProfs.forEach(p => {
+      const pendItems = p.items.filter(it=>it.asig.estado_asig==='pendiente'||it.asig.estado_asig==='en_duda');
+      const nAlum     = new Set(pendItems.map(it=>it.sol.id)).size;
+      const lastSent  = pendItems.reduce((d,it) => {
+        const ts = it.asig.correo_enviado_ts;
+        return ts && (!d || ts > d) ? ts : d;
+      }, null);
+      const profKey   = encodeURIComponent(p.email);
+      html += `<tr>
+        <td><strong>${p.nombre}</strong>${p.nombre_pila?`<br><span style="font-size:11px;color:var(--tx3)">${p.nombre_pila}</span>`:''}</td>
+        <td style="font-size:11px;color:var(--tx2)">${p.depto}</td>
+        <td><span class="code">${p.email}</span></td>
+        <td style="text-align:center">${pendItems.length}</td>
+        <td style="text-align:center">${nAlum}</td>
+        <td style="font-size:11px;color:var(--tx3)">${lastSent?formatDate(lastSent):'—'}</td>
+        <td><button class="btn btn-primary btn-sm" onclick="openCorreoModal('${profKey}')">Enviar correo</button></td>
+      </tr>`;
+    });
+    html += '</tbody></table></div>';
+  }
+
+  sec.innerHTML = html;
+  // Store profMap for modal use
+  sec._profMap = profMap;
+}
+
+async function openCorreoModal(profKeyEncoded) {
+  const sec    = document.getElementById('sec-correos');
+  const profMap = sec._profMap || {};
+  const email  = decodeURIComponent(profKeyEncoded);
+  const p      = profMap[email];
+  if (!p) return;
+
+  const pendItems = p.items.filter(it=>it.asig.estado_asig==='pendiente'||it.asig.estado_asig==='en_duda');
+  const tmpl = (await getConfig('email_template')) || null;
+
+  const modal = document.getElementById('modal-letter');
+
+  function buildPreview(consolidado) {
+    if (consolidado) {
+      const asigList = pendItems.map(it => `  • ${it.asig.nombre_upm} (alumno/a: ${(it.sol.personalData?.apellidos||'')+' '+(it.sol.personalData?.nombre||'')})`).join('\n');
+      const asunto   = `Solicitud de informe de reconocimiento de estudios — diversas asignaturas`;
+      const cuerpo   = tmpl
+        ? tmpl.replace('{tratamiento}', p.tratamiento)
+              .replace('{nombre_profesor}', p.nombre_pila||p.nombre)
+              .replace('{nombre_asignatura}', 'las siguientes asignaturas')
+              .replace('{nombre_alumno}', 'varios alumnos')
+              .replace('{universidad_origen}', '—')
+              .replace('{titulacion_origen}', '—')
+        : `${p.tratamiento} ${p.nombre_pila||p.nombre},\n\nLe escribimos desde la Subcomisión de Reconocimiento de Estudios de la ETSII (UPM) para solicitarle informe sobre el reconocimiento de las siguientes asignaturas:\n\n${asigList}\n\nQueda a su disposición para cualquier consulta.\n\nSubcomisión de Reconocimiento de Estudios\nETSII — UPM`;
+      return { asunto, cuerpo };
+    } else {
+      // First pending item as preview
+      const it   = pendItems[0];
+      const name = `${it.sol.personalData?.apellidos||''} ${it.sol.personalData?.nombre||''}`.trim();
+      const asunto = `Solicitud de informe de reconocimiento de estudios — ${it.asig.nombre_upm}`;
+      const cuerpo = tmpl
+        ? tmpl.replace('{tratamiento}', p.tratamiento)
+              .replace('{nombre_profesor}', p.nombre_pila||p.nombre)
+              .replace('{nombre_asignatura}', it.asig.nombre_upm||'—')
+              .replace('{nombre_alumno}', name)
+              .replace('{universidad_origen}', it.sol.personalData?.universidad_origen||'—')
+              .replace('{titulacion_origen}', it.sol.personalData?.titulacion_origen||'—')
+        : `${p.tratamiento} ${p.nombre_pila||p.nombre},\n\nLe escribimos desde la Subcomisión de Reconocimiento de Estudios de la ETSII (UPM) para solicitarle informe sobre el reconocimiento de la asignatura ${it.asig.nombre_upm} para el/la alumno/a ${name}, que solicita reconocimiento de estudios parciales cursados en ${it.sol.personalData?.universidad_origen||'—'} (${it.sol.personalData?.titulacion_origen||'—'}).\n\nQueda a su disposición para cualquier consulta.\n\nSubcomisión de Reconocimiento de Estudios\nETSII — UPM`;
+      return { asunto, cuerpo };
+    }
+  }
+
+  function renderModal(consolidado) {
+    const { asunto, cuerpo } = buildPreview(consolidado);
+    modal.innerHTML = `<div class="modal">
+      <div class="modal-head">
+        <h2>Enviar correo a ${p.nombre}</h2>
+        <button class="modal-close" onclick="document.getElementById('modal-letter').classList.remove('on')">✕</button>
+      </div>
+      <p style="color:var(--tx2);font-size:13px;margin-bottom:10px">
+        ${pendItems.length} asignatura(s) pendiente(s) · ${new Set(pendItems.map(it=>it.sol.id)).size} alumno(s)
+      </p>
+      <div style="display:flex;gap:10px;margin-bottom:14px;align-items:center">
+        <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
+          <input type="radio" name="correo-tipo" value="individual" ${!consolidado?'checked':''}
+                 onchange="openCorreoModal('${profKeyEncoded}')"> Individual (un correo por alumno)
+        </label>
+        <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
+          <input type="radio" name="correo-tipo" value="consolidado" ${consolidado?'checked':''}
+                 onchange="openCorreoModalConsolidado('${profKeyEncoded}')"> Consolidado (un único correo)
+        </label>
+      </div>
+      <div style="margin-bottom:10px">
+        <div style="font-size:11px;color:var(--tx3);margin-bottom:3px">ASUNTO</div>
+        <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:8px 10px;font-size:12px">${asunto}</div>
+      </div>
+      <div style="margin-bottom:14px">
+        <div style="font-size:11px;color:var(--tx3);margin-bottom:3px">CUERPO ${!consolidado&&pendItems.length>1?`(mostrando 1 de ${pendItems.length})`:''}</div>
+        <pre style="background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:10px;font-size:12px;white-space:pre-wrap;font-family:'Inter',sans-serif;max-height:220px;overflow-y:auto">${cuerpo}</pre>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-primary" onclick="confirmarEnvioCorreo('${profKeyEncoded}',${consolidado})">
+          📧 Confirmar envío (abre Thunderbird)
+        </button>
+        <button class="btn btn-secondary" onclick="document.getElementById('modal-letter').classList.remove('on')">Cancelar</button>
+      </div>
+    </div>`;
+    modal.classList.add('on');
+  }
+
+  // Store state on modal for consolidado toggling
+  modal._correoConsolidado = false;
+  modal._renderModal = renderModal;
+  renderModal(false);
+}
+
+function openCorreoModalConsolidado(profKeyEncoded) {
+  const modal = document.getElementById('modal-letter');
+  if (modal._renderModal) modal._renderModal(true);
+}
+
+async function confirmarEnvioCorreo(profKeyEncoded, consolidado) {
+  const sec     = document.getElementById('sec-correos');
+  const profMap = sec._profMap || {};
+  const email   = decodeURIComponent(profKeyEncoded);
+  const p       = profMap[email];
+  if (!p) return;
+
+  const pendItems = p.items.filter(it=>it.asig.estado_asig==='pendiente'||it.asig.estado_asig==='en_duda');
+  const tmpl      = (await getConfig('email_template')) || null;
+  const now       = new Date().toISOString();
+
+  const buildMailto = (asunto, cuerpo) => {
+    return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+  };
+
+  if (consolidado) {
+    const asigList = pendItems.map(it=>`  • ${it.asig.nombre_upm} (${(it.sol.personalData?.apellidos||'')+' '+(it.sol.personalData?.nombre||'')})`).join('\n');
+    const asunto   = `Solicitud de informe de reconocimiento de estudios — diversas asignaturas`;
+    const cuerpo   = `${p.tratamiento} ${p.nombre_pila||p.nombre},\n\nLe escribimos desde la Subcomisión de Reconocimiento de Estudios de la ETSII (UPM) para solicitarle informe sobre el reconocimiento de las siguientes asignaturas:\n\n${asigList}\n\nQueda a su disposición para cualquier consulta.\n\nSubcomisión de Reconocimiento de Estudios\nETSII — UPM`;
+    window.location.href = buildMailto(asunto, cuerpo);
+  } else {
+    // Open one mailto per item sequentially (open first, mark all)
+    for (let i = 0; i < pendItems.length; i++) {
+      const it   = pendItems[i];
+      const name = `${it.sol.personalData?.apellidos||''} ${it.sol.personalData?.nombre||''}`.trim();
+      const asunto = `Solicitud de informe de reconocimiento de estudios — ${it.asig.nombre_upm}`;
+      const cuerpo = `${p.tratamiento} ${p.nombre_pila||p.nombre},\n\nLe escribimos desde la Subcomisión de Reconocimiento de Estudios de la ETSII (UPM) para solicitarle informe sobre el reconocimiento de la asignatura ${it.asig.nombre_upm} para el/la alumno/a ${name}, que solicita reconocimiento de estudios parciales cursados en ${it.sol.personalData?.universidad_origen||'—'} (${it.sol.personalData?.titulacion_origen||'—'}).\n\nQueda a su disposición para cualquier consulta.\n\nSubcomisión de Reconocimiento de Estudios\nETSII — UPM`;
+      if (i === 0) window.location.href = buildMailto(asunto, cuerpo);
+      // For subsequent ones open in new tab with slight delay (browser may block, but we try)
+      else setTimeout(() => window.open(buildMailto(asunto, cuerpo)), i * 800);
+    }
+  }
+
+  // Mark all affected asignaturas as correo_enviado
+  for (const it of pendItems) {
+    const s = it.sol;
+    const newAsig = (s.asignaturas||[]).map(a => {
+      if ((a.estado_asig==='pendiente'||a.estado_asig==='en_duda') && a.email_ponente===email) {
+        return { ...a, correo_enviado: true, correo_enviado_ts: now };
+      }
+      return a;
+    });
+    await updateSolicitud(s.id, { asignaturas: newAsig });
+  }
+
+  document.getElementById('modal-letter').classList.remove('on');
+  renderCorreos();
+}
+async function renderInformes() {
+  const sec = document.getElementById('sec-informes');
+  const solicitudes = await getAllSolicitudes();
+
+  // Collect all received reports (stored as informe objects inside asignaturas)
+  const allInformes = [];
+  solicitudes.forEach(s => {
+    (s.asignaturas||[]).forEach((a, ai) => {
+      if (a._informe) allInformes.push({ ...a._informe, solId: s.id, asigIdx: ai,
+        nombre_upm: a.nombre_upm, codigo_upm: a.codigo_upm,
+        alumno: `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim() });
+    });
+  });
+
+  const nFav   = allInformes.filter(i=>i.decision==='favorable').length;
+  const nDesf  = allInformes.filter(i=>i.decision==='desfavorable').length;
+  const nDuda  = allInformes.filter(i=>i.decision==='duda').length;
+  const nPend  = solicitudes.flatMap(s=>(s.asignaturas||[])).filter(a=>a.estado_asig==='pendiente').length;
+
+  sec.innerHTML = `
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
+      <h2 style="font-size:18px;font-weight:700">Informes de Profesores</h2>
+    </div>
+    <div class="stats-row">
+      <dl class="stat-card blue"><dt>Recibidos</dt><dd>${allInformes.length}</dd></dl>
+      <dl class="stat-card amber"><dt>Pendientes</dt><dd>${nPend}</dd></dl>
+      <dl class="stat-card green"><dt>Favorables</dt><dd>${nFav}</dd></dl>
+      <dl class="stat-card red"><dt>Desfavorables</dt><dd>${nDesf}</dd></dl>
+      <dl class="stat-card purple"><dt>En duda</dt><dd>${nDuda}</dd></dl>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <svg viewBox="0 0 24 24" stroke="var(--blue)"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <h2>Subir informe</h2>
+        <span class="badge b-blue">PDF · Word · Imagen · Texto</span>
+      </div>
+      <div class="dz" id="informe-dz"
+           onclick="document.getElementById('informe-file-in').click()"
+           ondragover="event.preventDefault();this.classList.add('over')"
+           ondragleave="this.classList.remove('over')"
+           ondrop="event.preventDefault();this.classList.remove('over');handleInformeFile(event.dataTransfer.files[0])">
+        <input type="file" id="informe-file-in" style="display:none"
+               accept=".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg,.webp"
+               onchange="handleInformeFile(this.files[0])">
+        <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        <p>Arrastra el informe o <strong>selecciona el archivo</strong></p>
+        <p style="font-size:11px;margin-top:4px">Claude Haiku interpretará automáticamente la decisión del profesor</p>
+      </div>
+      <div id="informe-proc" class="proc-box" style="margin-top:10px"></div>
+      <div id="informe-err" class="err-box" style="margin-top:8px"></div>
+    </div>
+
+    ${allInformes.length ? `
+    <div class="card">
+      <div class="card-header"><h2>Informes recibidos</h2><span class="badge b-blue">${allInformes.length}</span></div>
+      <div class="table-wrap"><table>
+        <thead><tr>
+          <th>Archivo</th><th>Alumno</th><th>Asignatura</th><th>Decisión</th><th>Fecha</th><th></th>
+        </tr></thead><tbody>
+          ${allInformes.map(inf=>`<tr>
+            <td style="font-size:11px;color:var(--tx2)">${inf.filename||'—'}</td>
+            <td>${inf.alumno||'—'}</td>
+            <td style="font-size:12px">${inf.nombre_upm||'—'}</td>
+            <td>${statePill(inf.decision==='favorable'?'favorable':inf.decision==='desfavorable'?'desfavorable':'pendiente')}</td>
+            <td style="font-size:11px;color:var(--tx3)">${formatDate(inf.fecha)||'—'}</td>
+            <td style="display:flex;gap:4px">
+              <button class="btn btn-secondary btn-sm" onclick="toggleInformeMotivo(this,'${encodeURIComponent(inf.motivo||'')}')">Ver motivo</button>
+              <button class="btn btn-secondary btn-sm" onclick="corregirInforme(${inf.solId},${inf.asigIdx})">Corregir</button>
+            </td>
+          </tr>
+          <tr id="motivo-row-${inf.solId}-${inf.asigIdx}" style="display:none">
+            <td colspan="6" style="background:var(--bg);font-size:12px;color:var(--tx2);padding:10px 14px;font-style:italic">
+              ${inf.motivo||'Sin motivo registrado.'}
+            </td>
+          </tr>`).join('')}
+        </tbody>
+      </table></div>
+    </div>` : ''}`;
+}
+
+function toggleInformeMotivo(btn, motivoEncoded) {
+  const row = btn.closest('tr').nextElementSibling;
+  if (!row) return;
+  const isHidden = row.style.display === 'none';
+  row.style.display = isHidden ? 'table-row' : 'none';
+  btn.textContent = isHidden ? 'Ocultar' : 'Ver motivo';
+}
+
+async function handleInformeFile(file) {
+  if (!file) return;
+  const procEl = document.getElementById('informe-proc');
+  const errEl  = document.getElementById('informe-err');
+  procEl.innerHTML = '<div class="spin"></div><div class="proc-title">Analizando informe…</div><div class="proc-detail">Extrayendo texto</div>';
+  procEl.classList.add('on');
+  errEl.classList.remove('on');
+
+  try {
+    let text = '';
+    let imageData = null;
+    const name = file.name.toLowerCase();
+
+    if (file.type === 'application/pdf' || name.endsWith('.pdf')) {
+      const ab  = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(ab) }).promise;
+      for (let i = 1; i <= Math.min(pdf.numPages, 5); i++) {
+        const p  = await pdf.getPage(i);
+        const tc = await p.getTextContent();
+        text += tc.items.map(t=>t.str).join(' ') + '\n';
+      }
+      if (!isTextLegible(text)) {
+        // PDF scan — render page as image
+        const page     = await pdf.getPage(1);
+        const viewport = page.getViewport({ scale: 1.5 });
+        const canvas   = document.createElement('canvas');
+        canvas.width   = viewport.width; canvas.height = viewport.height;
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+        imageData = canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+      }
+    } else if (name.endsWith('.docx') || name.endsWith('.doc')) {
+      // Extract text from docx ZIP XML
+      const ab   = await file.arrayBuffer();
+      const arr  = new Uint8Array(ab);
+      // Try pako inflate as zip entry (simple text scan for XML content)
+      const str  = new TextDecoder('utf-8', { fatal: false }).decode(arr);
+      const xmlMatch = str.match(/<w:t[^>]*>([^<]+)/g) || [];
+      text = xmlMatch.map(m => m.replace(/<w:t[^>]*>/,'')).join(' ');
+      if (!text.trim()) text = str.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().substring(0,4000);
+    } else if (file.type.startsWith('image/')) {
+      const ab  = await file.arrayBuffer();
+      imageData = btoa(String.fromCharCode(...new Uint8Array(ab)));
+    } else {
+      text = await file.text();
+    }
+
+    procEl.querySelector('.proc-detail').textContent = 'Consultando Claude Haiku…';
+
+    const apiKey = S.apiKey || (await getConfig('apikey'));
+    if (!apiKey) throw new Error('No hay clave API configurada. Configúrala en Administración.');
+
+    const content = [];
+    if (imageData) {
+      content.push({ type: 'image', source: { type: 'base64', media_type: file.type.startsWith('image/') ? file.type : 'image/jpeg', data: imageData } });
+    }
+    content.push({ type: 'text', text:
+      `Analiza este informe de un profesor sobre reconocimiento de asignatura universitaria.\nDevuelve SOLO JSON sin markdown:\n{"decision":"favorable"|"desfavorable"|"duda","motivo":"...breve max 200 chars..."}\n\n${text.substring(0,3000)}`
+    });
+
+    const raw   = await callClaude(content, { model: 'claude-haiku-4-5-20251001', maxTokens: 300 });
+    const clean = raw.replace(/```json\n?|```/g,'').trim();
+    let parsed;
+    try { parsed = JSON.parse(clean); } catch { parsed = { decision: 'duda', motivo: raw.substring(0,200) }; }
+
+    procEl.classList.remove('on');
+    // Show assignment modal
+    openInformeAsignModal(file.name, parsed.decision, parsed.motivo);
+
+  } catch(e) {
+    procEl.classList.remove('on');
+    errEl.textContent = 'Error: ' + (e.message||String(e));
+    errEl.classList.add('on');
+  }
+}
+
+async function openInformeAsignModal(filename, decision, motivo) {
+  const solicitudes = await getAllSolicitudes();
+  const modal = document.getElementById('modal-letter');
+
+  const decisionPill = decision === 'favorable'
+    ? '<span class="estado-pill ep-favorable">Favorable</span>'
+    : decision === 'desfavorable'
+    ? '<span class="estado-pill ep-desfavorable">Desfavorable</span>'
+    : '<span class="estado-pill ep-duda">En duda</span>';
+
+  const solOptions = solicitudes.map(s => {
+    const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+    return `<option value="${s.id}">${name} (${s.personalData?.pasaporte_nie_dni||'—'})</option>`;
+  }).join('');
+
+  modal.innerHTML = `<div class="modal">
+    <div class="modal-head">
+      <h2>Asignar informe recibido</h2>
+      <button class="modal-close" onclick="document.getElementById('modal-letter').classList.remove('on')">✕</button>
+    </div>
+    <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:12px;margin-bottom:14px">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
+        <span style="font-size:12px;color:var(--tx2)">${filename}</span>
+        ${decisionPill}
+      </div>
+      <div style="font-size:12px;color:var(--tx2);font-style:italic">${motivo||'Sin motivo detectado.'}</div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px">
+      <div>
+        <label class="form-label">Solicitud (alumno)</label>
+        <select class="form-input" id="inf-sol-sel" onchange="updateInformeAsigSelect()">
+          <option value="">— Selecciona alumno —</option>
+          ${solOptions}
+        </select>
+      </div>
+      <div>
+        <label class="form-label">Asignatura</label>
+        <select class="form-input" id="inf-asig-sel">
+          <option value="">— Primero selecciona alumno —</option>
+        </select>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-primary" onclick="confirmarInformeAsign('${encodeURIComponent(filename)}','${decision}','${encodeURIComponent(motivo||'')}')">Guardar informe</button>
+      <button class="btn btn-secondary" onclick="document.getElementById('modal-letter').classList.remove('on')">Cancelar</button>
+    </div>
+  </div>`;
+  modal.classList.add('on');
+  // Store solicitudes for the dropdown helper
+  modal._infSolicitudes = solicitudes;
+}
+
+function updateInformeAsigSelect() {
+  const modal   = document.getElementById('modal-letter');
+  const sols    = modal._infSolicitudes || [];
+  const solId   = parseInt(document.getElementById('inf-sol-sel')?.value);
+  const sol     = sols.find(s=>s.id===solId);
+  const sel     = document.getElementById('inf-asig-sel');
+  if (!sel) return;
+  if (!sol) { sel.innerHTML = '<option value="">— Primero selecciona alumno —</option>'; return; }
+  sel.innerHTML = (sol.asignaturas||[]).map((a,i)=>
+    `<option value="${i}">${a.codigo_upm||'?'} — ${a.nombre_upm||'?'} [${a.estado_asig||'?'}]</option>`
+  ).join('');
+}
+
+async function confirmarInformeAsign(filenameEnc, decision, motivoEnc) {
+  const solId  = parseInt(document.getElementById('inf-sol-sel')?.value);
+  const asigIdx = parseInt(document.getElementById('inf-asig-sel')?.value);
+  if (!solId || isNaN(asigIdx)) return alert('Selecciona alumno y asignatura.');
+
+  const filename = decodeURIComponent(filenameEnc);
+  const motivo   = decodeURIComponent(motivoEnc);
+  const s        = await dbGet('solicitudes', solId);
+  if (!s) return;
+
+  const newAsig = (s.asignaturas||[]).map((a, i) => {
+    if (i !== asigIdx) return a;
+    const newEstado = decision === 'favorable' ? 'favorable'
+                    : decision === 'desfavorable' ? 'desfavorable'
+                    : 'en_duda';
+    return { ...a, estado_asig: newEstado, resolucion: decision,
+             _informe: { filename, decision, motivo, fecha: new Date().toISOString() } };
+  });
+
+  await updateSolicitud(solId, { asignaturas: newAsig, clasificacion: autoClassify(newAsig), estado: autoClassify(newAsig) });
+  document.getElementById('modal-letter').classList.remove('on');
+  renderInformes();
+}
+
+async function corregirInforme(solId, asigIdx) {
+  const s = await dbGet('solicitudes', solId);
+  if (!s) return;
+  const a   = (s.asignaturas||[])[asigIdx];
+  if (!a) return;
+  const dec = prompt(`Corrección manual. Decisión actual: ${a.estado_asig}\nIntroduce: favorable / desfavorable / pendiente`, a.estado_asig||'pendiente');
+  if (!dec) return;
+  const newAsig = (s.asignaturas||[]).map((x,i) => i===asigIdx ? { ...x, estado_asig: dec, resolucion: dec, _informe: { ...(x._informe||{}), decision: dec, corregido: true } } : x);
+  await updateSolicitud(solId, { asignaturas: newAsig, clasificacion: autoClassify(newAsig), estado: autoClassify(newAsig) });
+  renderInformes();
 }
 function renderEstadisticas() {
   document.getElementById('sec-estadisticas').innerHTML =
