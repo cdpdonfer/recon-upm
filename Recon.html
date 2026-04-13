@@ -2029,37 +2029,51 @@ async function generateActa(conv, solicitudes) {
         r(gradoNombre, { italic: true }),
       ], { after: 120 }));
 
-      // Tabla: código UPM | nombre UPM | asig origen | inf. favorable
+      // Tablas separadas: favorable / desfavorable / pendiente — con columna de ponente
       const asigs = s.asignaturas || [];
       if (asigs.length) {
-        const rows = [
-          new TableRow({ children: [
-            hCell('Cód. UPM', 1200),
-            hCell('Asignatura UPM', 3200),
-            hCell('Asignatura(s) de origen', 3400),
-            hCell('Inf. Favorable\nSí / No', 1200),
-          ]}),
-          ...asigs.map(a => {
-            const origs = (a.origen || []).filter(o => o.nombre_orig);
-            const origTxt = origs.length
-              ? origs.map((o, k) => `${k+1}) ${o.codigo_orig ? o.codigo_orig+' ' : ''}${o.nombre_orig}`).join('\n')
-              : '—';
-            const informe = a.estado_asig === 'favorable'    ? 'Sí'
-                          : a.estado_asig === 'desfavorable' ? 'No'
-                          : '';
-            return new TableRow({ children: [
-              dCell(a.codigo_upm || '', 1200, true),
-              dCell(a.nombre_upm || '', 3200),
-              dCell(origTxt, 3400),
-              dCell(informe, 1200, true),
-            ]});
-          }),
-        ];
-        children.push(new Table({
-          width: { size: 9000, type: WidthType.DXA },
-          columnWidths: [1200, 3200, 3400, 1200],
-          rows,
-        }));
+        const aFav  = asigs.filter(a => a.estado_asig === 'favorable');
+        const aDesf = asigs.filter(a => a.estado_asig === 'desfavorable');
+        const aPend = asigs.filter(a => ['pendiente','en_duda','correo_enviado'].includes(a.estado_asig));
+        // automáticos tratados como favorable confirmado
+        const aAuto = asigs.filter(a => a.estado_asig === 'automatico');
+
+        const origTxt = a => {
+          const origs = (a.origen || []).filter(o => o.nombre_orig);
+          return origs.length
+            ? origs.map((o, k) => `${k+1}) ${o.codigo_orig ? o.codigo_orig+' ' : ''}${o.nombre_orig}`).join('\n')
+            : '—';
+        };
+        const ponente = a => a.ponente_pie || a.nombre_pila || a.email_ponente || '—';
+
+        const makeActaTable = (lista, label) => {
+          if (!lista.length) return;
+          children.push(p([r(label, { sz: 22, bold: true })], { after: 60 }));
+          const rows = [
+            new TableRow({ children: [
+              hCell('Cód. UPM', 1000),
+              hCell('Asignatura UPM', 2800),
+              hCell('Asignatura(s) de origen', 3200),
+              hCell('Ponente', 2000),
+            ]}),
+            ...lista.map(a => new TableRow({ children: [
+              dCell(a.codigo_upm || '', 1000, true),
+              dCell(a.nombre_upm || '', 2800),
+              dCell(origTxt(a), 3200),
+              dCell(ponente(a), 2000),
+            ]})),
+          ];
+          children.push(new Table({
+            width: { size: 9000, type: WidthType.DXA },
+            columnWidths: [1000, 2800, 3200, 2000],
+            rows,
+          }));
+          children.push(blank(120));
+        };
+
+        makeActaTable([...aFav, ...aAuto], '✓ Informe favorable:');
+        makeActaTable(aDesf,               '✗ Informe desfavorable:');
+        makeActaTable(aPend,               '◌ Pendiente de informe:');
       }
       children.push(blank(240));
     }
