@@ -603,8 +603,13 @@ async function loadSeedIfNeeded() {
     setSeedStatus('');
     updateSeedUI();
   } catch(err) {
-    setSeedStatus('Error cargando datos: ' + err.message, true);
+    const msg = 'Error cargando datos: ' + (err.message || String(err));
+    setSeedStatus(msg, true);
     console.error('Seed load error:', err);
+    // Fallback: mostrar alerta si el elemento aún no existe en el DOM
+    if (!document.getElementById('seed-status')) {
+      setTimeout(() => alert('Error al cargar datos internos:\n' + msg), 100);
+    }
   }
 }
 
@@ -1408,6 +1413,12 @@ async function saveAdminApiKey() {
    Inicialización al cargar
    ============================================================ */
 
+// Configura el worker de pdf.js para evitar advertencias en consola
+if (typeof pdfjsLib !== 'undefined') {
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+}
+
 async function init() {
   try {
     await openDB();
@@ -1430,25 +1441,23 @@ async function init() {
   // Cargar API key guardada en memoria
   S.apiKey = (await getConfig('apikey')) || '';
 
-  // Cargar seed de precedentes y planes
+  // Renderizar UI primero — así los elementos seed-status y plan-* existen en el DOM
+  showSection('nueva');
+
+  // Cargar seed DESPUÉS de que el DOM esté listo para mostrar progreso
   await loadSeedIfNeeded();
 
   // Ofrecer importar backup si la BD está vacía
   const sols = await getAllSolicitudes();
   if (sols.length === 0) {
-    setTimeout(() => {
-      const statusEl = document.getElementById('seed-status');
-      if (statusEl) {
-        statusEl.innerHTML = `Base de datos vacía. <label class="btn btn-secondary btn-sm" style="cursor:pointer;display:inline-flex">
-          Importar backup
-          <input type="file" accept=".json" style="display:none" onchange="importBackup(this.files[0])">
-        </label>`;
-      }
-    }, 500);
+    const statusEl = document.getElementById('seed-status');
+    if (statusEl && !statusEl.textContent.trim()) {
+      statusEl.innerHTML = `Base de datos vacía. <label class="btn btn-secondary btn-sm" style="cursor:pointer;display:inline-flex">
+        Importar backup
+        <input type="file" accept=".json" style="display:none" onchange="importBackup(this.files[0])">
+      </label>`;
+    }
   }
-
-  // Mostrar sección inicial
-  showSection('nueva');
 }
 
 document.addEventListener('DOMContentLoaded', init);
