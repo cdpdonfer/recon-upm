@@ -2006,7 +2006,7 @@ async function generateActa(conv, solicitudes) {
     if (!gradoSols.length) continue;
 
     const gradoNombre = GRADO_NOMBRES[grado] || grado;
-    children.push(p([r(`${gradoNombre} (${grado})`, { bold: true, sz: 22 })], { after: 120 }));
+    children.push(p([r(`${gradoNombre.toUpperCase()} (${grado})`, { bold: true, sz: 24 })], { center: true, after: 160 }));
 
     const comision    = gradoSols.filter(s => s.clasificacion !== 'automatico');
     const automaticos = gradoSols.filter(s => s.clasificacion === 'automatico');
@@ -2195,7 +2195,7 @@ async function generateRelacion(conv, solicitudes) {
     if (!gradoSols.length) continue;
 
     const gradoNombre = GRADO_NOMBRES[grado] || grado;
-    children.push(p([r(`${gradoNombre} (${grado})`, { bold: true, sz: 24 })], { after: 120 }));
+    children.push(p([r(`${gradoNombre.toUpperCase()} (${grado})`, { bold: true, sz: 24 })], { center: true, after: 160 }));
 
     for (const s of gradoSols) {
       const apellidos = s.personalData?.apellidos || '';
