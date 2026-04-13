@@ -413,12 +413,86 @@ const S = {
   currentSolicitudId: null,
 
   // Datos de referencia (cargados desde IndexedDB / recon-data.js)
-  precedentes: {},  // { '05IQ': [...], '05IR': [...], '05TI': [...] }
-  planes:      {},  // { '05IQ': [...], '05IR': [...], '05TI': [...] }
+  precedentes: [],     // array plano [{...rec, _grado:'05IQ'|'05IR'|'05TI'}]
+  excelData:   [null, null, null], // índice 0=05IQ, 1=05IR, 2=05TI
+
+  // Estado de carga
+  seedLoaded: false,
 
   // Config
   apiKey: '',
 };
+
+
+/* ============================================================
+   // ── UTILS ───────────────────────────────────────────────
+   Funciones de utilidad y similitud
+   ============================================================ */
+
+// Normalización de texto para comparación
+function norm(s) {
+  s = String(s || '').toUpperCase();
+  s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  s = s.replace(/[^A-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  return s;
+}
+
+// Stop words para nombre de universidad
+const UNIV_STOP = new Set([
+  'UNIVERSIDAD','UNIVERSITAT','UNIVERSITY','UNIVERSITARIA',
+  'POLITECNICA','POLITECNICO','NACIONAL','AUTONOMA','AUTONOMO','PUBLICA','PRIVADA',
+  'TECNICA','TECNICO','DEL','LAS','LOS','THE','OF','DE','EN','LA','EL','Y','A','E',
+  'GRADO','INGENIERIA','INDUSTRIAL','INGENIERO','CIENCIAS','SUPERIOR','ESCUELA',
+  'INSTITUTO','FACULTAD','CENTRO','COLLEGE','ESTADO','ESTADOS','SAN','SUR','NORTE',
+]);
+
+function univWords(s) {
+  return new Set(norm(s).split(' ').filter(w => w.length > 2 && !UNIV_STOP.has(w)));
+}
+
+// Similitud de universidad por palabras clave (descarta stop words)
+function univSimilarity(a, b) {
+  const wa = univWords(a), wb = univWords(b);
+  if (!wa.size || !wb.size) return norm(a) === norm(b) ? 1 : 0;
+  let common = 0;
+  wa.forEach(w => { if (wb.has(w)) common++; });
+  return common / Math.max(wa.size, wb.size);
+}
+
+// Similitud genérica por palabras (titulación, asignatura)
+function similarity(a, b) {
+  const wa = new Set(norm(a).split(' ').filter(w => w.length > 2));
+  const wb = new Set(norm(b).split(' ').filter(w => w.length > 2));
+  if (!wa.size || !wb.size) return norm(a) === norm(b) ? 1 : 0;
+  let common = 0;
+  wa.forEach(w => { if (wb.has(w)) common++; });
+  return common / Math.max(wa.size, wb.size);
+}
+
+// Formatear fecha ISO → DD/MM/YYYY
+function formatDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return iso;
+  return `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}`;
+}
+
+// Generar HTML de pill de estado
+function statePill(estado) {
+  const map = {
+    automatico:   ['ep-auto',     'Automático'],
+    comision:     ['ep-comision', 'Comisión'],
+    en_duda:      ['ep-duda',     'En duda'],
+    nuevo:        ['ep-nuevo',    'Nuevo'],
+    enviado:      ['ep-enviado',  'Enviado'],
+    resuelto:     ['ep-resuelto', 'Resuelto'],
+    pendiente:    ['ep-pendiente','Pendiente'],
+    favorable:    ['ep-favorable','Favorable'],
+    desfavorable: ['ep-desfavorable','Desfavorable'],
+  };
+  const [cls, label] = map[estado] || ['ep-nuevo', estado];
+  return `<span class="estado-pill ${cls}">${label}</span>`;
+}
 
 
 /* ============================================================
