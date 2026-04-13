@@ -1933,6 +1933,10 @@ async function generateActa(conv, solicitudes) {
   const miembros   = (await getConfig('miembros_comision')) || [];
   const textoP1    = (await getConfig('acta_punto1')) || 'Leída el acta de la sesión anterior, es aprobada por unanimidad.';
   const textoP2    = (await getConfig('acta_punto2')) || 'Sin información general que trasladar.';
+  const lugarCfg   = (await getConfig('acta_lugar'))  || 'Sala de reuniones de la ETSII — UPM';
+  const horaCfg    = (await getConfig('acta_hora'))   || '10:00';
+  const firmaPresidenteCfg = (await getConfig('firma_presidente')) || 'El/La Presidente/a';
+  const firmaSecretarioCfg = (await getConfig('firma_secretario')) || 'El/La Secretario/a';
   const gradoOrder = ['05TI', '05IR', '05IQ'];
 
   const children = [];
@@ -1947,8 +1951,8 @@ async function generateActa(conv, solicitudes) {
   children.push(p([r(`Sesión nº ${conv.numero_sesion||conv.numero_acta||'—'}`, { sz: 22 })], { center: true, after: 240 }));
 
   // ── PÁRRAFO DE APERTURA ───────────────────────────────────
-  const hora  = conv.hora || '10:00';
-  const lugar = conv.lugar || 'Sala de reuniones de la ETSII — UPM';
+  const hora  = conv.hora  || horaCfg;
+  const lugar = conv.lugar || lugarCfg;
   children.push(p([
     r('En Madrid, a '), r(formatDate(conv.fecha) || '—', { bold: true }),
     r(`, a las ${hora} horas, se reúne en ${lugar} la Subcomisión de Reconocimiento de Estudios de la E.T.S.I. Industriales para celebrar sesión ordinaria.`),
@@ -2107,8 +2111,8 @@ async function generateActa(conv, solicitudes) {
   ], { after: 400 }));
 
   // ── FIRMAS ────────────────────────────────────────────────
-  const firmaPresidente = (await getConfig('firma_presidente')) || 'El/La Presidente/a';
-  const firmaSecretario = (await getConfig('firma_secretario')) || 'El/La Secretario/a';
+  const firmaPresidente = firmaPresidenteCfg;
+  const firmaSecretario = firmaSecretarioCfg;
   children.push(new Table({
     width: { size: 9000, type: WidthType.DXA },
     columnWidths: [4400, 200, 4400],
@@ -2804,36 +2808,222 @@ async function corregirInforme(solId, asigIdx) {
   await updateSolicitud(solId, { asignaturas: newAsig, clasificacion: autoClassify(newAsig), estado: autoClassify(newAsig) });
   renderInformes();
 }
-function renderEstadisticas() {
-  document.getElementById('sec-estadisticas').innerHTML =
-    '<div style="padding:60px;text-align:center;color:var(--tx3);font-size:13px">Estadísticas — disponible próximamente</div>';
-}
-function renderAdmin() {
-  document.getElementById('sec-admin').innerHTML = `
-    <div style="max-width:600px">
-      <h2 style="font-size:18px;font-weight:700;margin-bottom:16px">Administración</h2>
+async function renderEstadisticas() {
+  const sec = document.getElementById('sec-estadisticas');
+  const [solicitudes, convocatorias] = await Promise.all([getAllSolicitudes(), getAllConvocatorias()]);
+
+  const total   = solicitudes.length;
+  if (!total) {
+    sec.innerHTML = '<div style="padding:60px;text-align:center;color:var(--tx3)">Sin solicitudes procesadas aún.</div>';
+    return;
+  }
+
+  const convMap = Object.fromEntries(convocatorias.map(c => [c.id, c.nombre]));
+
+  // ── por clasificación ──
+  const byClasif = { automatico: 0, comision: 0, en_duda: 0, sin_clasificar: 0 };
+  solicitudes.forEach(s => {
+    const c = s.clasificacion || 'sin_clasificar';
+    if (byClasif[c] !== undefined) byClasif[c]++; else byClasif.sin_clasificar++;
+  });
+
+  // ── por grado ──
+  const byGrado = { '05TI': 0, '05IR': 0, '05IQ': 0, 'Otro': 0 };
+  solicitudes.forEach(s => {
+    const g = gradoFromSolicitud(s) || 'Otro';
+    byGrado[g] = (byGrado[g] || 0) + 1;
+  });
+
+  // ── por convocatoria ──
+  const byConv = {};
+  solicitudes.forEach(s => {
+    const k = s.convocatoria_id ? (convMap[s.convocatoria_id] || `#${s.convocatoria_id}`) : 'Sin convocatoria';
+    byConv[k] = (byConv[k] || 0) + 1;
+  });
+
+  // ── asignaturas ──
+  const todasAsigs = solicitudes.flatMap(s => s.asignaturas || []);
+  const nAsigs     = todasAsigs.length;
+  const nFav       = todasAsigs.filter(a => a.estado_asig === 'favorable' || a.estado_asig === 'automatico').length;
+  const nDesf      = todasAsigs.filter(a => a.estado_asig === 'desfavorable').length;
+  const nPend      = todasAsigs.filter(a => ['pendiente','en_duda','correo_enviado'].includes(a.estado_asig)).length;
+
+  const pct = (n, tot) => tot ? Math.round(n / tot * 100) : 0;
+
+  const bar = (n, tot, color) => `
+    <div style="background:var(--surface2);border-radius:4px;height:8px;margin-top:6px;overflow:hidden">
+      <div style="width:${pct(n,tot)}%;height:100%;background:${color};border-radius:4px;transition:width .4s"></div>
+    </div>`;
+
+  const statRow = (label, n, tot, color) => `
+    <div style="margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;font-size:13px">
+        <span style="color:var(--tx2)">${label}</span>
+        <span style="font-weight:600;color:var(--tx1)">${n} <span style="color:var(--tx3);font-weight:400">(${pct(n,tot)}%)</span></span>
+      </div>
+      ${bar(n, tot, color)}
+    </div>`;
+
+  const convRows = Object.entries(byConv)
+    .sort((a,b) => b[1]-a[1])
+    .map(([k,v]) => `<tr><td>${k}</td><td style="text-align:right;font-weight:600">${v}</td><td style="text-align:right;color:var(--tx3)">${pct(v,total)}%</td></tr>`)
+    .join('');
+
+  sec.innerHTML = `
+    <h2 style="font-size:18px;font-weight:700;margin-bottom:16px">Estadísticas</h2>
+
+    <div class="stats-row" style="margin-bottom:20px">
+      <dl class="stat-card blue"><dt>Solicitudes</dt><dd>${total}</dd></dl>
+      <dl class="stat-card green"><dt>Automáticas</dt><dd>${byClasif.automatico}</dd></dl>
+      <dl class="stat-card amber"><dt>Comisión</dt><dd>${byClasif.comision}</dd></dl>
+      <dl class="stat-card red"><dt>En duda</dt><dd>${byClasif.en_duda}</dd></dl>
+      <dl class="stat-card purple"><dt>Asignaturas</dt><dd>${nAsigs}</dd></dl>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-bottom:20px">
+
       <div class="card">
-        <div class="card-header"><h2>Clave API Anthropic</h2></div>
+        <div class="card-header"><h2>Por clasificación</h2></div>
+        ${statRow('Automático (precedentes)', byClasif.automatico, total, 'var(--green)')}
+        ${statRow('Requiere comisión',         byClasif.comision,   total, 'var(--amber)')}
+        ${statRow('En duda',                   byClasif.en_duda,    total, 'var(--red)')}
+        ${byClasif.sin_clasificar ? statRow('Sin clasificar', byClasif.sin_clasificar, total, 'var(--tx3)') : ''}
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h2>Por grado</h2></div>
+        ${statRow('05TI — Tecnologías Industriales', byGrado['05TI'], total, '#38bdf8')}
+        ${statRow('05IR — Organización Industrial',  byGrado['05IR'], total, '#a78bfa')}
+        ${statRow('05IQ — Ingeniería Química',        byGrado['05IQ'], total, '#34d399')}
+        ${byGrado['Otro'] ? statRow('Otro / Sin detectar', byGrado['Otro'], total, 'var(--tx3)') : ''}
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h2>Asignaturas</h2></div>
+        ${statRow('Favorables / Automáticas', nFav,  nAsigs, 'var(--green)')}
+        ${statRow('Desfavorables',            nDesf, nAsigs, 'var(--red)')}
+        ${statRow('Pendientes de informe',    nPend, nAsigs, 'var(--amber)')}
+      </div>
+
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h2>Por convocatoria</h2></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Convocatoria</th><th style="text-align:right">Solicitudes</th><th style="text-align:right">%</th></tr></thead>
+        <tbody>${convRows}</tbody>
+      </table></div>
+    </div>`;
+}
+
+async function renderAdmin() {
+  const sec = document.getElementById('sec-admin');
+
+  // Cargar valores actuales
+  const [apiKey, miembros, firmaP, firmaS, pt1, pt2, lugar, hora] = await Promise.all([
+    getConfig('apikey'),
+    getConfig('miembros_comision'),
+    getConfig('firma_presidente'),
+    getConfig('firma_secretario'),
+    getConfig('acta_punto1'),
+    getConfig('acta_punto2'),
+    getConfig('acta_lugar'),
+    getConfig('acta_hora'),
+  ]);
+
+  const miembrosArr = Array.isArray(miembros) ? miembros : [];
+  const miembrosJson = miembrosArr.length
+    ? miembrosArr.map(m => Array.isArray(m) ? m.join(' | ') : (typeof m === 'object' ? `${m.nombre} | ${m.cargo||''} | ${m.asistencia||'Asiste'}` : m)).join('\n')
+    : '';
+
+  sec.innerHTML = `
+    <div style="max-width:760px">
+      <h2 style="font-size:18px;font-weight:700;margin-bottom:20px">Administración</h2>
+
+      <!-- API KEY -->
+      <div class="card">
+        <div class="card-header">
+          <svg viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+          <h2>Clave API Anthropic</h2>
+        </div>
         <input type="password" id="admin-apikey" class="form-input"
+               value="${apiKey||''}"
                placeholder="sk-ant-api03-…"
                style="font-family:'JetBrains Mono',monospace;font-size:11px">
-        <button class="btn btn-primary" style="margin-top:8px" onclick="saveAdminApiKey()">Guardar</button>
+        <button class="btn btn-primary btn-sm" style="margin-top:8px" onclick="saveAdminApiKey()">Guardar clave</button>
       </div>
+
+      <!-- ACTA: SESIÓN -->
       <div class="card">
-        <div class="card-header"><h2>Base de datos</h2></div>
+        <div class="card-header">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <h2>Acta — Datos de sesión</h2>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+          <div>
+            <label class="form-label">Lugar de reunión</label>
+            <input class="form-input" id="admin-lugar" value="${lugar||'Sala de reuniones de la ETSII — UPM'}" placeholder="Sala de reuniones…">
+          </div>
+          <div>
+            <label class="form-label">Hora habitual</label>
+            <input class="form-input" type="time" id="admin-hora" value="${hora||'10:00'}">
+          </div>
+          <div>
+            <label class="form-label">Firma Presidente/a</label>
+            <input class="form-input" id="admin-firma-p" value="${firmaP||''}" placeholder="Nombre completo">
+          </div>
+          <div>
+            <label class="form-label">Firma Secretario/a</label>
+            <input class="form-input" id="admin-firma-s" value="${firmaS||''}" placeholder="Nombre completo">
+          </div>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="saveAdminSesion()">Guardar</button>
+      </div>
+
+      <!-- ACTA: TEXTOS FIJOS -->
+      <div class="card">
+        <div class="card-header">
+          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          <h2>Acta — Textos puntos 1 y 2</h2>
+        </div>
+        <label class="form-label">Punto 1 — Lectura y aprobación del acta anterior</label>
+        <textarea class="form-input" id="admin-pt1" rows="2" style="margin-bottom:10px">${pt1||'Leída el acta de la sesión anterior, es aprobada por unanimidad.'}</textarea>
+        <label class="form-label">Punto 2 — Información general</label>
+        <textarea class="form-input" id="admin-pt2" rows="2" style="margin-bottom:10px">${pt2||'Sin información general que trasladar.'}</textarea>
+        <button class="btn btn-primary btn-sm" onclick="saveAdminTextos()">Guardar</button>
+      </div>
+
+      <!-- MIEMBROS COMISIÓN -->
+      <div class="card">
+        <div class="card-header">
+          <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <h2>Miembros de la Subcomisión</h2>
+        </div>
+        <p style="font-size:12px;color:var(--tx3);margin-bottom:10px">
+          Una línea por miembro. Formato: <code style="background:var(--surface2);padding:1px 5px;border-radius:3px">Nombre Apellidos | Cargo | Asiste</code><br>
+          Asistencia: <em>Asiste</em> / <em>No asiste</em> / <em>Excusa asistencia</em>
+        </p>
+        <textarea class="form-input" id="admin-miembros" rows="8" style="font-size:12px;font-family:'JetBrains Mono',monospace">${miembrosJson}</textarea>
+        <button class="btn btn-primary btn-sm" style="margin-top:8px" onclick="saveAdminMiembros()">Guardar miembros</button>
+      </div>
+
+      <!-- BASE DE DATOS -->
+      <div class="card">
+        <div class="card-header">
+          <svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+          <h2>Base de datos</h2>
+        </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-secondary" onclick="exportBackup()">↓ Exportar backup</button>
+          <button class="btn btn-secondary" onclick="exportBackup()">↓ Exportar backup JSON</button>
           <label class="btn btn-secondary" style="cursor:pointer">
-            ↑ Importar backup
+            ↑ Importar backup JSON
             <input type="file" accept=".json" style="display:none" onchange="importBackup(this.files[0])">
           </label>
+          <button class="btn btn-danger btn-sm" onclick="confirmarBorrarTodo()">⚠ Borrar todo</button>
         </div>
       </div>
+
     </div>`;
-  getConfig('apikey').then(k => {
-    const el = document.getElementById('admin-apikey');
-    if (el && k) el.value = k;
-  });
 }
 
 async function saveAdminApiKey() {
@@ -2842,6 +3032,56 @@ async function saveAdminApiKey() {
   await setConfig('apikey', k);
   S.apiKey = k;
   alert('Clave guardada.');
+}
+
+async function saveAdminSesion() {
+  const lugar = document.getElementById('admin-lugar')?.value?.trim();
+  const hora  = document.getElementById('admin-hora')?.value?.trim();
+  const firmaP = document.getElementById('admin-firma-p')?.value?.trim();
+  const firmaS = document.getElementById('admin-firma-s')?.value?.trim();
+  await Promise.all([
+    setConfig('acta_lugar',       lugar  || 'Sala de reuniones de la ETSII — UPM'),
+    setConfig('acta_hora',        hora   || '10:00'),
+    setConfig('firma_presidente', firmaP || ''),
+    setConfig('firma_secretario', firmaS || ''),
+  ]);
+  alert('Datos de sesión guardados.');
+}
+
+async function saveAdminTextos() {
+  const pt1 = document.getElementById('admin-pt1')?.value?.trim();
+  const pt2 = document.getElementById('admin-pt2')?.value?.trim();
+  await Promise.all([
+    setConfig('acta_punto1', pt1 || 'Leída el acta de la sesión anterior, es aprobada por unanimidad.'),
+    setConfig('acta_punto2', pt2 || 'Sin información general que trasladar.'),
+  ]);
+  alert('Textos guardados.');
+}
+
+async function saveAdminMiembros() {
+  const raw = document.getElementById('admin-miembros')?.value || '';
+  const miembros = raw.split('\n')
+    .map(l => l.trim()).filter(Boolean)
+    .map(l => {
+      const parts = l.split('|').map(x => x.trim());
+      return { nombre: parts[0]||'', cargo: parts[1]||'', asistencia: parts[2]||'Asiste' };
+    });
+  await setConfig('miembros_comision', miembros);
+  alert(`${miembros.length} miembro(s) guardado(s).`);
+}
+
+async function confirmarBorrarTodo() {
+  if (!confirm('¿Borrar TODAS las solicitudes y configuración? Esta acción no se puede deshacer.')) return;
+  if (!confirm('Confirma de nuevo: ¿borrar todo?')) return;
+  const db = await openDB();
+  await Promise.all(['solicitudes','convocatorias','config','precedentes_cache','planes_cache']
+    .map(store => new Promise((res,rej) => {
+      const tx = db.transaction(store,'readwrite');
+      const req = tx.objectStore(store).clear();
+      req.onsuccess = res; req.onerror = e => rej(e.target.error);
+    })));
+  alert('Base de datos borrada. Recargando…');
+  location.reload();
 }
 
 
