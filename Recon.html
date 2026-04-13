@@ -1909,6 +1909,21 @@ const GRADO_NOMBRES = {
   '05TI': 'Grado en Ingeniería en Tecnologías Industriales',
 };
 
+// Detecta el grado de una solicitud a partir de titulacion_destino (misma lógica que detectGrado())
+function gradoFromSolicitud(s) {
+  const t = norm(s.personalData?.titulacion_destino || '');
+  if (t.includes('05IR') || t.includes('ORGANIZACION') || t.includes('ORGANIZACI')) return '05IR';
+  if (t.includes('05IQ') || t.includes('QUIMICA') || t.includes('QUIM')) return '05IQ';
+  if (t.includes('05TI') || t.includes('TECNOLOG')) return '05TI';
+  // fallback por códigos de asignaturas
+  const codes = (s.asignaturas || []).map(a => String(a.codigo_upm || '').trim());
+  const uniq = [...new Set(codes)].filter(Boolean);
+  for (const [g, prefix] of [['05IQ','285'],['05IR','286'],['05TI','287']]) {
+    if (uniq.some(c => c.startsWith(prefix))) return g;
+  }
+  return '05TI'; // fallback final
+}
+
 // ── GENERAR ACTA ─────────────────────────────────────────
 async function generateActa(conv, solicitudes) {
   const { Document, Paragraph, TextRun, Table, TableRow, TableCell,
@@ -1982,7 +1997,7 @@ async function generateActa(conv, solicitudes) {
 
   for (const grado of gradoOrder) {
     const gradoSols = solicitudes
-      .filter(s => (s.personalData?.titulacion_destino || '').toUpperCase().includes(grado))
+      .filter(s => gradoFromSolicitud(s) === grado)
       .sort((a, b) => {
         const na = `${a.personalData?.apellidos||''} ${a.personalData?.nombre||''}`;
         const nb = `${b.personalData?.apellidos||''} ${b.personalData?.nombre||''}`;
@@ -2157,7 +2172,7 @@ async function generateRelacion(conv, solicitudes) {
   // ── POR GRADO ─────────────────────────────────────────────
   for (const grado of gradoOrder) {
     const gradoSols = solicitudes
-      .filter(s => (s.personalData?.titulacion_destino || '').toUpperCase().includes(grado))
+      .filter(s => gradoFromSolicitud(s) === grado)
       .sort((a, b) => {
         const na = `${a.personalData?.apellidos||''} ${a.personalData?.nombre||''}`;
         const nb = `${b.personalData?.apellidos||''} ${b.personalData?.nombre||''}`;
