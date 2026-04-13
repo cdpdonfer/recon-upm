@@ -2601,6 +2601,27 @@ async function confirmarEnvioCorreo(profKeyEncoded, consolidado) {
     }
   }
 
+  // ── Generar y descargar carta(s) Word ───────────────────────
+  const firmante = (await getConfig('carta_firmante')) || '';
+  if (consolidado) {
+    // Una carta por alumno aunque sea correo consolidado
+    const byAlumno = {};
+    pendItems.forEach(it => {
+      const k = it.sol.id;
+      if (!byAlumno[k]) byAlumno[k] = { sol: it.sol, asigs: [] };
+      byAlumno[k].asigs.push(it.asig);
+    });
+    for (const { sol, asigs } of Object.values(byAlumno)) {
+      await generateCartaDocx(p, sol, asigs, firmante);
+      await new Promise(r => setTimeout(r, 300));
+    }
+  } else {
+    for (const it of pendItems) {
+      await generateCartaDocx(p, it.sol, [it.asig], firmante);
+      await new Promise(r => setTimeout(r, 300));
+    }
+  }
+
   // Mark all affected asignaturas as correo_enviado
   for (const it of pendItems) {
     const s = it.sol;
@@ -2616,6 +2637,155 @@ async function confirmarEnvioCorreo(profKeyEncoded, consolidado) {
   document.getElementById('modal-letter').classList.remove('on');
   renderCorreos();
 }
+// ── GENERAR CARTA A PROFESOR (.docx) ─────────────────────────────────────
+// Formato: página 1 = carta, página 2 = ANEXO (tabla asignaturas + firma ponente)
+// Igual al documento de muestra: HEADER_B64 en cabecera, pie con nombre+depto del ponente
+async function generateCartaDocx(prof, sol, asigs, firmante) {
+  const { Document, Paragraph, TextRun, Table, TableRow, TableCell,
+          AlignmentType, WidthType, BorderStyle, ShadingType,
+          PageBreak, Footer, ImageRun, Packer } = docx;
+  const { r, p, blank, logoPara, hCell, dCell, bAll } = _docxHelpers();
+
+  const d = sol.personalData || {};
+  const alumno = `${d.nombre||''} ${d.apellidos||''}`.trim();
+  const alumnoD = `D.${d.tratamiento_alumno?.includes('ª')?'ª':''} ${d.nombre||''} ${d.apellidos||''}`.trim().replace(/^D\.?\s+/,'D. ');
+
+  // Detectar grado destino
+  const titCode = gradoFromSolicitud(sol) || '05XX';
+  const gradoOficial = GRADO_NOMBRES[titCode] || d.titulacion_destino || titCode;
+
+  // Tratamiento del profesor
+  const pron     = prof.tratamiento === 'D.ª' ? 'D.ª' : 'D.';
+  const pronPl   = prof.tratamiento === 'D.ª' ? 'Estimada' : 'Estimado';
+  const ponNombre = prof.nombre_pila || prof.nombre || '';
+  const ponApellidos = (prof.nombre||'').replace(/^[^,]+,\s*/,'') || prof.nombre || '';
+  const ponFullUpper = ponNombre ? `${pron} ${ponNombre.toUpperCase()}` : `${pron} ${ponApellidos.toUpperCase()}`;
+  const deptoUpper   = (prof.depto||'').toUpperCase();
+
+  // Pie de página del ponente (aparece al final del documento en v1 como footer)
+  const piePara1 = new Paragraph({ spacing:{after:0}, children:[r(ponFullUpper,{sz:20,bold:true})] });
+  const piePara2 = new Paragraph({ spacing:{after:0}, children:[r(`DPTO. ${deptoUpper}`,{sz:20,bold:true})] });
+
+  // ── PÁGINA 1: CARTA ────────────────────────────────────────────────────────
+  const fecha = new Date().toLocaleDateString('es-ES', { day:'numeric', month:'long', year:'numeric' });
+
+  const cartaChildren = [
+    logoPara,
+    blank(500),
+    p([r(`${pronPl}${ponNombre?' '+ponNombre:''}:`)], { after: 200 }),
+    p([
+      r('Se adjunta documentación aportada por '),
+      r(`${alumnoD}`, { bold: true }),
+      r(`, con documento de identidad núm. ${d.pasaporte_nie_dni||'—'}, quien ha realizado estudios parciales de ${d.titulacion_origen||'—'} en la ${d.universidad_origen||'—'}${d.pais_origen?' ('+d.pais_origen+')':''} y solicita reconocimiento de estudios en el ${gradoOficial} (${titCode}).`),
+    ], { after: 200 }),
+    p('Dado que no contamos con antecedentes necesitamos que emita informe sobre las asignaturas que se detallan en el anexo con el fin de elaborar la propuesta de reconocimiento que deberá aprobarse en la próxima reunión de la Subcomisión de Reconocimiento de Estudios de nuestro Centro. En caso de que el informe fuera negativo le recuerdo que, de acuerdo con lo establecido en la legislación del procedimiento administrativo común de las administraciones públicas de 2015, es necesaria su motivación.',
+      { after: 400 }),
+    p('En Madrid, a fecha de la firma electrónica.', { center: true, after: 0 }),
+    p('EL JEFE DE SECCIÓN', { center: true, after: 0 }),
+    p('DE GESTIÓN ADMINISTRATIVA,', { center: true, after: 700 }),
+    firmante ? p([r(firmante, { bold: true })], { center: true, after: 0 }) : blank(200),
+  ];
+
+  // ── PÁGINA 2: ANEXO ────────────────────────────────────────────────────────
+  const shadeBlue = { fill: 'C0CDE0', type: ShadingType.CLEAR };
+  const bLine = { style: BorderStyle.SINGLE, size: 4, color: '000000' };
+  const bAllB = { top: bLine, bottom: bLine, left: bLine, right: bLine };
+
+  // Tabla del ANEXO: columna origen | columna destino UPM | Informe Favorable Si/No
+  const anexoHeader = new TableRow({ children: [
+    hCell('Asignaturas aprobadas\nen origen', 3600),
+    hCell(`Asignaturas de las que el/la\nestudiante solicita\nreconocimiento\n(${titCode})`, 3600),
+    hCell('INFORME\nFAVORABLE\nSi / No', 1800),
+  ]});
+
+  const anexoRows = asigs.map(a => {
+    const origs = (a.origen || []).filter(o => o.nombre_orig);
+    const origTxt = origs.length
+      ? origs.map((o, k) => `${k+1}) ${o.codigo_orig ? o.codigo_orig+' ' : ''}${o.nombre_orig}`).join('\n')
+      : '—';
+    return new TableRow({ children: [
+      new TableCell({
+        borders: bAllB, width: { size: 3600, type: WidthType.DXA },
+        margins: { top: 60, bottom: 60, left: 100, right: 100 },
+        children: [new Paragraph({ children: [r(origTxt, { sz: 20 })] })],
+      }),
+      new TableCell({
+        borders: bAllB, width: { size: 3600, type: WidthType.DXA },
+        margins: { top: 60, bottom: 60, left: 100, right: 100 },
+        children: [new Paragraph({ children: [r(`${a.codigo_upm||''} ${a.nombre_upm||''}`.trim(), { sz: 20 })] })],
+      }),
+      new TableCell({
+        borders: bAllB, width: { size: 1800, type: WidthType.DXA },
+        margins: { top: 60, bottom: 60, left: 80, right: 80 },
+        children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [r('', { sz: 20 })] })],
+      }),
+    ]});
+  });
+
+  // Filas vacías extra para que haya espacio en blanco (como en v1)
+  const emptyRow = () => new TableRow({ children: [
+    new TableCell({ borders: bAllB, width:{size:3600,type:WidthType.DXA}, children:[new Paragraph({children:[r('')]})] }),
+    new TableCell({ borders: bAllB, width:{size:3600,type:WidthType.DXA}, children:[new Paragraph({children:[r('')]})] }),
+    new TableCell({ borders: bAllB, width:{size:1800,type:WidthType.DXA}, children:[new Paragraph({children:[r('')]})] }),
+  ]});
+
+  const anexoChildren = [
+    logoPara,
+    blank(400),
+    p([r('ANEXO', { bold: true, sz: 24 })], { center: true, after: 0 }),
+    blank(200),
+    new Paragraph({ spacing:{after:0}, children:[
+      r('Solicitante: '), r(`${d.apellidos||''}, ${d.nombre||''}`.trim().replace(/^,\s*|,\s*$/,''), { bold: true }),
+    ]}),
+    p([r(`Documento de Identidad: ${d.pasaporte_nie_dni||'—'}`)], { after: 200 }),
+    new Table({
+      width: { size: 9000, type: WidthType.DXA },
+      columnWidths: [3600, 3600, 1800],
+      rows: [anexoHeader, ...anexoRows, emptyRow(), emptyRow()],
+    }),
+    blank(400),
+    p([r('MOTIVACIÓN / ACLARACIONES', { bold: true })], { after: 200 }),
+    blank(1200),
+    p([r('FIRMA PONENTE', { bold: true })], { after: 0 }),
+    blank(600),
+  ];
+
+  // ── DOCUMENTO COMPLETO ────────────────────────────────────────────────────
+  const document = new Document({
+    styles: { default: { document: { run: { font: 'Times New Roman', size: 24 } } } },
+    sections: [{
+      properties: {
+        page: {
+          size: { width: 11906, height: 16838 },
+          margin: { top: 1134, right: 1134, bottom: 1417, left: 1134 },
+        },
+      },
+      footers: {
+        default: new Footer({ children: [
+          new Paragraph({ spacing:{after:0}, children:[r('')] }),
+          piePara1,
+          piePara2,
+        ]}),
+      },
+      children: [
+        ...cartaChildren,
+        // Salto de página
+        new Paragraph({ pageBreakBefore: true, children: [r('')] }),
+        ...anexoChildren,
+      ],
+    }],
+  });
+
+  // Nombre del fichero: {CODIGO}_{Asig}_{Ponente}_{APELLIDOS}.docx
+  const asigSlug  = (asigs[0]?.nombre_upm||'').replace(/\s+/g,'_').replace(/[^A-Za-z0-9_]/g,'');
+  const ponSlug   = (prof.nombre||'').split(',')[0].trim().replace(/\s+/g,'_').replace(/[^A-Za-z0-9_]/g,'');
+  const alumSlug  = (d.apellidos||'').toUpperCase().replace(/\s+/g,'_').replace(/[^A-Z_]/g,'');
+  const codigo    = asigs[0]?.codigo_upm || '';
+  const fname     = `${codigo}_${asigSlug}_${ponSlug}_${alumSlug}.docx`;
+
+  await _packerSave(document, fname);
+}
+
 async function renderInformes() {
   const sec = document.getElementById('sec-informes');
   const solicitudes = await getAllSolicitudes();
@@ -3172,7 +3342,7 @@ async function renderAdmin() {
   const sec = document.getElementById('sec-admin');
 
   // Cargar valores actuales
-  const [apiKey, miembros, firmaP, firmaS, pt1, pt2, lugar, hora, emailAsunto, emailCuerpo] = await Promise.all([
+  const [apiKey, miembros, firmaP, firmaS, pt1, pt2, lugar, hora, emailAsunto, emailCuerpo, cartaFirmante] = await Promise.all([
     getConfig('apikey'),
     getConfig('miembros_comision'),
     getConfig('firma_presidente'),
@@ -3183,6 +3353,7 @@ async function renderAdmin() {
     getConfig('acta_hora'),
     getConfig('email_template_asunto'),
     getConfig('email_template_cuerpo'),
+    getConfig('carta_firmante'),
   ]);
 
   const miembrosArr = Array.isArray(miembros) ? miembros : [];
@@ -3223,12 +3394,16 @@ async function renderAdmin() {
             <input class="form-input" type="time" id="admin-hora" value="${hora||'10:00'}">
           </div>
           <div>
-            <label class="form-label">Firma Presidente/a</label>
+            <label class="form-label">Firma Presidente/a (Acta)</label>
             <input class="form-input" id="admin-firma-p" value="${firmaP||''}" placeholder="Nombre completo">
           </div>
           <div>
-            <label class="form-label">Firma Secretario/a</label>
+            <label class="form-label">Firma Secretario/a (Acta)</label>
             <input class="form-input" id="admin-firma-s" value="${firmaS||''}" placeholder="Nombre completo">
+          </div>
+          <div style="grid-column:1/-1">
+            <label class="form-label">Firmante cartas a profesores (Jefe/a de Sección)</label>
+            <input class="form-input" id="admin-carta-firmante" value="${cartaFirmante||''}" placeholder="Nombre del Jefe/a de Sección de Gestión Administrativa">
           </div>
         </div>
         <button class="btn btn-primary btn-sm" onclick="saveAdminSesion()">Guardar</button>
@@ -3305,15 +3480,17 @@ async function saveAdminApiKey() {
 }
 
 async function saveAdminSesion() {
-  const lugar = document.getElementById('admin-lugar')?.value?.trim();
-  const hora  = document.getElementById('admin-hora')?.value?.trim();
-  const firmaP = document.getElementById('admin-firma-p')?.value?.trim();
-  const firmaS = document.getElementById('admin-firma-s')?.value?.trim();
+  const lugar    = document.getElementById('admin-lugar')?.value?.trim();
+  const hora     = document.getElementById('admin-hora')?.value?.trim();
+  const firmaP   = document.getElementById('admin-firma-p')?.value?.trim();
+  const firmaS   = document.getElementById('admin-firma-s')?.value?.trim();
+  const firmante = document.getElementById('admin-carta-firmante')?.value?.trim();
   await Promise.all([
-    setConfig('acta_lugar',       lugar  || 'Sala de reuniones de la ETSII — UPM'),
-    setConfig('acta_hora',        hora   || '10:00'),
-    setConfig('firma_presidente', firmaP || ''),
-    setConfig('firma_secretario', firmaS || ''),
+    setConfig('acta_lugar',       lugar    || 'Sala de reuniones de la ETSII — UPM'),
+    setConfig('acta_hora',        hora     || '10:00'),
+    setConfig('firma_presidente', firmaP   || ''),
+    setConfig('firma_secretario', firmaS   || ''),
+    setConfig('carta_firmante',   firmante || ''),
   ]);
   alert('Datos de sesión guardados.');
 }
