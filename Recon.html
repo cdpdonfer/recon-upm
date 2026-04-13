@@ -1524,7 +1524,11 @@ async function openSolicitudDetail(id) {
       <h2 style="font-size:18px;font-weight:700">${name}</h2>
       ${statePill(s.clasificacion||'nuevo')}
       ${conv?`<span class="badge b-blue">📅 ${conv.nombre}</span>`:''}
-      <button class="btn btn-success btn-sm" style="margin-left:auto" onclick="exportarExcelSolicitud(${id})">
+      <button class="btn btn-primary btn-sm" style="margin-left:auto" onclick="solicitarInformesDesdeSolicitud(${id})">
+        <svg viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+        Solicitar informes
+      </button>
+      <button class="btn btn-success btn-sm" onclick="exportarExcelSolicitud(${id})">
         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         Exportar Excel
       </button>
@@ -1557,6 +1561,46 @@ async function openSolicitudDetail(id) {
         </tbody></table>
       </div>
     </div>`;
+
+  // ── Tarjeta ponentes pendientes ────────────────────────────────────────────
+  const pendAsigs = (s.asignaturas||[]).filter(a => ['pendiente','en_duda'].includes(a.estado_asig));
+  if (pendAsigs.length) {
+    // Agrupar por ponente
+    const byPon = {};
+    pendAsigs.forEach(a => {
+      const key = a.email_ponente || a.ponente_pie || 'Sin asignar';
+      if (!byPon[key]) byPon[key] = { nombre: a.ponente_pie || a.email_ponente || 'Sin asignar', email: a.email_ponente||null, depto: a.nombre_depto||'', tratamiento: a.tratamiento||'Estimado/a', nombre_pila: a.nombre_pila||'', asigs: [] };
+      byPon[key].asigs.push(a);
+    });
+    const rows = Object.values(byPon).map(pon => `
+      <tr>
+        <td><strong>${pon.nombre}</strong>${pon.nombre_pila?`<br><span style="font-size:11px;color:var(--tx3)">${pon.nombre_pila}</span>`:''}</td>
+        <td style="font-size:11px;color:var(--tx2)">${pon.depto||'—'}</td>
+        <td><span class="code" style="font-size:11px">${pon.email||'—'}</span></td>
+        <td style="font-size:12px">${pon.asigs.map(a=>`<div>${a.codigo_upm} ${a.nombre_upm}</div>`).join('')}</td>
+        <td>
+          <button class="btn btn-primary btn-sm" onclick="solicitarInformePonente(${id},'${encodeURIComponent(pon.email||pon.nombre)}')">
+            ✉ Generar carta
+          </button>
+        </td>
+      </tr>`).join('');
+    html += `
+    <div class="card">
+      <div class="card-header">
+        <svg viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+        <h2>Ponentes con asignaturas pendientes</h2>
+        <span class="badge b-amber">${pendAsigs.length} asig. pendientes</span>
+        <button class="btn btn-primary btn-sm" style="margin-left:auto" onclick="solicitarInformesDesdeSolicitud(${id})">
+          ✉ Generar todas las cartas
+        </button>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Ponente</th><th>Departamento</th><th>Email</th><th>Asignaturas</th><th></th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+    </div>`;
+  }
+
   sec.innerHTML = html;
 }
 
@@ -1579,6 +1623,103 @@ async function saveSolicitudDetail(id) {
   await updateSolicitud(id, { personalData: newPD, asignaturas: newAsig, clasificacion: newClasif, estado: newClasif });
   // Refresh detail
   openSolicitudDetail(id);
+}
+
+// Genera cartas Word + abre Thunderbird para TODOS los ponentes pendientes de una solicitud
+async function solicitarInformesDesdeSolicitud(id) {
+  const s = await dbGet('solicitudes', id);
+  if (!s) return;
+  const pendAsigs = (s.asignaturas||[]).filter(a => ['pendiente','en_duda'].includes(a.estado_asig));
+  if (!pendAsigs.length) return alert('No hay asignaturas pendientes de informe.');
+
+  const firmante = (await getConfig('carta_firmante')) || '';
+  const tmplAsunto = await getConfig('email_template_asunto');
+  const tmplCuerpo = await getConfig('email_template_cuerpo');
+  const applyTmpl  = (tmpl, subs) => tmpl ? Object.entries(subs).reduce((t,[k,v])=>t.replace(new RegExp(k.replace(/[{}]/g,'\\$&'),'g'),v), tmpl) : null;
+  const now = new Date().toISOString();
+
+  // Agrupar por email/ponente
+  const byPon = {};
+  pendAsigs.forEach(a => {
+    const key = a.email_ponente || a.ponente_pie || '__sin__';
+    if (!byPon[key]) byPon[key] = {
+      email: a.email_ponente||null, nombre: a.ponente_pie||a.email_ponente||'Ponente',
+      tratamiento: a.tratamiento||'Estimado/a', nombre_pila: a.nombre_pila||'',
+      depto: a.nombre_depto||'', asigs: [],
+    };
+    byPon[key].asigs.push(a);
+  });
+
+  let idx = 0;
+  for (const pon of Object.values(byPon)) {
+    // Generar carta Word
+    await generateCartaDocx(pon, s, pon.asigs, firmante);
+    await new Promise(r => setTimeout(r, 300));
+
+    if (pon.email) {
+      const alumName = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+      const asigNames = pon.asigs.map(a=>`${a.codigo_upm||''} ${a.nombre_upm||''}`).join(', ');
+      const subs = {
+        '{tratamiento}': pon.tratamiento, '{nombre_profesor}': pon.nombre_pila||pon.nombre,
+        '{nombre_asignatura}': asigNames, '{nombre_alumno}': alumName,
+        '{universidad_origen}': s.personalData?.universidad_origen||'—',
+        '{titulacion_origen}':  s.personalData?.titulacion_origen||'—',
+        '{nombre_fichero}':     `${pon.asigs[0]?.codigo_upm||''}_${(pon.asigs[0]?.nombre_upm||'').replace(/\s+/g,'_')}_${(pon.nombre||'').replace(/\s+/g,'_')}_${(s.personalData?.apellidos||'').replace(/\s+/g,'_').toUpperCase()}.docx`,
+      };
+      const asunto = applyTmpl(tmplAsunto, subs) || `Solicitud de informe — ${asigNames} — ${alumName}`;
+      const cuerpo = applyTmpl(tmplCuerpo, subs) ||
+        `${pon.tratamiento} ${pon.nombre_pila||pon.nombre},\n\nLe escribimos desde la Subcomisión de Reconocimiento de Estudios de la ETSII (UPM) para solicitarle informe sobre el reconocimiento de la asignatura ${asigNames} para el/la alumno/a ${alumName}, que solicita reconocimiento de estudios parciales cursados en ${s.personalData?.universidad_origen||'—'} (${s.personalData?.titulacion_origen||'—'}).\n\nLe adjuntamos la documentación.\n\nQueda a su disposición para cualquier consulta.\n\nSubcomisión de Reconocimiento de Estudios\nETSII — UPM`;
+      const mailto = `mailto:${encodeURIComponent(pon.email)}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+      if (idx === 0) window.location.href = mailto;
+      else setTimeout(() => window.open(mailto), idx * 900);
+    }
+    idx++;
+  }
+
+  // Marcar asignaturas como correo_enviado
+  const newAsig = (s.asignaturas||[]).map(a =>
+    ['pendiente','en_duda'].includes(a.estado_asig)
+      ? { ...a, correo_enviado: true, correo_enviado_ts: now }
+      : a
+  );
+  await updateSolicitud(id, { asignaturas: newAsig });
+  openSolicitudDetail(id);
+}
+
+// Genera carta + mailto para un único ponente desde el detalle de solicitud
+async function solicitarInformePonente(solId, ponKeyEnc) {
+  const s = await dbGet('solicitudes', solId);
+  if (!s) return;
+  const ponKey   = decodeURIComponent(ponKeyEnc);
+  const pendAsigs = (s.asignaturas||[]).filter(a =>
+    ['pendiente','en_duda'].includes(a.estado_asig) &&
+    (a.email_ponente === ponKey || a.ponente_pie === ponKey)
+  );
+  if (!pendAsigs.length) return alert('No hay asignaturas pendientes para este ponente.');
+
+  const a0  = pendAsigs[0];
+  const pon = {
+    email: a0.email_ponente||null, nombre: a0.ponente_pie||a0.email_ponente||'Ponente',
+    tratamiento: a0.tratamiento||'Estimado/a', nombre_pila: a0.nombre_pila||'',
+    depto: a0.nombre_depto||'', asigs: pendAsigs,
+  };
+  const firmante = (await getConfig('carta_firmante')) || '';
+  await generateCartaDocx(pon, s, pendAsigs, firmante);
+
+  if (pon.email) {
+    const alumName  = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+    const asigNames = pendAsigs.map(a=>`${a.codigo_upm||''} ${a.nombre_upm||''}`).join(', ');
+    const asunto = `Solicitud de informe — ${asigNames} — ${alumName}`;
+    const cuerpo = `${pon.tratamiento} ${pon.nombre_pila||pon.nombre},\n\nLe escribimos desde la Subcomisión de Reconocimiento de Estudios de la ETSII (UPM) para solicitarle informe sobre el reconocimiento de la asignatura ${asigNames} para el/la alumno/a ${alumName}, que solicita reconocimiento de estudios parciales cursados en ${s.personalData?.universidad_origen||'—'} (${s.personalData?.titulacion_origen||'—'}).\n\nLe adjuntamos la documentación.\n\nQueda a su disposición para cualquier consulta.\n\nSubcomisión de Reconocimiento de Estudios\nETSII — UPM`;
+    window.location.href = `mailto:${encodeURIComponent(pon.email)}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+  }
+
+  const now     = new Date().toISOString();
+  const newAsig = (s.asignaturas||[]).map(a =>
+    pendAsigs.includes(a) ? { ...a, correo_enviado: true, correo_enviado_ts: now } : a
+  );
+  await updateSolicitud(solId, { asignaturas: newAsig });
+  openSolicitudDetail(solId);
 }
 
 async function confirmarBorrarSolicitud(id) {
