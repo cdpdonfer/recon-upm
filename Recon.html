@@ -1513,12 +1513,25 @@ async function openSolicitudDetail(id) {
   const sec   = document.getElementById('sec-solicitudes');
   const conv  = s.convocatoria_id ? convocatorias.find(c=>c.id===s.convocatoria_id) : null;
 
+  const GRADO_OPT_DET = {
+    '05IR': 'Grado en Ingeniería de Organización Industrial',
+    '05IQ': 'Grado en Ingeniería Química',
+    '05TI': 'Grado en Ingeniería en Tecnologías Industriales',
+  };
   const pdFields = Object.entries(s.personalData||{});
-  const pdHtml = pdFields.map(([k,v])=>`
-    <div>
-      <label class="form-label" style="text-transform:uppercase;font-size:10px">${k.replace(/_/g,' ')}</label>
-      <input class="form-input" data-pd="${k}" value="${String(v||'').replace(/"/g,'&quot;')}" style="font-size:12px">
-    </div>`).join('');
+  const pdHtml = pdFields.map(([k,v])=>{
+    const label = `<label class="form-label" style="text-transform:uppercase;font-size:10px">${k.replace(/_/g,' ')}</label>`;
+    if (k === 'titulacion_destino') {
+      const cur = String(v||'');
+      // Si el valor guardado no coincide exactamente con ninguna opción, se muestra como opción extra
+      const isKnown = Object.values(GRADO_OPT_DET).includes(cur);
+      const extra = (!isKnown && cur) ? `<option value="${cur}" selected>${cur}</option>` : '';
+      const opts = Object.entries(GRADO_OPT_DET).map(([,gv])=>
+        `<option value="${gv}"${gv===cur?' selected':''}>${gv}</option>`).join('');
+      return `<div>${label}<select class="form-input" data-pd="${k}" style="font-size:12px">${extra}${opts}</select></div>`;
+    }
+    return `<div>${label}<input class="form-input" data-pd="${k}" value="${String(v||'').replace(/"/g,'&quot;')}" style="font-size:12px"></div>`;
+  }).join('');
 
   const estadoOpts = ['automatico','pendiente','favorable','desfavorable','manual','en_duda','comision']
     .map(e=>`<option value="${e}">${e}</option>`).join('');
@@ -3981,6 +3994,21 @@ async function importFromExcel(file) {
       apellidos = parts.slice(1).join(' ');
     }
 
+    // Auto-detectar grado desde el texto de titulacion_destino del Excel
+    const titDestExcel = String(pd['Titulación Destino'] || pd['Titulacion Destino'] || '').trim();
+    function detectGradoImport(s) {
+      const u = s.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+      if (u.includes('ORGANIZACI') || u.includes('05IR')) return '05IR';
+      if (u.includes('QUIM') || u.includes('05IQ')) return '05IQ';
+      return '05TI';
+    }
+    const detectedGrado = detectGradoImport(titDestExcel);
+    const GRADO_OPT = {
+      '05IR': 'Grado en Ingeniería de Organización Industrial',
+      '05IQ': 'Grado en Ingeniería Química',
+      '05TI': 'Grado en Ingeniería en Tecnologías Industriales',
+    };
+
     const personalData = {
       nombre,
       apellidos,
@@ -3991,86 +4019,98 @@ async function importFromExcel(file) {
       email:             String(pd['Email'] || '').trim(),
       universidad_origen: String(pd['Universidad Origen'] || '').trim(),
       titulacion_origen:  String(pd['Titulación Origen'] || pd['Titulacion Origen'] || '').trim(),
-      titulacion_destino: String(pd['Titulación Destino'] || pd['Titulacion Destino'] || '').trim(),
+      titulacion_destino: GRADO_OPT[detectedGrado],
     };
 
-    // ── Hoja Equivalencias → mapa de resoluciones ──
-    const eqMap = {};
-    if (wb.Sheets['Equivalencias']) {
-      for (const r of XLSX.utils.sheet_to_json(wb.Sheets['Equivalencias'], { defval: '' })) {
-        const cod = String(r['CODIGO UPM'] || r['CÓDIGO UPM'] || '').trim();
-        if (cod) eqMap[cod] = r;
+    // ── Hoja Equivalencias (fuente principal de asignaturas + resoluciones) ──
+    const eqSheet = wb.Sheets['Equivalencias'];
+    if (!eqSheet) { alert('El Excel no contiene hoja "Equivalencias"'); return; }
+    const eqRows = XLSX.utils.sheet_to_json(eqSheet, { defval: '' });
+
+    // ── Hoja COMBINAR: enriquecimiento por nombre normalizado (créditos, tipo, ponente) ──
+    const combinByNom = {};
+    if (wb.Sheets['COMBINAR']) {
+      for (const r of XLSX.utils.sheet_to_json(wb.Sheets['COMBINAR'], { defval: '' })) {
+        const nom = String(r['ASIGNATURA'] || '').trim().toUpperCase()
+                      .normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+        if (nom) combinByNom[nom] = r;
       }
     }
 
-    // ── Hoja COMBINAR → asignaturas ──
-    const cSheet = wb.Sheets['COMBINAR'] || wb.Sheets['Equivalencias'] || wb.Sheets[wb.SheetNames[1]];
-    const cRows  = XLSX.utils.sheet_to_json(cSheet, { defval: '' });
-
-    const asignaturas = cRows
-      .filter(r => (r['CÓDIGO'] || r['CODIGO UPM'] || '').toString().trim())
+    const asignaturas = eqRows
+      .filter(r => String(r['CODIGO UPM'] || '').trim())
       .map(r => {
-        const cod   = String(r['CÓDIGO'] || r['CODIGO UPM'] || '').trim();
-        const eq    = eqMap[cod] || {};
-        const orig1 = String(r['ORIGEN'] || '').trim();
-        const orig2 = String(r['ORIGEN 1'] || '').trim();
-        const origen = [];
-        if (orig1) origen.push({ nombre_orig: orig1 });
-        if (orig2 && orig2 !== orig1) origen.push({ nombre_orig: orig2 });
-        // origen adicional desde Equivalencias
-        const origStr = String(eq['ASIGNATURAS ORIGEN'] || '');
-        if (origStr) {
-          origStr.split(/[;,]/).map(s => s.trim()).filter(Boolean).forEach(s => {
-            if (!origen.some(o => o.nombre_orig === s)) origen.push({ nombre_orig: s });
-          });
-        }
-
-        const homol = String(eq['HOMOLOGADAS EN ROJO'] || r['HOMOLOGADAS EN ROJO'] || '').trim();
-        const resolucion = homol;
+        const cod    = String(r['CODIGO UPM'] || '').trim();
+        const nom    = String(r['ASIGNATURA UPM'] || '').trim();
+        // Columna INFORME: NEGATIVO / POSITIVO (HOMOLOGADAS EN ROJO queda vacío, no aplica)
+        const informe = String(r['INFORME'] || '').trim().toUpperCase();
         let estado_asig = 'pendiente';
-        if (/negativo/i.test(homol)) estado_asig = 'desfavorable';
-        else if (/positivo/i.test(homol) || /^s[íi]$/i.test(homol)) estado_asig = 'favorable';
-        else if (homol) estado_asig = 'manual';
+        if (/NEGATIVO/.test(informe)) estado_asig = 'desfavorable';
+        else if (/POSITIVO/.test(informe)) estado_asig = 'favorable';
+        else if (informe) estado_asig = 'manual';
+
+        // ASIGNATURAS ORIGEN separadas por punto y coma
+        const origenStr = String(r['ASIGNATURAS ORIGEN'] || '').trim();
+        const origen = origenStr
+          ? origenStr.split(';').map(s => s.trim()).filter(Boolean).map(s => ({ nombre_orig: s }))
+          : [];
+
+        // Enriquecer con COMBINAR si hay coincidencia por nombre
+        const nomNorm = nom.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+        const comb = combinByNom[nomNorm] || {};
 
         return {
           codigo_upm:   cod,
-          nombre_upm:   String(r['ASIGNATURA'] || r['ASIGNATURA UPM'] || '').trim(),
-          creditos_upm: String(r['CRÉDITOS'] || r['CREDITOS'] || '').trim(),
-          tipo:         String(r['TIPO'] || '').trim(),
-          nombre_depto: String(r['NOMBRE DEPARTAMENTO'] || '').trim(),
-          ponente_pie:  String(r['PONENTE PIE DE PAGINA'] || '').trim(),
-          nombre_pila:  String(r['NOMBRE DE PILA'] || '').trim(),
+          nombre_upm:   nom,
+          creditos_upm: String(comb['CRÉDITOS'] || comb['CREDITOS'] || '').trim(),
+          tipo:         String(comb['TIPO'] || '').trim(),
+          nombre_depto: String(comb['NOMBRE DEPARTAMENTO'] || '').trim(),
+          ponente_pie:  String(comb['PONENTE PIE DE PAGINA'] || '').trim(),
+          nombre_pila:  String(comb['NOMBRE DE PILA'] || '').trim(),
           origen,
-          resolucion,
+          resolucion:   '',
           estado_asig,
         };
       });
 
-    // ── Modal de confirmación ──
+    // ── Modal de confirmación con desplegable de titulación ──
     const nombre_alumno = [personalData.apellidos, personalData.nombre].filter(Boolean).join(', ') || '(sin nombre)';
+    const nFav   = asignaturas.filter(a => a.estado_asig === 'favorable').length;
+    const nDesf  = asignaturas.filter(a => a.estado_asig === 'desfavorable').length;
+    const nPend  = asignaturas.filter(a => a.estado_asig === 'pendiente').length;
+
     const modal = document.createElement('div');
+    modal.id = 'import-xl-modal';
     modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px';
     modal.innerHTML = `
-      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);padding:24px;max-width:520px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4)">
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);padding:24px;max-width:540px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4)">
         <h3 style="font-size:16px;font-weight:700;margin-bottom:16px">Importar solicitud desde Excel</h3>
         <div style="background:var(--s2);border-radius:var(--r);padding:12px 14px;margin-bottom:14px;font-size:13px">
-          <div style="font-weight:600;margin-bottom:6px">${nombre_alumno}</div>
+          <div style="font-weight:600;margin-bottom:4px">${nombre_alumno}</div>
           <div style="color:var(--tx2)">${personalData.pasaporte_nie_dni ? 'DNI: '+personalData.pasaporte_nie_dni+' · ' : ''}${personalData.universidad_origen || ''}</div>
-          ${personalData.titulacion_origen ? `<div style="color:var(--tx3);font-size:12px;margin-top:4px">${personalData.titulacion_origen} → ${personalData.titulacion_destino}</div>` : ''}
+          ${personalData.titulacion_origen ? `<div style="color:var(--tx3);font-size:12px;margin-top:3px">${personalData.titulacion_origen}</div>` : ''}
         </div>
-        <div style="font-size:13px;color:var(--tx2);margin-bottom:16px">
-          Se importarán <strong style="color:var(--tx)">${asignaturas.length} asignaturas</strong> desde <code style="background:var(--s2);padding:1px 5px;border-radius:4px;font-size:12px">${file.name}</code>
-          ${asignaturas.filter(a=>a.estado_asig==='desfavorable').length ? `<br><span style="color:var(--red)">${asignaturas.filter(a=>a.estado_asig==='desfavorable').length} desfavorables detectadas</span>` : ''}
-          ${asignaturas.filter(a=>a.estado_asig==='favorable').length ? `<span style="color:var(--green)"> · ${asignaturas.filter(a=>a.estado_asig==='favorable').length} favorables</span>` : ''}
+        <label style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--tx3);display:block;margin-bottom:5px">Titulación destino</label>
+        <select id="import-grado-sel" class="form-input" style="width:100%;margin-bottom:14px">
+          ${Object.entries(GRADO_OPT).map(([k,v])=>`<option value="${k}"${k===detectedGrado?' selected':''}>${v}</option>`).join('')}
+        </select>
+        <div style="font-size:13px;color:var(--tx2);margin-bottom:16px;line-height:1.9">
+          <strong style="color:var(--tx)">${asignaturas.length} asignaturas</strong> desde
+          <code style="background:var(--s2);padding:1px 6px;border-radius:4px;font-size:12px">${file.name}</code><br>
+          ${nFav  ? `<span style="color:var(--green)">✓ ${nFav} favorable${nFav>1?'s':''}</span>  ` : ''}
+          ${nDesf ? `<span style="color:var(--red)">✗ ${nDesf} desfavorable${nDesf>1?'s':''}</span>  ` : ''}
+          ${nPend ? `<span style="color:var(--tx3)">◌ ${nPend} sin informe</span>` : ''}
         </div>
         <div style="display:flex;gap:10px;justify-content:flex-end">
-          <button class="btn btn-secondary" onclick="this.closest('[style*=fixed]').remove()">Cancelar</button>
+          <button class="btn btn-secondary" onclick="document.getElementById('import-xl-modal').remove()">Cancelar</button>
           <button class="btn btn-primary" id="confirmImportBtn">Importar</button>
         </div>
       </div>`;
     document.body.appendChild(modal);
 
     modal.querySelector('#confirmImportBtn').onclick = async () => {
+      const gradoSel = document.getElementById('import-grado-sel').value;
+      personalData.titulacion_destino = GRADO_OPT[gradoSel] || personalData.titulacion_destino;
       modal.remove();
       const record = {
         personalData,
