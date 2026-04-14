@@ -2854,6 +2854,51 @@ async function generateActa(conv, solicitudes, overrides = {}) {
   const showMotFav  = overrides.mot_fav  !== false;
   const showMotDesf = overrides.mot_desf !== false;
 
+  // ── Tabla "Materia obligada que no tiene que cursar" ───────────────────
+  // lista = asigs reconocidas (favorable + automatico); las automáticas llevan (*)
+  const makeMateriasTable = (lista) => {
+    if (!lista.length) return;
+    children.push(new Paragraph({
+      spacing: { before: 140, after: 70, line: 276 },
+      children: [r('Materia(s) obligada(s) que no tiene(n) que cursar:', { bold: true, sz: 22, color: C_DARK })],
+    }));
+    children.push(new Table({
+      width: { size: 9000, type: WidthType.DXA },
+      columnWidths: [1000, 4200, 1800, 2000],
+      rows: [
+        new TableRow({ children: [
+          hCellA('Cód. UPM', 1000),
+          hCellA('Asignatura UPM', 4200),
+          hCellA('Tipo', 1800),
+          hCellA('Créditos ECTS', 2000),
+        ]}),
+        ...lista.map((a, idx) => {
+          const alt       = idx % 2 === 1;
+          const esPrecede = a.estado_asig === 'automatico';
+          const nombre    = titleCaseName(a.nombre_upm || '') || '—';
+          const nombreMk  = esPrecede ? `${nombre} (*)` : nombre;
+          return new TableRow({ children: [
+            dCellA(a.codigo_upm || '—', 1000, true,  alt),
+            dCellA(nombreMk,            4200, false, alt),
+            dCellA(a.tipo       || '—', 1800, true,  alt),
+            dCellA(a.creditos_upm !== undefined && a.creditos_upm !== null && a.creditos_upm !== ''
+                     ? String(a.creditos_upm)
+                     : '—',            2000, true,  alt),
+          ]});
+        }),
+      ],
+    }));
+    // Nota al pie solo si hay alguna automática
+    if (lista.some(a => a.estado_asig === 'automatico')) {
+      children.push(new Paragraph({
+        spacing: { before: 60, after: 60, line: 276 },
+        indent: { left: 180 },
+        children: [r('(*) Reconocida por precedente, sin necesidad de informe de ponente.', { italic: true, sz: 18, color: '666666' })],
+      }));
+    }
+    children.push(blank(160));
+  };
+
   const makeActaTable = (lista, label, labelColor, tipoMot) => {
     if (!lista.length) return;
     children.push(new Paragraph({
@@ -3033,9 +3078,12 @@ async function generateActa(conv, solicitudes, overrides = {}) {
         const aDesf = asigs.filter(a => a.estado_asig === 'desfavorable');
         const aPend = asigs.filter(a => ['pendiente','en_duda','correo_enviado'].includes(a.estado_asig));
         const aAuto = asigs.filter(a => a.estado_asig === 'automatico');
-        makeActaTable([...aFav, ...aAuto], '✓  Informe favorable:',    C_GREEN, 'fav');
-        makeActaTable(aDesf,               '✗  Informe desfavorable:', C_RED,   'desf');
-        makeActaTable(aPend,               '◌  Pendiente de informe:', C_AMB,   null);
+        // Informe sections — aAuto no tienen informe de ponente, van sólo en la tabla de materias
+        makeActaTable(aFav,  '✓  Informe favorable:',    C_GREEN, 'fav');
+        makeActaTable(aDesf, '✗  Informe desfavorable:', C_RED,   'desf');
+        makeActaTable(aPend, '◌  Pendiente de informe:', C_AMB,   null);
+        // Materias reconocidas (resultado final de la comisión)
+        makeMateriasTable([...aFav, ...aAuto]);
       }
       children.push(blank(160));
     }
@@ -3048,13 +3096,28 @@ async function generateActa(conv, solicitudes, overrides = {}) {
       }));
       children.push(p([r('Las siguientes solicitudes se resuelven automáticamente por existir precedente válido:')], { after: 80 }));
       automaticos.forEach(s => {
-        const ap = s.personalData?.apellidos || '';
-        const nm = s.personalData?.nombre    || '';
+        const ap = (s.personalData?.apellidos || '').toUpperCase();
+        const nm = titleCaseName(s.personalData?.nombre || '');
+        const titOrig  = s.personalData?.titulacion_origen  || '';
+        const univOrig = s.personalData?.universidad_origen || '—';
+        const paisOrig = s.personalData?.pais_origen        || '';
+        children.push(new Paragraph({
+          spacing: { before: 200, after: 50, line: 276 },
+          children: [r(`${ap}${ap&&nm?', ':''}${nm}`, { bold: true, sz: 24 })],
+        }));
         children.push(p([
-          r(`• ${ap}${ap&&nm?', ':''}${nm}`, { bold: true }),
-          r(` — ${s.personalData?.titulacion_origen||'—'} (${titleCaseName(s.personalData?.universidad_origen)||'—'})`),
-          r(` → ${gradoNombre}`),
-        ], { after: 60 }));
+          r('Titulación de origen: ', { italic: true, color: '555555' }),
+          ...(titOrig ? [r(titOrig, { italic: true }), r(' — ', { color: '888888' })] : []),
+          r(univOrig, { italic: true }),
+          ...(paisOrig ? [r(` (${paisOrig})`, { color: '666666' })] : []),
+        ], { after: 40 }));
+        children.push(p([
+          r('Titulación de destino: ', { italic: true, color: '555555' }),
+          r(gradoNombre, { italic: true }),
+        ], { after: 120 }));
+        // Materias reconocidas por precedente (todas son automatico)
+        const aAuto = (s.asignaturas || []).filter(a => a.estado_asig === 'automatico');
+        makeMateriasTable(aAuto);
       });
       children.push(blank(180));
     }
