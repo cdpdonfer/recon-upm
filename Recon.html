@@ -2547,7 +2547,9 @@ async function generateActa(conv, solicitudes, overrides = {}) {
   if (miembros.length) {
     children.push(p([r('Asisten los siguientes miembros:', { bold: true })], { after: 80 }));
     miembros.forEach(m => {
-      const [nombre, cargo, asistencia] = Array.isArray(m) ? m : [m, '', 'Asiste'];
+      const nombre     = Array.isArray(m) ? m[0] : (m?.nombre     || String(m));
+      const cargo      = Array.isArray(m) ? m[1] : (m?.cargo      || '');
+      const asistencia = Array.isArray(m) ? m[2] : (m?.asistencia || 'Asiste');
       children.push(p([
         r(`• ${nombre}`, { bold: true }),
         r(cargo ? ` — ${cargo}` : ''),
