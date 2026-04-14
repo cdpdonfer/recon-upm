@@ -22,6 +22,16 @@
   --orange:#fb923c;
   --r:8px; --rL:12px;
 }
+.light {
+  --bg:#f1f5f9; --surface:#ffffff; --s2:#f8fafc; --border:#e2e8f0; --borderS:#cbd5e1;
+  --tx:#0f172a; --tx2:#475569; --tx3:#94a3b8;
+  --blue:#0284c7; --blueDark:#0369a1; --blueBg:rgba(2,132,199,.12);
+  --green:#16a34a; --greenBg:rgba(22,163,74,.12); --greenB:rgba(22,163,74,.4);
+  --amber:#d97706; --amberBg:rgba(217,119,6,.12); --amberB:rgba(217,119,6,.4);
+  --red:#dc2626; --redBg:rgba(220,38,38,.12); --redB:rgba(220,38,38,.4);
+  --purple:#9333ea; --purpleBg:rgba(147,51,234,.12); --purpleB:rgba(147,51,234,.4);
+  --orange:#ea580c;
+}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Inter',sans-serif;background:var(--bg);color:var(--tx);min-height:100vh;font-size:14px;line-height:1.5}
 
@@ -165,6 +175,13 @@ tbody tr:hover td{background:var(--s2)}
 pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--tx2);white-space:pre-wrap;max-height:500px;overflow-y:auto;background:var(--bg);padding:12px;border-radius:var(--r);border:1px solid var(--border);line-height:1.6}
 @media(max-width:900px){.layout{flex-direction:column}.sidebar{width:100%;height:auto;position:relative;top:0}}
 </style>
+<script>
+// Aplicar tema guardado antes de renderizar para evitar parpadeo
+(function(){
+  const t = localStorage.getItem('recon_theme');
+  if (t === 'light') document.documentElement.classList.add('light');
+})();
+</script>
 </head>
 <body>
 
@@ -177,6 +194,7 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
       BD activa
     </div>
     <button class="btn btn-secondary" style="font-size:11px;padding:4px 10px" onclick="exportBackup()">↓ Exportar BD</button>
+    <button class="btn btn-secondary" id="themeBtn" style="font-size:14px;padding:2px 8px;line-height:1" onclick="toggleTheme()" title="Cambiar tema claro/oscuro">☀</button>
   </div>
 </div>
 
@@ -1349,6 +1367,7 @@ async function renderSolicitudes() {
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap">
       <h2 style="font-size:18px;font-weight:700">Solicitudes</h2>
       <span style="color:var(--tx3);font-size:13px">${solicitudes.length} registros</span>
+      <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="triggerImportExcel()">↑ Importar Excel</button>
     </div>`;
 
   if (enDuda.length) {
@@ -1575,7 +1594,7 @@ async function openSolicitudDetail(id) {
         </td>
         <td>
           <select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px;background:${bg||'var(--surface)'}"
-                  onchange="this.closest('tr').style.background=({'automatico':'rgba(74,222,128,.07)','favorable':'rgba(74,222,128,.07)','desfavorable':'rgba(248,113,113,.08)','en_duda':'rgba(251,191,36,.08)','manual':'rgba(56,189,248,.07)'}[this.value]||'')">
+                  onchange="const _c=({'automatico':'rgba(74,222,128,.07)','favorable':'rgba(74,222,128,.07)','desfavorable':'rgba(248,113,113,.08)','en_duda':'rgba(251,191,36,.08)','manual':'rgba(56,189,248,.07)'}[this.value]||'');this.closest('tr').style.background=_c;this.style.background=_c||'var(--surface)'">
             ${estadoOpts.replace(`value="${est}"`,`value="${est}" selected`)}
           </select>
         </td>
@@ -1748,7 +1767,7 @@ function sortAsigTable(id, key) {
       <td style="color:var(--tx3);white-space:nowrap">${expandBtn}${i+1}</td>
       <td><span class="code" style="font-size:11px">${a.codigo_upm||'—'}</span></td>
       <td style="min-width:180px"><span style="font-size:12px">${a.nombre_upm||'—'}</span>${notaBadge}${a.ponente_pie?`<div style="font-size:10px;color:var(--tx3)">${a.ponente_pie}${a.nombre_depto?' · '+a.nombre_depto:''}</div>`:''}</td>
-      <td><select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px;background:${bg||'var(--surface)'}" onchange="this.closest('tr').style.background=({'automatico':'rgba(74,222,128,.07)','favorable':'rgba(74,222,128,.07)','desfavorable':'rgba(248,113,113,.08)','en_duda':'rgba(251,191,36,.08)','manual':'rgba(56,189,248,.07)'}[this.value]||'')">${estadoOpts.replace(`value="${est}"`,`value="${est}" selected`)}</select></td>
+      <td><select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px;background:${bg||'var(--surface)'}" onchange="const _c=({'automatico':'rgba(74,222,128,.07)','favorable':'rgba(74,222,128,.07)','desfavorable':'rgba(248,113,113,.08)','en_duda':'rgba(251,191,36,.08)','manual':'rgba(56,189,248,.07)'}[this.value]||'');this.closest('tr').style.background=_c;this.style.background=_c||'var(--surface)'">${estadoOpts.replace(`value="${est}"`,`value="${est}" selected`)}</select></td>
       <td><input class="form-input" data-asig="${i}" data-field="resolucion" value="${String(a.resolucion||'').replace(/"/g,'&quot;')}" style="font-size:11px;padding:3px 6px;min-width:90px"></td>
       <td style="font-size:11px;color:var(--tx2)">${a.creditos_upm||'—'}</td>
       <td style="font-size:11px;color:var(--tx3)">${a.tipo||'—'}</td>
@@ -3917,7 +3936,161 @@ async function init() {
   }
 }
 
-document.addEventListener('DOMContentLoaded', init);
+document.addEventListener('DOMContentLoaded', () => {
+  init();
+  // Ajustar icono del botón según tema guardado
+  if (localStorage.getItem('recon_theme') === 'light') {
+    const btn = document.getElementById('themeBtn');
+    if (btn) btn.textContent = '🌙';
+  }
+});
+
+function toggleTheme() {
+  const isLight = document.documentElement.classList.toggle('light');
+  localStorage.setItem('recon_theme', isLight ? 'light' : 'dark');
+  const btn = document.getElementById('themeBtn');
+  if (btn) btn.textContent = isLight ? '🌙' : '☀';
+}
+
+// ── Importar solicitud desde Excel ───────────────────────────────────────────
+function triggerImportExcel() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.xlsx,.xls';
+  inp.onchange = e => { if (e.target.files[0]) importFromExcel(e.target.files[0]); };
+  inp.click();
+}
+
+async function importFromExcel(file) {
+  try {
+    const data = await file.arrayBuffer();
+    const wb = XLSX.read(data, { type: 'array' });
+
+    // ── Hoja Personal ──
+    const pSheet = wb.Sheets['Personal'] || wb.Sheets[wb.SheetNames[0]];
+    const pRows  = XLSX.utils.sheet_to_json(pSheet, { defval: '' });
+    const pd     = pRows[0] || {};
+
+    const fullName = String(pd['Nombre'] || '').trim();
+    let nombre = '', apellidos = '';
+    if (fullName.includes(',')) {
+      [apellidos, nombre] = fullName.split(',').map(s => s.trim());
+    } else {
+      const parts = fullName.split(' ');
+      nombre    = parts[0] || '';
+      apellidos = parts.slice(1).join(' ');
+    }
+
+    const personalData = {
+      nombre,
+      apellidos,
+      pasaporte_nie_dni: String(pd['DNI/Pasaporte'] || pd['DNI'] || '').trim(),
+      nacionalidad:      String(pd['Nacionalidad'] || '').trim(),
+      pais_origen:       String(pd['Nacionalidad'] || '').trim(),
+      telefono:          String(pd['Teléfono'] || pd['Telefono'] || '').trim(),
+      email:             String(pd['Email'] || '').trim(),
+      universidad_origen: String(pd['Universidad Origen'] || '').trim(),
+      titulacion_origen:  String(pd['Titulación Origen'] || pd['Titulacion Origen'] || '').trim(),
+      titulacion_destino: String(pd['Titulación Destino'] || pd['Titulacion Destino'] || '').trim(),
+    };
+
+    // ── Hoja Equivalencias → mapa de resoluciones ──
+    const eqMap = {};
+    if (wb.Sheets['Equivalencias']) {
+      for (const r of XLSX.utils.sheet_to_json(wb.Sheets['Equivalencias'], { defval: '' })) {
+        const cod = String(r['CODIGO UPM'] || r['CÓDIGO UPM'] || '').trim();
+        if (cod) eqMap[cod] = r;
+      }
+    }
+
+    // ── Hoja COMBINAR → asignaturas ──
+    const cSheet = wb.Sheets['COMBINAR'] || wb.Sheets['Equivalencias'] || wb.Sheets[wb.SheetNames[1]];
+    const cRows  = XLSX.utils.sheet_to_json(cSheet, { defval: '' });
+
+    const asignaturas = cRows
+      .filter(r => (r['CÓDIGO'] || r['CODIGO UPM'] || '').toString().trim())
+      .map(r => {
+        const cod   = String(r['CÓDIGO'] || r['CODIGO UPM'] || '').trim();
+        const eq    = eqMap[cod] || {};
+        const orig1 = String(r['ORIGEN'] || '').trim();
+        const orig2 = String(r['ORIGEN 1'] || '').trim();
+        const origen = [];
+        if (orig1) origen.push({ nombre_orig: orig1 });
+        if (orig2 && orig2 !== orig1) origen.push({ nombre_orig: orig2 });
+        // origen adicional desde Equivalencias
+        const origStr = String(eq['ASIGNATURAS ORIGEN'] || '');
+        if (origStr) {
+          origStr.split(/[;,]/).map(s => s.trim()).filter(Boolean).forEach(s => {
+            if (!origen.some(o => o.nombre_orig === s)) origen.push({ nombre_orig: s });
+          });
+        }
+
+        const homol = String(eq['HOMOLOGADAS EN ROJO'] || r['HOMOLOGADAS EN ROJO'] || '').trim();
+        const resolucion = homol;
+        let estado_asig = 'pendiente';
+        if (/negativo/i.test(homol)) estado_asig = 'desfavorable';
+        else if (/positivo/i.test(homol) || /^s[íi]$/i.test(homol)) estado_asig = 'favorable';
+        else if (homol) estado_asig = 'manual';
+
+        return {
+          codigo_upm:   cod,
+          nombre_upm:   String(r['ASIGNATURA'] || r['ASIGNATURA UPM'] || '').trim(),
+          creditos_upm: String(r['CRÉDITOS'] || r['CREDITOS'] || '').trim(),
+          tipo:         String(r['TIPO'] || '').trim(),
+          nombre_depto: String(r['NOMBRE DEPARTAMENTO'] || '').trim(),
+          ponente_pie:  String(r['PONENTE PIE DE PAGINA'] || '').trim(),
+          nombre_pila:  String(r['NOMBRE DE PILA'] || '').trim(),
+          origen,
+          resolucion,
+          estado_asig,
+        };
+      });
+
+    // ── Modal de confirmación ──
+    const nombre_alumno = [personalData.apellidos, personalData.nombre].filter(Boolean).join(', ') || '(sin nombre)';
+    const modal = document.createElement('div');
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px';
+    modal.innerHTML = `
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);padding:24px;max-width:520px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4)">
+        <h3 style="font-size:16px;font-weight:700;margin-bottom:16px">Importar solicitud desde Excel</h3>
+        <div style="background:var(--s2);border-radius:var(--r);padding:12px 14px;margin-bottom:14px;font-size:13px">
+          <div style="font-weight:600;margin-bottom:6px">${nombre_alumno}</div>
+          <div style="color:var(--tx2)">${personalData.pasaporte_nie_dni ? 'DNI: '+personalData.pasaporte_nie_dni+' · ' : ''}${personalData.universidad_origen || ''}</div>
+          ${personalData.titulacion_origen ? `<div style="color:var(--tx3);font-size:12px;margin-top:4px">${personalData.titulacion_origen} → ${personalData.titulacion_destino}</div>` : ''}
+        </div>
+        <div style="font-size:13px;color:var(--tx2);margin-bottom:16px">
+          Se importarán <strong style="color:var(--tx)">${asignaturas.length} asignaturas</strong> desde <code style="background:var(--s2);padding:1px 5px;border-radius:4px;font-size:12px">${file.name}</code>
+          ${asignaturas.filter(a=>a.estado_asig==='desfavorable').length ? `<br><span style="color:var(--red)">${asignaturas.filter(a=>a.estado_asig==='desfavorable').length} desfavorables detectadas</span>` : ''}
+          ${asignaturas.filter(a=>a.estado_asig==='favorable').length ? `<span style="color:var(--green)"> · ${asignaturas.filter(a=>a.estado_asig==='favorable').length} favorables</span>` : ''}
+        </div>
+        <div style="display:flex;gap:10px;justify-content:flex-end">
+          <button class="btn btn-secondary" onclick="this.closest('[style*=fixed]').remove()">Cancelar</button>
+          <button class="btn btn-primary" id="confirmImportBtn">Importar</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+
+    modal.querySelector('#confirmImportBtn').onclick = async () => {
+      modal.remove();
+      const record = {
+        personalData,
+        asignaturas,
+        clasificacion: 'comision',
+        estado: 'comision',
+        fecha_procesado: new Date().toISOString(),
+        convocatoria_id: null,
+        importado_excel: file.name,
+      };
+      const newId = await dbAdd('solicitudes', record);
+      await renderSolicitudes();
+      showSection('solicitudes');
+      setTimeout(() => openSolicitudDetail(newId), 300);
+    };
+  } catch(e) {
+    alert('Error al leer el Excel: ' + e.message);
+    console.error(e);
+  }
+}
 </script>
 </body>
 </html>
