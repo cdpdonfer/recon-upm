@@ -251,8 +251,9 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
 </div>
 
 <!-- MODALS -->
-<div id="modal-duplicate" class="modal-overlay"></div>
-<div id="modal-letter"    class="modal-overlay"></div>
+<div id="modal-duplicate"    class="modal-overlay"></div>
+<div id="modal-letter"     class="modal-overlay"></div>
+<div id="modal-acta-config" class="modal-overlay"></div>
 
 <script>
 /* ============================================================
@@ -2182,13 +2183,127 @@ async function agregarSolicitudesSeleccionadas(convId) {
 }
 
 async function genDocConv(convId, tipo) {
+  if (tipo === 'acta') { showActaConfigModal(convId); return; }
   const [conv, allSols] = await Promise.all([getConvocatoria(convId), getAllSolicitudes()]);
   if (!conv) return alert('Convocatoria no encontrada.');
   const sols = allSols.filter(s => s.convocatoria_id === convId);
   if (!sols.length) return alert('No hay solicitudes asignadas a esta convocatoria.');
   try {
-    if (tipo === 'acta')     await generateActa(conv, sols);
-    else                     await generateRelacion(conv, sols);
+    await generateRelacion(conv, sols);
+  } catch(e) {
+    alert('Error generando documento: ' + (e.message || String(e)));
+    console.error(e);
+  }
+}
+
+// ── Normalización de nombres para documentos ─────────────
+function titleCaseName(str) {
+  if (!str) return str || '';
+  const particles = new Set(['de','del','van','von','y','e','el','la','los','las','di','da','do','dos','das','bin','binte']);
+  return str.split(',').map((part, pi) =>
+    part.trim().split(/\s+/).map((w, wi) => {
+      if (!w) return '';
+      const lo = w.toLowerCase();
+      if ((pi > 0 || wi > 0) && particles.has(lo)) return lo;
+      return lo.charAt(0).toUpperCase() + lo.slice(1);
+    }).join(' ')
+  ).join(', ');
+}
+
+async function showActaConfigModal(convId) {
+  const conv = await getConvocatoria(convId);
+  if (!conv) return alert('Convocatoria no encontrada.');
+  const [hora, lugar, p1txt, p2txt] = await Promise.all([
+    getConfig('acta_hora'), getConfig('acta_lugar'),
+    getConfig('acta_punto1'), getConfig('acta_punto2')
+  ]);
+  const v = {
+    numero: conv.numero_acta || '',
+    fecha:  (conv.fecha || '').slice(0, 10),
+    hora:   conv.hora  || hora  || '10:00',
+    lugar:  conv.lugar || lugar || 'Sala de reuniones de la ETSII — UPM',
+    p1_tit: '1. Lectura y aprobación del acta de la sesión anterior.',
+    p1_txt: p1txt || 'Leída el acta de la sesión anterior, es aprobada por unanimidad.',
+    p2_tit: '2. Información general.',
+    p2_txt: p2txt || 'Sin información general que trasladar.',
+    p3_tit: '3. Reconocimiento de estudios.',
+    p4_tit: '4. Ruegos y preguntas.',
+    p4_txt: 'Sin intervenciones.',
+    p5_tit: '5. Cierre de la sesión.',
+  };
+  const q = s => (s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const modal = document.getElementById('modal-acta-config');
+  modal.innerHTML = `<div class="modal" style="max-width:680px">
+    <div class="modal-head">
+      <h2>📄 Configurar Acta</h2>
+      <button class="modal-close" onclick="document.getElementById('modal-acta-config').classList.remove('on')">✕</button>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:18px">
+      <div>
+        <label class="form-label">Número de Acta</label>
+        <input id="acf_num" class="form-input" value="${q(v.numero)}" placeholder="Ej: 2024-01">
+      </div>
+      <div>
+        <label class="form-label">Fecha</label>
+        <input id="acf_fec" type="date" class="form-input" value="${q(v.fecha)}">
+      </div>
+      <div>
+        <label class="form-label">Hora</label>
+        <input id="acf_hor" class="form-input" value="${q(v.hora)}" placeholder="10:00">
+      </div>
+      <div>
+        <label class="form-label">Lugar</label>
+        <input id="acf_lug" class="form-input" value="${q(v.lugar)}">
+      </div>
+    </div>
+    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--tx2);margin-bottom:12px;padding-top:12px;border-top:1px solid var(--border)">Orden del día</div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div>
+        <input id="acf_p1t" class="form-input" value="${q(v.p1_tit)}" style="font-weight:600;margin-bottom:5px">
+        <textarea id="acf_p1x" class="form-input" rows="2" style="resize:vertical;font-size:12px">${q(v.p1_txt)}</textarea>
+      </div>
+      <div>
+        <input id="acf_p2t" class="form-input" value="${q(v.p2_tit)}" style="font-weight:600;margin-bottom:5px">
+        <textarea id="acf_p2x" class="form-input" rows="2" style="resize:vertical;font-size:12px">${q(v.p2_txt)}</textarea>
+      </div>
+      <div>
+        <input id="acf_p3t" class="form-input" value="${q(v.p3_tit)}" style="font-weight:600">
+      </div>
+      <div>
+        <input id="acf_p4t" class="form-input" value="${q(v.p4_tit)}" style="font-weight:600;margin-bottom:5px">
+        <textarea id="acf_p4x" class="form-input" rows="1" style="resize:vertical;font-size:12px">${q(v.p4_txt)}</textarea>
+      </div>
+      <div>
+        <input id="acf_p5t" class="form-input" value="${q(v.p5_tit)}" style="font-weight:600">
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:20px;padding-top:14px;border-top:1px solid var(--border)">
+      <button class="btn btn-secondary" onclick="document.getElementById('modal-acta-config').classList.remove('on')">Cancelar</button>
+      <button class="btn btn-primary" onclick="confirmActaGenerate(${convId})">📄 Generar Acta</button>
+    </div>
+  </div>`;
+  modal.classList.add('on');
+}
+
+async function confirmActaGenerate(convId) {
+  const g = id => (document.getElementById(id) || {}).value || '';
+  const overrides = {
+    numero_acta: g('acf_num').trim(),
+    fecha:       g('acf_fec'),
+    hora:        g('acf_hor').trim(),
+    lugar:       g('acf_lug').trim(),
+    p1_tit: g('acf_p1t').trim(), p1_txt: g('acf_p1x').trim(),
+    p2_tit: g('acf_p2t').trim(), p2_txt: g('acf_p2x').trim(),
+    p3_tit: g('acf_p3t').trim(),
+    p4_tit: g('acf_p4t').trim(), p4_txt: g('acf_p4x').trim(),
+    p5_tit: g('acf_p5t').trim(),
+  };
+  document.getElementById('modal-acta-config').classList.remove('on');
+  const [conv, allSols] = await Promise.all([getConvocatoria(convId), getAllSolicitudes()]);
+  const sols = allSols.filter(s => s.convocatoria_id === convId);
+  if (!sols.length) return alert('No hay solicitudes asignadas a esta convocatoria.');
+  try {
+    await generateActa(conv, sols, overrides);
   } catch(e) {
     alert('Error generando documento: ' + (e.message || String(e)));
     console.error(e);
@@ -2304,37 +2419,128 @@ function gradoFromSolicitud(s) {
 }
 
 // ── GENERAR ACTA ─────────────────────────────────────────
-async function generateActa(conv, solicitudes) {
+async function generateActa(conv, solicitudes, overrides = {}) {
   const { Document, Paragraph, TextRun, Table, TableRow, TableCell,
-          AlignmentType, WidthType, Packer } = docx;
-  const { r, p, blank, logoPara, hCell, dCell, bAll } = _docxHelpers();
+          AlignmentType, WidthType, BorderStyle, ShadingType, Footer, PageNumber, Packer } = docx;
+  const { r, p, blank, logoPara, bAllNone } = _docxHelpers();
 
   const miembros   = (await getConfig('miembros_comision')) || [];
-  const textoP1    = (await getConfig('acta_punto1')) || 'Leída el acta de la sesión anterior, es aprobada por unanimidad.';
-  const textoP2    = (await getConfig('acta_punto2')) || 'Sin información general que trasladar.';
   const lugarCfg   = (await getConfig('acta_lugar'))  || 'Sala de reuniones de la ETSII — UPM';
   const horaCfg    = (await getConfig('acta_hora'))   || '10:00';
   const firmaPresidenteCfg = (await getConfig('firma_presidente')) || 'El/La Presidente/a';
   const firmaSecretarioCfg = (await getConfig('firma_secretario')) || 'El/La Secretario/a';
   const gradoOrder = ['05TI', '05IR', '05IQ'];
 
+  // Valores del documento (overrides del modal > conv > config)
+  const actaNum   = overrides.numero_acta || conv.numero_acta || '—';
+  const actaFecha = overrides.fecha       || conv.fecha;
+  const actaHora  = overrides.hora        || conv.hora || horaCfg;
+  const actaLugar = overrides.lugar       || conv.lugar || lugarCfg;
+  const textoP1   = overrides.p1_txt      || (await getConfig('acta_punto1')) || 'Leída el acta de la sesión anterior, es aprobada por unanimidad.';
+  const textoP2   = overrides.p2_txt      || (await getConfig('acta_punto2')) || 'Sin información general que trasladar.';
+  const textoP4   = overrides.p4_txt      || 'Sin intervenciones.';
+  const p1Tit = overrides.p1_tit || '1. Lectura y aprobación del acta de la sesión anterior.';
+  const p2Tit = overrides.p2_tit || '2. Información general.';
+  const p3Tit = overrides.p3_tit || '3. Reconocimiento de estudios.';
+  const p4Tit = overrides.p4_tit || '4. Ruegos y preguntas.';
+  const p5Tit = overrides.p5_tit || '5. Cierre de la sesión.';
+
+  // ── Colores corporativos ──
+  const C_DARK  = '1F3864';   // azul oscuro UPM
+  const C_MID   = '2E74B5';   // azul medio
+  const C_LIGHT = 'D6E4F0';   // azul muy claro (fondo grado)
+  const C_ALT   = 'EEF4FB';   // azul pálido (filas alternas)
+  const C_GREEN = '1F6B3E';
+  const C_RED   = 'C00000';
+  const C_AMB   = '8A5A00';
+
+  const bLight    = { style: BorderStyle.SINGLE, size: 4, color: 'A0B4C8' };
+  const bLightAll = { top: bLight, bottom: bLight, left: bLight, right: bLight };
+
+  // Párrafo de sección numerada (con línea inferior)
+  const pNum = (text, opts = {}) => new Paragraph({
+    alignment: AlignmentType.LEFT,
+    spacing: { before: opts.before || 240, after: opts.after || 100, line: 276 },
+    border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: C_MID, space: 4 } },
+    children: [r(text, { bold: true, sz: 24 })],
+  });
+
+  // Párrafo de título de grado (fondo azul claro)
+  const pGrado = (text) => new Paragraph({
+    alignment: AlignmentType.CENTER,
+    spacing: { before: 320, after: 200, line: 276 },
+    shading: { fill: C_LIGHT, type: ShadingType.CLEAR },
+    children: [r(text, { bold: true, sz: 24, color: C_DARK })],
+  });
+
+  // Celdas de tabla: cabecera azul oscuro / datos con alt rows
+  const hCellA = (text, w) => new TableCell({
+    borders: bLightAll, width: { size: w, type: WidthType.DXA },
+    shading: { fill: C_DARK, type: ShadingType.CLEAR },
+    margins: { top: 70, bottom: 70, left: 90, right: 90 },
+    children: [new Paragraph({ alignment: AlignmentType.CENTER,
+      children: [r(text, { bold: true, sz: 20, color: 'FFFFFF' })] })],
+  });
+  const dCellA = (text, w, center = false, alt = false) => new TableCell({
+    borders: bLightAll, width: { size: w, type: WidthType.DXA },
+    shading: alt ? { fill: C_ALT, type: ShadingType.CLEAR } : undefined,
+    margins: { top: 55, bottom: 55, left: 90, right: 90 },
+    children: [new Paragraph({ alignment: center ? AlignmentType.CENTER : AlignmentType.LEFT,
+      children: [r(text, { sz: 20 })] })],
+  });
+
+  const makeActaTable = (lista, label, labelColor) => {
+    if (!lista.length) return;
+    children.push(new Paragraph({
+      spacing: { before: 100, after: 70, line: 276 },
+      children: [r(label, { bold: true, sz: 22, color: labelColor })],
+    }));
+    children.push(new Table({
+      width: { size: 9000, type: WidthType.DXA },
+      columnWidths: [1000, 2800, 3200, 2000],
+      rows: [
+        new TableRow({ children: [hCellA('Cód. UPM',1000), hCellA('Asignatura UPM',2800), hCellA('Asignatura(s) de origen',3200), hCellA('Ponente',2000)] }),
+        ...lista.map((a, idx) => {
+          const alt = idx % 2 === 1;
+          const origTxt = (() => {
+            const origs = (a.origen || []).filter(o => o.nombre_orig);
+            return origs.length ? origs.map((o,k)=>`${k+1}) ${o.codigo_orig?o.codigo_orig+' ':''}${o.nombre_orig}`).join('\n') : '—';
+          })();
+          const ponente = titleCaseName(a.ponente_pie || a.nombre_pila || a.email_ponente || '') || '—';
+          return new TableRow({ children: [
+            dCellA(a.codigo_upm||'', 1000, true, alt),
+            dCellA(a.nombre_upm||'', 2800, false, alt),
+            dCellA(origTxt, 3200, false, alt),
+            dCellA(ponente, 2000, false, alt),
+          ]});
+        }),
+      ],
+    }));
+    children.push(blank(140));
+  };
+
   const children = [];
 
   // ── CABECERA ──────────────────────────────────────────────
   children.push(logoPara);
-  children.push(blank(400));
-  children.push(p([r('SUBCOMISIÓN DE RECONOCIMIENTO DE ESTUDIOS', { bold: true, sz: 28 })], { center: true, after: 80 }));
-  children.push(p([r('ESCUELA TÉCNICA SUPERIOR DE INGENIEROS INDUSTRIALES', { bold: true, sz: 22 })], { center: true, after: 80 }));
-  children.push(p([r('UNIVERSIDAD POLITÉCNICA DE MADRID', { bold: true, sz: 22 })], { center: true, after: 240 }));
-  children.push(p([r(`Acta nº ${conv.numero_acta||'—'}`, { bold: true, sz: 26 })], { center: true, after: 80 }));
-  children.push(p([r(`Sesión nº ${conv.numero_sesion||conv.numero_acta||'—'}`, { sz: 22 })], { center: true, after: 240 }));
+  children.push(new Paragraph({
+    spacing: { after: 160 },
+    border: { bottom: { style: BorderStyle.SINGLE, size: 12, color: C_DARK, space: 6 } },
+    children: [],
+  }));
+  children.push(p([r('SUBCOMISIÓN DE RECONOCIMIENTO DE ESTUDIOS', { bold: true, sz: 28, color: C_DARK })], { center: true, after: 60 }));
+  children.push(p([r('ESCUELA TÉCNICA SUPERIOR DE INGENIEROS INDUSTRIALES — UPM', { bold: true, sz: 22, color: C_MID })], { center: true, after: 240 }));
+  children.push(p([r(`Acta nº ${actaNum}`, { bold: true, sz: 28, color: C_DARK })], { center: true, after: 40 }));
+  children.push(new Paragraph({
+    spacing: { after: 240 },
+    border: { bottom: { style: BorderStyle.SINGLE, size: 4, color: C_MID, space: 6 } },
+    children: [],
+  }));
 
   // ── PÁRRAFO DE APERTURA ───────────────────────────────────
-  const hora  = conv.hora  || horaCfg;
-  const lugar = conv.lugar || lugarCfg;
   children.push(p([
-    r('En Madrid, a '), r(formatDate(conv.fecha) || '—', { bold: true }),
-    r(`, a las ${hora} horas, se reúne en ${lugar} la Subcomisión de Reconocimiento de Estudios de la E.T.S.I. Industriales para celebrar sesión ordinaria.`),
+    r('En Madrid, a '), r(formatDate(actaFecha) || '—', { bold: true }),
+    r(`, a las ${actaHora} horas, se reúne en ${actaLugar} la Subcomisión de Reconocimiento de Estudios de la E.T.S.I. Industriales para celebrar sesión ordinaria.`),
   ], { after: 200 }));
 
   // ── MIEMBROS ──────────────────────────────────────────────
@@ -2345,35 +2551,33 @@ async function generateActa(conv, solicitudes) {
       children.push(p([
         r(`• ${nombre}`, { bold: true }),
         r(cargo ? ` — ${cargo}` : ''),
-        r(asistencia ? ` (${asistencia})` : ' (Asiste)', { italic: true }),
+        r(asistencia ? ` (${asistencia})` : ' (Asiste)', { italic: true, color: '555555' }),
       ], { after: 60 }));
     });
     children.push(blank(200));
   }
 
   // ── ORDEN DEL DÍA ─────────────────────────────────────────
-  children.push(p([r('ORDEN DEL DÍA', { bold: true, sz: 24 })], { center: true, after: 160 }));
-  [
-    '1. Lectura y aprobación del acta de la sesión anterior.',
-    '2. Información general.',
-    '3. Reconocimiento de estudios.',
-    '4. Ruegos y preguntas.',
-    '5. Cierre de la sesión.',
-  ].forEach(pt => children.push(p([r(pt)], { after: 80 })));
-  children.push(blank(240));
+  children.push(new Paragraph({
+    alignment: AlignmentType.CENTER,
+    spacing: { before: 160, after: 140, line: 276 },
+    shading: { fill: C_DARK, type: ShadingType.CLEAR },
+    children: [r('ORDEN DEL DÍA', { bold: true, sz: 24, color: 'FFFFFF' })],
+  }));
+  [p1Tit, p2Tit, p3Tit, p4Tit, p5Tit]
+  .forEach(pt => children.push(p([r(pt)], { after: 70 })));
+  children.push(blank(200));
 
-  // ── PUNTO 1 ───────────────────────────────────────────────
-  children.push(p([r('1. Lectura y aprobación del acta de la sesión anterior.', { bold: true })], { after: 80 }));
+  // ── PUNTOS 1 y 2 ─────────────────────────────────────────
+  children.push(pNum(p1Tit));
   children.push(p([r(textoP1)], { after: 200 }));
-
-  // ── PUNTO 2 ───────────────────────────────────────────────
-  children.push(p([r('2. Información general.', { bold: true })], { after: 80 }));
+  children.push(pNum(p2Tit));
   children.push(p([r(textoP2)], { after: 200 }));
 
   // ── PUNTO 3: RECONOCIMIENTO ───────────────────────────────
-  children.push(p([r('3. Reconocimiento de estudios.', { bold: true })], { after: 80 }));
+  children.push(pNum(p3Tit));
   children.push(p([
-    r(`Se presentan a la Subcomisión las solicitudes de reconocimiento de estudios correspondientes a la convocatoria `),
+    r('Se presentan a la Subcomisión las solicitudes de reconocimiento de estudios correspondientes a la convocatoria '),
     r(conv.nombre || '', { bold: true }),
     r(conv.curso_academico ? `, curso académico ${conv.curso_academico}.` : '.'),
   ], { after: 200 }));
@@ -2381,138 +2585,96 @@ async function generateActa(conv, solicitudes) {
   for (const grado of gradoOrder) {
     const gradoSols = solicitudes
       .filter(s => gradoFromSolicitud(s) === grado)
-      .sort((a, b) => {
-        const na = `${a.personalData?.apellidos||''} ${a.personalData?.nombre||''}`;
-        const nb = `${b.personalData?.apellidos||''} ${b.personalData?.nombre||''}`;
-        return na.localeCompare(nb, 'es');
-      });
+      .sort((a, b) => (`${a.personalData?.apellidos||''} ${a.personalData?.nombre||''}`).localeCompare(
+                      `${b.personalData?.apellidos||''} ${b.personalData?.nombre||''}`, 'es'));
     if (!gradoSols.length) continue;
 
     const gradoNombre = GRADO_NOMBRES[grado] || grado;
-    children.push(p([r(`${gradoNombre.toUpperCase()} (${grado})`, { bold: true, sz: 24 })], { center: true, after: 160 }));
+    children.push(pGrado(`${gradoNombre.toUpperCase()} (${grado})`));
 
     const comision    = gradoSols.filter(s => s.clasificacion !== 'automatico');
     const automaticos = gradoSols.filter(s => s.clasificacion === 'automatico');
 
-    // ── Alumnos comisión (informes de profesores) ─────────
     for (const s of comision) {
-      const apellidos = s.personalData?.apellidos || '';
-      const nombre    = s.personalData?.nombre    || '';
-      const fullName  = `${apellidos}, ${nombre}`.trim().replace(/^,\s*|,\s*$/, '');
-      children.push(p([r(fullName, { bold: true })], { after: 60 }));
+      const apellidos = (s.personalData?.apellidos || '').toUpperCase();
+      const nombre    = titleCaseName(s.personalData?.nombre || '');
+      const fullName  = `${apellidos}${apellidos && nombre ? ', ' : ''}${nombre}`.trim() || '—';
+      children.push(new Paragraph({
+        spacing: { before: 200, after: 50, line: 276 },
+        children: [r(fullName, { bold: true, sz: 24 })],
+      }));
+      const titOrig   = s.personalData?.titulacion_origen  || '';
+      const univOrig  = s.personalData?.universidad_origen || '—';
+      const paisOrig  = s.personalData?.pais_origen        || '';
       children.push(p([
-        r('Titulación de origen: '),
-        r(s.personalData?.titulacion_origen || '—', { italic: true }),
-        r(' — '),
-        r(s.personalData?.universidad_origen || '—', { italic: true }),
-        r(s.personalData?.pais_origen ? ` (${s.personalData.pais_origen})` : ''),
-      ], { after: 60 }));
+        r('Titulación de origen: ', { italic: true, color: '555555' }),
+        ...(titOrig ? [r(titOrig, { italic: true }), r(' — ', { color: '888888' })] : []),
+        r(univOrig, { italic: true }),
+        ...(paisOrig ? [r(` (${paisOrig})`, { color: '666666' })] : []),
+      ], { after: 40 }));
       children.push(p([
-        r('Titulación de destino: '),
+        r('Titulación de destino: ', { italic: true, color: '555555' }),
         r(gradoNombre, { italic: true }),
       ], { after: 120 }));
 
-      // Tablas separadas: favorable / desfavorable / pendiente — con columna de ponente
       const asigs = s.asignaturas || [];
       if (asigs.length) {
         const aFav  = asigs.filter(a => a.estado_asig === 'favorable');
         const aDesf = asigs.filter(a => a.estado_asig === 'desfavorable');
         const aPend = asigs.filter(a => ['pendiente','en_duda','correo_enviado'].includes(a.estado_asig));
-        // automáticos tratados como favorable confirmado
         const aAuto = asigs.filter(a => a.estado_asig === 'automatico');
-
-        const origTxt = a => {
-          const origs = (a.origen || []).filter(o => o.nombre_orig);
-          return origs.length
-            ? origs.map((o, k) => `${k+1}) ${o.codigo_orig ? o.codigo_orig+' ' : ''}${o.nombre_orig}`).join('\n')
-            : '—';
-        };
-        const ponente = a => a.ponente_pie || a.nombre_pila || a.email_ponente || '—';
-
-        const makeActaTable = (lista, label) => {
-          if (!lista.length) return;
-          children.push(p([r(label, { sz: 22, bold: true })], { after: 60 }));
-          const rows = [
-            new TableRow({ children: [
-              hCell('Cód. UPM', 1000),
-              hCell('Asignatura UPM', 2800),
-              hCell('Asignatura(s) de origen', 3200),
-              hCell('Ponente', 2000),
-            ]}),
-            ...lista.map(a => new TableRow({ children: [
-              dCell(a.codigo_upm || '', 1000, true),
-              dCell(a.nombre_upm || '', 2800),
-              dCell(origTxt(a), 3200),
-              dCell(ponente(a), 2000),
-            ]})),
-          ];
-          children.push(new Table({
-            width: { size: 9000, type: WidthType.DXA },
-            columnWidths: [1000, 2800, 3200, 2000],
-            rows,
-          }));
-          children.push(blank(120));
-        };
-
-        makeActaTable([...aFav, ...aAuto], '✓ Informe favorable:');
-        makeActaTable(aDesf,               '✗ Informe desfavorable:');
-        makeActaTable(aPend,               '◌ Pendiente de informe:');
+        makeActaTable([...aFav, ...aAuto], '✓  Informe favorable:', C_GREEN);
+        makeActaTable(aDesf,               '✗  Informe desfavorable:', C_RED);
+        makeActaTable(aPend,               '◌  Pendiente de informe:', C_AMB);
       }
-      children.push(blank(240));
+      children.push(blank(160));
     }
 
-    // ── Alumnos automáticos (por precedentes) ─────────────
     if (automaticos.length) {
-      children.push(p([r('PROPUESTAS DE RECONOCIMIENTO POR PRECEDENTES', { bold: true, sz: 22 })], { after: 80 }));
+      children.push(new Paragraph({
+        spacing: { before: 160, after: 80, line: 276 },
+        shading: { fill: 'E8F5E9', type: ShadingType.CLEAR },
+        children: [r('PROPUESTAS DE RECONOCIMIENTO POR PRECEDENTES', { bold: true, sz: 22, color: C_GREEN })],
+      }));
       children.push(p([r('Las siguientes solicitudes se resuelven automáticamente por existir precedente válido:')], { after: 80 }));
       automaticos.forEach(s => {
-        const apellidos = s.personalData?.apellidos || '';
-        const nombre    = s.personalData?.nombre    || '';
-        const fullName  = `${apellidos}, ${nombre}`.trim().replace(/^,\s*|,\s*$/, '');
+        const ap = s.personalData?.apellidos || '';
+        const nm = s.personalData?.nombre    || '';
         children.push(p([
-          r(`• ${fullName}`, { bold: true }),
-          r(` — ${s.personalData?.titulacion_origen || '—'} (${s.personalData?.universidad_origen || '—'})`),
+          r(`• ${ap}${ap&&nm?', ':''}${nm}`, { bold: true }),
+          r(` — ${s.personalData?.titulacion_origen||'—'} (${titleCaseName(s.personalData?.universidad_origen)||'—'})`),
           r(` → ${gradoNombre}`),
         ], { after: 60 }));
       });
-      children.push(blank(200));
+      children.push(blank(180));
     }
   }
 
-  // ── PUNTO 4 ───────────────────────────────────────────────
-  children.push(p([r('4. Ruegos y preguntas.', { bold: true })], { after: 80 }));
-  children.push(p([r('Sin intervenciones.')], { after: 200 }));
-
-  // ── PUNTO 5 CIERRE ────────────────────────────────────────
-  children.push(p([r('5. Cierre de la sesión.', { bold: true })], { after: 80 }));
+  // ── PUNTOS 4 y 5 ─────────────────────────────────────────
+  children.push(pNum(p4Tit));
+  children.push(p([r(textoP4)], { after: 200 }));
+  children.push(pNum(p5Tit));
   children.push(p([
-    r(`Sin más asuntos que tratar, el/la Presidente/a levanta la sesión en Madrid, a ${formatDate(conv.fecha) || '—'}.`),
-  ], { after: 400 }));
+    r(`Sin más asuntos que tratar, el/la Presidente/a levanta la sesión en Madrid, a ${formatDate(actaFecha) || '—'}.`),
+  ], { after: 480 }));
 
   // ── FIRMAS ────────────────────────────────────────────────
-  const firmaPresidente = firmaPresidenteCfg;
-  const firmaSecretario = firmaSecretarioCfg;
+  const bNoneAll = { top: bAllNone.top, bottom: bAllNone.bottom, left: bAllNone.left, right: bAllNone.right };
   children.push(new Table({
     width: { size: 9000, type: WidthType.DXA },
     columnWidths: [4400, 200, 4400],
     rows: [new TableRow({ children: [
-      new TableCell({
-        borders: { top: { style: 'none', size: 0, color: 'FFFFFF' }, bottom: { style: 'none', size: 0, color: 'FFFFFF' }, left: { style: 'none', size: 0, color: 'FFFFFF' }, right: { style: 'none', size: 0, color: 'FFFFFF' } },
-        children: [
-          p([r(firmaPresidente, { bold: true })], { center: true, after: 600 }),
-          p([r('Firma:')], { center: true, after: 0 }),
-          blank(400),
-        ],
-      }),
-      new TableCell({ borders: { top: { style: 'none', size: 0, color: 'FFFFFF' }, bottom: { style: 'none', size: 0, color: 'FFFFFF' }, left: { style: 'none', size: 0, color: 'FFFFFF' }, right: { style: 'none', size: 0, color: 'FFFFFF' } }, children: [blank()] }),
-      new TableCell({
-        borders: { top: { style: 'none', size: 0, color: 'FFFFFF' }, bottom: { style: 'none', size: 0, color: 'FFFFFF' }, left: { style: 'none', size: 0, color: 'FFFFFF' }, right: { style: 'none', size: 0, color: 'FFFFFF' } },
-        children: [
-          p([r(firmaSecretario, { bold: true })], { center: true, after: 600 }),
-          p([r('Firma:')], { center: true, after: 0 }),
-          blank(400),
-        ],
-      }),
+      new TableCell({ borders: bNoneAll, children: [
+        p([r(firmaPresidenteCfg, { bold: true, color: C_DARK })], { center: true, after: 560 }),
+        p([r('Firma:', { color: '666666' })], { center: true }),
+        blank(400),
+      ]}),
+      new TableCell({ borders: bNoneAll, children: [blank()] }),
+      new TableCell({ borders: bNoneAll, children: [
+        p([r(firmaSecretarioCfg, { bold: true, color: C_DARK })], { center: true, after: 560 }),
+        p([r('Firma:', { color: '666666' })], { center: true }),
+        blank(400),
+      ]}),
     ]})]
   }));
 
@@ -2525,11 +2687,20 @@ async function generateActa(conv, solicitudes) {
           margin: { top: 1134, right: 1134, bottom: 1417, left: 1134 },
         },
       },
+      footers: {
+        default: new Footer({ children: [
+          new Paragraph({ alignment: AlignmentType.CENTER, children: [
+            new TextRun({ children: [PageNumber.CURRENT], font: 'Times New Roman', size: 18, color: '888888' }),
+            new TextRun({ text: ' / ', font: 'Times New Roman', size: 18, color: '888888' }),
+            new TextRun({ children: [PageNumber.TOTAL_PAGES], font: 'Times New Roman', size: 18, color: '888888' }),
+          ]}),
+        ]}),
+      },
       children,
     }],
   });
 
-  await _packerSave(document, `Acta_${conv.numero_acta||conv.nombre}_${(conv.fecha||'').slice(0,10)}.docx`);
+  await _packerSave(document, `Acta_${actaNum||conv.nombre}_${(actaFecha||conv.fecha||'').slice(0,10)}.docx`);
 }
 
 // ── GENERAR RELACIÓN DE SOLICITANTES ─────────────────────
