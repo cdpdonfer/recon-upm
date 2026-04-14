@@ -1652,6 +1652,10 @@ async function openSolicitudDetail(id) {
         <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
         Informe detallado
       </button>
+      <button class="btn btn-secondary btn-sm" onclick="cargarInformeDesdeSolicitud(${id})">
+        <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        Cargar informe
+      </button>
       <button class="btn btn-danger btn-sm" onclick="confirmarBorrarSolicitud(${id})">🗑 Eliminar</button>
       ${s.clasificacion==='en_duda'?`<div class="alert-banner" style="flex:1;margin:0">
         <svg viewBox="0 0 24 24" width="16" height="16"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/></svg>
@@ -1846,6 +1850,28 @@ async function saveSolicitudDetail(id) {
 
 // Wrappers públicos → muestran modal de config primero
 async function solicitarInformesDesdeSolicitud(id) { showCartaConfigModal('todos', id); }
+
+function goToSolicitudDetail(id) {
+  // Show solicitudes section without calling renderSolicitudes (which would overwrite the detail)
+  document.querySelectorAll('.section-content').forEach(el => el.style.display = 'none');
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+  const sec = document.getElementById('sec-solicitudes');
+  const nav = document.getElementById('nav-solicitudes');
+  if (sec) sec.style.display = 'block';
+  if (nav) nav.classList.add('active');
+  openSolicitudDetail(id);
+}
+
+function cargarInformeDesdeSolicitud(solId) {
+  // Stores the solicitud to pre-select, navigates to Informes section and triggers file picker
+  window._informePreselectedSolId = solId;
+  showSection('informes');
+  // Small delay to let renderInformes finish painting the DOM
+  setTimeout(() => {
+    const fi = document.getElementById('informe-file-in');
+    if (fi) fi.click();
+  }, 350);
+}
 async function solicitarInformePonente(solId, ponKeyEnc) { showCartaConfigModal('ponente', solId, ponKeyEnc); }
 
 // Implementaciones internas (llamadas desde confirmCartaGenerate)
@@ -4050,17 +4076,30 @@ async function renderInformes() {
   const nDuda  = allInformes.filter(i=>i.decision==='duda').length;
   const nPend  = solicitudes.flatMap(s=>(s.asignaturas||[])).filter(a=>a.estado_asig==='pendiente').length;
 
+  // Store for filterInformes access
+  window._allInformes   = allInformes;
+  window._allSolicitudes = solicitudes;
+
   sec.innerHTML = `
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
       <h2 style="font-size:18px;font-weight:700">Informes de Profesores</h2>
+      <span style="font-size:12px;color:var(--tx3)">Haz clic en una tarjeta para filtrar</span>
     </div>
-    <div class="stats-row">
-      <dl class="stat-card blue"><dt>Recibidos</dt><dd>${allInformes.length}</dd></dl>
-      <dl class="stat-card amber"><dt>Pendientes</dt><dd>${nPend}</dd></dl>
-      <dl class="stat-card green"><dt>Favorables</dt><dd>${nFav}</dd></dl>
-      <dl class="stat-card red"><dt>Desfavorables</dt><dd>${nDesf}</dd></dl>
-      <dl class="stat-card purple"><dt>En duda</dt><dd>${nDuda}</dd></dl>
+    <div class="stats-row" style="margin-bottom:16px">
+      <dl class="stat-card blue" style="cursor:pointer" onclick="filterInformes('recibidos')" title="Ver todos los informes recibidos">
+        <dt>Recibidos</dt><dd>${allInformes.length}</dd></dl>
+      <dl class="stat-card amber" style="cursor:pointer" onclick="filterInformes('pendientes')" title="Ver asignaturas pendientes de informe">
+        <dt>Pendientes</dt><dd>${nPend}</dd></dl>
+      <dl class="stat-card green" style="cursor:pointer" onclick="filterInformes('favorables')" title="Ver informes favorables">
+        <dt>Favorables</dt><dd>${nFav}</dd></dl>
+      <dl class="stat-card red" style="cursor:pointer" onclick="filterInformes('desfavorables')" title="Ver informes desfavorables">
+        <dt>Desfavorables</dt><dd>${nDesf}</dd></dl>
+      <dl class="stat-card purple" style="cursor:pointer" onclick="filterInformes('duda')" title="Ver informes en duda">
+        <dt>En duda</dt><dd>${nDuda}</dd></dl>
     </div>
+
+    <!-- Panel filtrado — se rellena por filterInformes() -->
+    <div id="informes-filter-panel"></div>
 
     <div class="card">
       <div class="card-header">
@@ -4078,15 +4117,15 @@ async function renderInformes() {
                onchange="handleInformeFile(this.files[0])">
         <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
         <p>Arrastra el informe o <strong>selecciona el archivo</strong></p>
-        <p style="font-size:11px;margin-top:4px">Claude Haiku interpretará automáticamente la decisión del profesor</p>
+        <p style="font-size:11px;margin-top:4px">Claude interpretará automáticamente la decisión del profesor</p>
       </div>
       <div id="informe-proc" class="proc-box" style="margin-top:10px"></div>
       <div id="informe-err" class="err-box" style="margin-top:8px"></div>
     </div>
 
     ${allInformes.length ? `
-    <div class="card">
-      <div class="card-header"><h2>Informes recibidos</h2><span class="badge b-blue">${allInformes.length}</span></div>
+    <div class="card" id="informes-table-card">
+      <div class="card-header"><h2>Todos los informes recibidos</h2><span class="badge b-blue">${allInformes.length}</span></div>
       <div class="table-wrap"><table>
         <thead><tr>
           <th>Archivo</th><th>Alumno</th><th>Asignatura</th><th>Decisión</th><th>Fecha</th><th></th>
@@ -4110,6 +4149,124 @@ async function renderInformes() {
         </tbody>
       </table></div>
     </div>` : ''}`;
+}
+
+function filterInformes(tipo) {
+  const panel = document.getElementById('informes-filter-panel');
+  const mainCard = document.getElementById('informes-table-card');
+  if (!panel) return;
+
+  // Highlight active card
+  document.querySelectorAll('#sec-informes .stat-card').forEach(c => c.style.outline = '');
+  const cardMap = { recibidos:'blue', pendientes:'amber', favorables:'green', desfavorables:'red', duda:'purple' };
+  const activeCard = document.querySelector(`#sec-informes .stat-card.${cardMap[tipo]}`);
+  if (activeCard) activeCard.style.outline = '2px solid currentColor';
+
+  const allInformes   = window._allInformes   || [];
+  const allSolicitudes = window._allSolicitudes || [];
+
+  if (tipo === 'pendientes') {
+    // Show asignaturas that have no informe yet and are not auto-recognized
+    const rows = [];
+    allSolicitudes.forEach(s => {
+      const alumno = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+      (s.asignaturas||[]).forEach(a => {
+        if (a._informe) return; // already has informe
+        if (a.estado_asig === 'automatico') return; // auto-recognised, no informe needed
+        rows.push({ alumno, solId: s.id, asig: a });
+      });
+    });
+
+    if (!rows.length) {
+      panel.innerHTML = `<div class="card"><div style="padding:16px;color:var(--tx2);text-align:center;font-size:13px">
+        ✓ No hay asignaturas pendientes de informe.</div></div>`;
+      return;
+    }
+
+    panel.innerHTML = `<div class="card">
+      <div class="card-header">
+        <h2>Pendientes de informe</h2>
+        <span class="badge b-amber">${rows.length}</span>
+        <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="document.getElementById('informes-filter-panel').innerHTML='';document.querySelectorAll('#sec-informes .stat-card').forEach(c=>c.style.outline='')">✕ Cerrar</button>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr>
+          <th>Alumno/a</th><th>Asignatura UPM</th><th>Ponente</th><th>Estado</th><th></th>
+        </tr></thead><tbody>
+          ${rows.map(r => `<tr>
+            <td><a href="#" onclick="event.preventDefault();goToSolicitudDetail(${r.solId})" style="color:var(--blue)">${r.alumno||'—'}</a></td>
+            <td style="font-size:12px">
+              ${r.asig.codigo_upm?`<span style="color:var(--tx3);font-size:11px">${r.asig.codigo_upm} — </span>`:''}${r.asig.nombre_upm||'—'}
+            </td>
+            <td style="font-size:12px;color:var(--tx2)">${r.asig.ponente_pie||r.asig.email_ponente||'<span style="color:var(--tx3)">Sin asignar</span>'}</td>
+            <td>${statePill(r.asig.estado_asig||'pendiente')}</td>
+            <td>
+              <button class="btn btn-secondary btn-sm" onclick="cargarInformeDesdeSolicitud(${r.solId})">📥 Cargar informe</button>
+            </td>
+          </tr>`).join('')}
+        </tbody>
+      </table></div>
+    </div>`;
+    if (mainCard) mainCard.style.display = 'none';
+    return;
+  }
+
+  // For recibidos/favorables/desfavorables/duda — filter the received informes table
+  if (mainCard) mainCard.style.display = '';
+  const labelMap = { recibidos:'Todos los informes recibidos', favorables:'Informes favorables', desfavorables:'Informes desfavorables', duda:'Informes en duda' };
+  const decisionFilter = { recibidos: null, favorables:'favorable', desfavorables:'desfavorable', duda:'duda' };
+  const filtered = decisionFilter[tipo] ? allInformes.filter(i => i.decision === decisionFilter[tipo]) : allInformes;
+
+  if (tipo === 'recibidos') {
+    // Reset — just show the main card without the filter panel
+    panel.innerHTML = '';
+    if (mainCard) {
+      const hdr = mainCard.querySelector('.card-header h2');
+      if (hdr) hdr.textContent = 'Todos los informes recibidos';
+      const badge = mainCard.querySelector('.card-header .badge');
+      if (badge) badge.textContent = allInformes.length;
+    }
+    return;
+  }
+
+  if (!filtered.length) {
+    panel.innerHTML = `<div class="card"><div style="padding:16px;color:var(--tx2);text-align:center;font-size:13px">
+      No hay informes en esta categoría.</div></div>`;
+    if (mainCard) mainCard.style.display = 'none';
+    return;
+  }
+
+  const badgeClass = tipo === 'favorables' ? 'b-green' : tipo === 'desfavorables' ? 'b-red' : 'b-purple';
+  panel.innerHTML = `<div class="card">
+    <div class="card-header">
+      <h2>${labelMap[tipo]}</h2>
+      <span class="badge ${badgeClass}">${filtered.length}</span>
+      <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="filterInformes('recibidos')">✕ Mostrar todos</button>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr>
+        <th>Archivo</th><th>Alumno</th><th>Asignatura</th><th>Decisión</th><th>Fecha</th><th></th>
+      </tr></thead><tbody>
+        ${filtered.map(inf=>`<tr>
+          <td style="font-size:11px;color:var(--tx2)">${inf.filename||'—'}</td>
+          <td><a href="#" onclick="event.preventDefault();goToSolicitudDetail(${inf.solId})" style="color:var(--blue)">${inf.alumno||'—'}</a></td>
+          <td style="font-size:12px">${inf.nombre_upm||'—'}</td>
+          <td>${statePill(inf.decision==='favorable'?'favorable':inf.decision==='desfavorable'?'desfavorable':'pendiente')}</td>
+          <td style="font-size:11px;color:var(--tx3)">${formatDate(inf.fecha)||'—'}</td>
+          <td style="display:flex;gap:4px">
+            <button class="btn btn-secondary btn-sm" onclick="toggleInformeMotivo(this,'${encodeURIComponent(inf.motivo||'')}')">Ver motivo</button>
+            <button class="btn btn-secondary btn-sm" onclick="corregirInforme(${inf.solId},${inf.asigIdx})">Corregir</button>
+          </td>
+        </tr>
+        <tr id="fp-motivo-row-${inf.solId}-${inf.asigIdx}" style="display:none">
+          <td colspan="6" style="background:var(--bg);font-size:12px;color:var(--tx2);padding:10px 14px;font-style:italic">
+            ${inf.motivo||'Sin motivo registrado.'}
+          </td>
+        </tr>`).join('')}
+      </tbody>
+    </table></div>
+  </div>`;
+  if (mainCard) mainCard.style.display = 'none';
 }
 
 function toggleInformeMotivo(btn, motivoEncoded) {
@@ -4297,8 +4454,10 @@ async function openInformeAsignModal(filename, parsed) {
   const modal = document.getElementById('modal-letter');
 
   // ── Auto-match solicitud ──────────────────────────────────────────────────
-  let autoSolId = null;
-  if (dni) {
+  // If called from solicitud detail, honour the pre-selected solicitud
+  let autoSolId = window._informePreselectedSolId || null;
+  window._informePreselectedSolId = null; // consume it
+  if (!autoSolId && dni) {
     const byDni = solicitudes.find(s => (s.personalData?.pasaporte_nie_dni||'').trim() === dni.trim());
     if (byDni) autoSolId = byDni.id;
   }
