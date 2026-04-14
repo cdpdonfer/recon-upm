@@ -4073,6 +4073,23 @@ async function importFromExcel(file) {
         };
       });
 
+    // ── Enriquecer con planes de estudio (ponente, depto, créditos, email) ──
+    // enrichExcel() cruza por codigo_upm ↔ CÓDIGO en S.excelData (preserva estado_asig/origen del Excel)
+    if (!S.excelData.some(d => d)) {
+      // Planes no cargados en memoria todavía — cargar desde IndexedDB
+      try {
+        const [pIQ, pIR, pTI] = await Promise.all([
+          dbGet('planes_cache', '05IQ'),
+          dbGet('planes_cache', '05IR'),
+          dbGet('planes_cache', '05TI'),
+        ]);
+        S.excelData = [pIQ?.data || null, pIR?.data || null, pTI?.data || null];
+      } catch(_) {}
+    }
+    if (S.excelData.some(d => d)) {
+      asignaturas = enrichExcel(asignaturas);
+    }
+
     // ── Modal de confirmación con desplegable de titulación ──
     const nombre_alumno = [personalData.apellidos, personalData.nombre].filter(Boolean).join(', ') || '(sin nombre)';
     const nFav   = asignaturas.filter(a => a.estado_asig === 'favorable').length;
