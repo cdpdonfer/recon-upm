@@ -4038,6 +4038,25 @@ async function parseExcelFile(file) {
   if (!eqSheet) throw new Error('No contiene hoja "Equivalencias"');
   const eqRows = XLSX.utils.sheet_to_json(eqSheet, { defval: '' });
 
+  // Detectar nombre real de la columna de informe (varía entre archivos)
+  // Puede ser: INFORME, Informe, INFORMES, HOMOLOGADAS EN ROJO, etc.
+  const sampleRow = eqRows[0] || {};
+  const informeKey = Object.keys(sampleRow).find(k => /^informe/i.test(k.trim())) || 'INFORME';
+
+  // Parser de asignaturas de origen — soporta "1) X 2) Y" y "X; Y" y "X, Y"
+  function parseOrigen(str) {
+    if (!str) return [];
+    const s = String(str).trim();
+    // Formato "1) nombre 2) nombre 3) nombre"
+    if (/\d\)/.test(s)) {
+      return s.split(/\d+\)/).map(p => p.trim()).filter(p => p.length > 1);
+    }
+    // Formato semicolon
+    if (s.includes(';')) return s.split(';').map(p => p.trim()).filter(Boolean);
+    // Formato coma (solo si hay comas)
+    return [s];
+  }
+
   // ── COMBINAR: enriquecimiento por nombre ──
   const combinByNom = {};
   if (wb.Sheets['COMBINAR']) {
@@ -4050,13 +4069,13 @@ async function parseExcelFile(file) {
   let asignaturas = eqRows.filter(r => String(r['CODIGO UPM']||'').trim()).map(r => {
     const cod = String(r['CODIGO UPM']||'').trim();
     const nom = String(r['ASIGNATURA UPM']||'').trim();
-    const informe = String(r['INFORME']||'').trim().toUpperCase();
+    const informe = String(r[informeKey]||'').trim().toUpperCase();
     let estado_asig = 'pendiente';
     if (/NEGATIVO/.test(informe)) estado_asig = 'desfavorable';
     else if (/POSITIVO/.test(informe)) estado_asig = 'favorable';
     else if (informe) estado_asig = 'manual';
     const origenStr = String(r['ASIGNATURAS ORIGEN']||'').trim();
-    const origen = origenStr ? origenStr.split(';').map(s=>s.trim()).filter(Boolean).map(s=>({nombre_orig:s})) : [];
+    const origen = parseOrigen(origenStr).map(s=>({nombre_orig:s}));
     const nomNorm = nom.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
     const comb = combinByNom[nomNorm] || {};
     return {
