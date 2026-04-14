@@ -4200,35 +4200,33 @@ async function handleInformeFile(file) {
     // Parsear nombre del fichero para pistas de identificación
     const fnHints = parseInformeFilename(file.name);
 
-    // Prompt multi-asignatura: extrae TODAS las asignaturas con sus decisiones
+    // Prompt multi-asignatura: extrae por asignatura DESTINO (UPM), no por origen
     const promptText = `Eres un asistente experto en análisis de informes académicos de reconocimiento de créditos de la ETSII-UPM.
 
-El documento puede ser:
-- Un ANEXO estructurado con tabla "INFORME FAVORABLE Si/No" y sección "MOTIVACIÓN/ACLARACIONES"
-- Una carta libre del profesor con sus propias palabras
-- Un correo electrónico
-- Un documento Word redactado libremente
+CONCEPTO CLAVE — distingue siempre entre:
+• Asignatura DESTINO: la asignatura UPM que el alumno quiere que le reconozcan. Tiene código numérico (ej: 55000003). El profesor emite su veredicto SOBRE ella.
+• Asignaturas de ORIGEN: las que el alumno cursó en su universidad de procedencia. Son la base para valorar el reconocimiento, NO el objeto del veredicto.
 
-Tu tarea: extraer TODA la información relevante.
+El documento puede ser un ANEXO estructurado (tabla con "INFORME FAVORABLE Sí/No"), carta libre, correo o Word del profesor.
 
 EXTRAE:
-1. firmante: nombre del profesor que firma/redacta el informe
-2. solicitante: nombre del alumno al que se refiere (si aparece)
+1. firmante: nombre completo del profesor que redacta/firma
+2. solicitante: nombre del alumno (si aparece)
 3. dni: DNI/NIE del alumno (si aparece)
-4. asignaturas: ARRAY con TODAS las asignaturas mencionadas. Para cada una:
-   - nombre_detectado: nombre de la asignatura tal como aparece en el documento
-   - codigo_detectado: código numérico UPM si aparece (ej: 55000068), vacío si no
-   - decision: "favorable" si el profesor apoya el reconocimiento / "desfavorable" si lo rechaza / "duda" si no está claro
-   - motivo: argumentación del profesor para esa asignatura (max 500 chars)
+4. asignaturas: ARRAY con UNA entrada por asignatura DESTINO (UPM) sobre la que el profesor opina. Para cada una:
+   - nombre_destino: nombre de la asignatura UPM destino
+   - codigo_destino: código numérico UPM (ej: 55000003), vacío si no aparece
+   - origenes_desc: breve lista de las asignaturas de origen que el profesor valora para este reconocimiento (ej: "Física General, Física I")
+   - decision: "favorable" si el profesor dice Sí al reconocimiento, "desfavorable" si dice No. Sé directo: si dice "no procede", "no coincide", "no se reconoce" → "desfavorable"; si dice "procede", "coincide", "se reconoce" → "favorable". Usa "duda" SOLO si la respuesta es genuinamente ambigua.
+   - motivo: argumentación literal o resumida del profesor para esta asignatura destino (max 600 chars)
 
 IMPORTANTE:
-- Si una asignatura aparece pero la decisión no es clara, usa "duda"
-- Detecta TODAS las asignaturas mencionadas, aunque sean varias
-- Para informes libres: infiere la decisión del tono del texto (acepta/rechaza/recomienda/no recomienda)
-- Si el mismo motivo aplica a varias asignaturas, repítelo en cada una
+- Si el informe tiene la MISMA motivación para varias asignaturas destino distintas, crea una entrada por cada asignatura destino
+- Las asignaturas de origen NO son entradas del array, son texto descriptivo dentro de origenes_desc
+- Si hay código UPM en el documento, úsalo en codigo_destino
 
 Devuelve SOLO JSON válido sin markdown ni texto adicional:
-{"firmante":"","solicitante":"","dni":"","asignaturas":[{"nombre_detectado":"","codigo_detectado":"","decision":"favorable","motivo":""}]}
+{"firmante":"","solicitante":"","dni":"","asignaturas":[{"nombre_destino":"","codigo_destino":"","origenes_desc":"","decision":"favorable","motivo":""}]}
 
 Texto del documento:
 ${text.substring(0, 5000)}`;
@@ -4245,30 +4243,41 @@ ${text.substring(0, 5000)}`;
     try {
       parsed = JSON.parse(clean.match(/\{[\s\S]*\}/)?.[0] || clean);
     } catch {
-      // Fallback: wrap in a single asignatura with duda
+      // Fallback: una asignatura destino con datos del nombre de fichero
       parsed = { firmante: '', solicitante: fnHints.apellidosHint||'', dni: '', asignaturas: [{
-        nombre_detectado: fnHints.codigoUpm ? `Código ${fnHints.codigoUpm}` : '¿?',
-        codigo_detectado: fnHints.codigoUpm||'',
+        nombre_destino: fnHints.codigoUpm ? `Código ${fnHints.codigoUpm}` : '—',
+        codigo_destino: fnHints.codigoUpm||'',
+        origenes_desc: '',
         decision: 'duda',
         motivo: raw.substring(0, 300)
       }]};
     }
 
-    // Normalizar estructura — soportar formato antiguo también
+    // Normalizar estructura — compatibilidad con formato antiguo (campo nombre_detectado)
     if (!parsed.asignaturas && parsed.codigo_asignatura !== undefined) {
       parsed = { firmante: '', solicitante: parsed.solicitante||'', dni: parsed.dni||'',
-        asignaturas: [{ nombre_detectado: '', codigo_detectado: parsed.codigo_asignatura||'',
-                        decision: parsed.decision||'duda', motivo: parsed.motivo||'' }] };
+        asignaturas: [{ nombre_destino: '', codigo_destino: parsed.codigo_asignatura||'',
+                        origenes_desc: '', decision: parsed.decision||'duda', motivo: parsed.motivo||'' }] };
+    }
+    // Normalizar cada entrada: si viene con el campo antiguo nombre_detectado, convertirlo
+    if (Array.isArray(parsed.asignaturas)) {
+      parsed.asignaturas = parsed.asignaturas.map(a => ({
+        nombre_destino:  a.nombre_destino  || a.nombre_detectado || '',
+        codigo_destino:  a.codigo_destino  || a.codigo_detectado || '',
+        origenes_desc:   a.origenes_desc   || '',
+        decision:        a.decision        || 'duda',
+        motivo:          a.motivo          || '',
+      }));
     }
     if (!Array.isArray(parsed.asignaturas) || !parsed.asignaturas.length) {
-      parsed.asignaturas = [{ nombre_detectado:'', codigo_detectado: fnHints.codigoUpm||'', decision:'duda', motivo:'' }];
+      parsed.asignaturas = [{ nombre_destino:'', codigo_destino: fnHints.codigoUpm||'', origenes_desc:'', decision:'duda', motivo:'' }];
     }
 
     // Hints del nombre de fichero
     if (!parsed.solicitante && fnHints.apellidosHint) parsed.solicitante = fnHints.apellidosHint;
     // Si hay un código en el filename y solo una asignatura sin código, rellenar
-    if (fnHints.codigoUpm && parsed.asignaturas.length === 1 && !parsed.asignaturas[0].codigo_detectado) {
-      parsed.asignaturas[0].codigo_detectado = fnHints.codigoUpm;
+    if (fnHints.codigoUpm && parsed.asignaturas.length === 1 && !parsed.asignaturas[0].codigo_destino) {
+      parsed.asignaturas[0].codigo_destino = fnHints.codigoUpm;
     }
 
     procEl.classList.remove('on');
@@ -4321,47 +4330,54 @@ async function openInformeAsignModal(filename, parsed) {
     ].join('');
   };
 
-  // ── Build rows for each detected asignatura ───────────────────────────────
+  // ── Build rows for each detected DESTINO asignatura ─────────────────────
   const rowsHtml = asignaturas.map((det, ri) => {
-    // Try to auto-match asignatura by code or name
+    // Auto-match asignatura destino por código o nombre
     let autoIdx = -1;
     if (autoSol) {
-      if (det.codigo_detectado) {
+      if (det.codigo_destino) {
         autoIdx = (autoSol.asignaturas||[]).findIndex(a =>
-          String(a.codigo_upm||'').trim() === String(det.codigo_detectado).trim());
+          String(a.codigo_upm||'').trim() === String(det.codigo_destino).trim());
       }
-      if (autoIdx < 0 && det.nombre_detectado) {
-        const nd = norm(det.nombre_detectado);
-        autoIdx = (autoSol.asignaturas||[]).findIndex(a =>
-          norm(a.nombre_upm||'').includes(nd.substring(0,8)) || nd.includes(norm(a.nombre_upm||'').substring(0,8)));
+      if (autoIdx < 0 && det.nombre_destino) {
+        const nd = norm(det.nombre_destino);
+        autoIdx = (autoSol.asignaturas||[]).findIndex(a => {
+          const na = norm(a.nombre_upm||'');
+          return na.includes(nd.substring(0,10)) || nd.includes(na.substring(0,10));
+        });
       }
     }
-    const decColor = det.decision==='favorable' ? 'var(--green)' : det.decision==='desfavorable' ? 'var(--red)' : 'var(--amber)';
-    const decLabel = det.decision==='favorable' ? '✓ Favorable' : det.decision==='desfavorable' ? '✗ Desfavorable' : '⚠ En duda';
-    const motEsc = (det.motivo||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-    return `<tr id="inf-row-${ri}">
-      <td style="vertical-align:top;padding:6px 4px">
-        <div style="font-size:11px;font-weight:600;color:var(--tx2)">${(det.nombre_detectado||det.codigo_detectado||'¿?').replace(/&/g,'&amp;')}</div>
-        ${det.codigo_detectado?`<div style="font-size:10px;color:var(--tx3)">${det.codigo_detectado}</div>`:''}
-      </td>
-      <td style="vertical-align:top;padding:6px 4px;min-width:200px">
-        <select class="form-input" id="inf-asig-${ri}" style="font-size:11px;padding:3px 5px">
+    const dec       = det.decision || 'duda';
+    const decColor  = dec==='favorable' ? 'var(--green)' : dec==='desfavorable' ? 'var(--red)' : 'var(--amber)';
+    const decBg     = dec==='favorable' ? 'rgba(74,222,128,.06)' : dec==='desfavorable' ? 'rgba(248,113,113,.06)' : 'rgba(251,191,36,.06)';
+    const motEsc    = (det.motivo||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    const origEsc   = (det.origenes_desc||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    const nombreEsc = (det.nombre_destino||'').replace(/&/g,'&amp;');
+    return `<tr id="inf-row-${ri}" style="background:${decBg}">
+      <td style="vertical-align:top;padding:6px 6px;min-width:190px">
+        <select class="form-input" id="inf-asig-${ri}" style="font-size:11px;padding:3px 5px;margin-bottom:3px"
+                onchange="_syncInformeRowBg(${ri})">
           ${buildAsigOpts(autoSol, autoIdx)}
         </select>
+        ${nombreEsc?`<div style="font-size:10px;color:var(--tx3);margin-top:2px">Detectado: <em>${nombreEsc}</em>${det.codigo_destino?` · ${det.codigo_destino}`:''}</div>`:''}
       </td>
-      <td style="vertical-align:top;padding:6px 4px">
-        <select class="form-input" id="inf-dec-${ri}" style="font-size:11px;padding:3px 5px;color:${decColor}">
-          <option value="favorable" ${det.decision==='favorable'?'selected':''}>✓ Favorable</option>
-          <option value="desfavorable" ${det.decision==='desfavorable'?'selected':''}>✗ Desfavorable</option>
-          <option value="duda" ${det.decision==='duda'?'selected':''}>⚠ En duda</option>
+      <td style="vertical-align:top;padding:6px 6px;min-width:140px">
+        <div style="font-size:11px;color:var(--tx2);line-height:1.4">${origEsc||'<span style="color:var(--tx3);font-style:italic">—</span>'}</div>
+      </td>
+      <td style="vertical-align:top;padding:6px 6px;white-space:nowrap">
+        <select class="form-input" id="inf-dec-${ri}" style="font-size:11px;padding:3px 5px;color:${decColor}"
+                onchange="_syncInformeRowBg(${ri})">
+          <option value="favorable"    ${dec==='favorable'?'selected':''}>✓ Favorable</option>
+          <option value="desfavorable" ${dec==='desfavorable'?'selected':''}>✗ Desfavorable</option>
+          <option value="duda"         ${dec==='duda'?'selected':''}>⚠ Dudoso</option>
         </select>
       </td>
-      <td style="vertical-align:top;padding:6px 4px;min-width:180px">
-        <textarea class="form-input" id="inf-mot-${ri}" rows="2"
-                  style="font-size:11px;resize:vertical;min-width:160px">${motEsc}</textarea>
+      <td style="vertical-align:top;padding:6px 6px;min-width:200px">
+        <textarea class="form-input" id="inf-mot-${ri}" rows="3"
+                  style="font-size:11px;resize:vertical;width:100%">${motEsc}</textarea>
       </td>
       <td style="vertical-align:top;padding:6px 4px">
-        <button class="btn btn-danger btn-sm" style="padding:3px 7px" onclick="document.getElementById('inf-row-${ri}').remove()">✕</button>
+        <button class="btn btn-danger btn-sm" style="padding:3px 7px" onclick="this.closest('tr').remove()">✕</button>
       </td>
     </tr>`;
   }).join('');
@@ -4390,21 +4406,21 @@ async function openInformeAsignModal(filename, parsed) {
     ${autoInfo}
 
     <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--tx2);margin-bottom:8px">
-      Asignaturas detectadas — ${asignaturas.length} en el informe
+      Asignaturas UPM a reconocer — ${asignaturas.length} detectadas
     </div>
-    <div class="table-wrap" style="margin-bottom:10px">
+    <div class="table-wrap" style="margin-bottom:10px;max-height:360px;overflow-y:auto">
       <table style="font-size:12px" id="inf-asigs-table">
         <thead><tr>
-          <th>Detectado en informe</th>
-          <th>Asignatura en BD</th>
+          <th>Asignatura destino (UPM)</th>
+          <th>Asignaturas de origen</th>
           <th>Decisión</th>
-          <th>Motivación</th>
+          <th>Motivación del ponente</th>
           <th></th>
         </tr></thead>
         <tbody id="inf-rows">${rowsHtml}</tbody>
       </table>
     </div>
-    <button class="btn btn-secondary btn-sm" style="margin-bottom:14px" onclick="_addInformeRow()">+ Añadir fila manualmente</button>
+    <button class="btn btn-secondary btn-sm" style="margin-bottom:14px" onclick="_addInformeRow()">+ Añadir asignatura manualmente</button>
 
     <div style="display:flex;gap:8px;padding-top:12px;border-top:1px solid var(--border)">
       <button class="btn btn-primary" onclick="_confirmarInformeAsign('${encodeURIComponent(filename)}')">
@@ -4435,6 +4451,18 @@ function _updateInformeAsigSelects() {
 // Mantener compatibilidad con nombre antiguo
 function updateInformeAsigSelect() { _updateInformeAsigSelects(); }
 
+// Cambia el color de fondo de la fila según la decisión
+function _syncInformeRowBg(ri) {
+  const dec = document.getElementById(`inf-dec-${ri}`)?.value;
+  const row = document.getElementById(`inf-row-${ri}`);
+  const sel = document.getElementById(`inf-dec-${ri}`);
+  if (!row || !sel) return;
+  const bg    = dec==='favorable' ? 'rgba(74,222,128,.06)' : dec==='desfavorable' ? 'rgba(248,113,113,.06)' : 'rgba(251,191,36,.06)';
+  const color = dec==='favorable' ? 'var(--green)' : dec==='desfavorable' ? 'var(--red)' : 'var(--amber)';
+  row.style.background = bg;
+  sel.style.color = color;
+}
+
 function _addInformeRow() {
   const modal = document.getElementById('modal-letter');
   const sol   = (() => {
@@ -4444,28 +4472,33 @@ function _addInformeRow() {
   const ri = (modal._infRowCount || 0);
   modal._infRowCount = ri + 1;
   const opts = sol
-    ? ['<option value="">— Selecciona —</option>',
+    ? ['<option value="">— Selecciona asignatura —</option>',
        ...(sol.asignaturas||[]).map((a,i)=>`<option value="${i}">${a.codigo_upm||'?'} — ${a.nombre_upm||'?'} [${a.estado_asig||'?'}]</option>`)
       ].join('')
     : '<option value="">— Primero selecciona alumno —</option>';
   const row = document.createElement('tr');
   row.id = `inf-row-${ri}`;
+  row.style.background = 'rgba(251,191,36,.06)';
   row.innerHTML = `
-    <td style="vertical-align:top;padding:6px 4px">
-      <input class="form-input" id="inf-det-${ri}" placeholder="Nombre detectado" style="font-size:11px;padding:3px 5px;min-width:120px">
+    <td style="vertical-align:top;padding:6px 6px;min-width:190px">
+      <select class="form-input" id="inf-asig-${ri}" style="font-size:11px;padding:3px 5px"
+              onchange="_syncInformeRowBg(${ri})">${opts}</select>
     </td>
-    <td style="vertical-align:top;padding:6px 4px">
-      <select class="form-input" id="inf-asig-${ri}" style="font-size:11px;padding:3px 5px">${opts}</select>
+    <td style="vertical-align:top;padding:6px 6px">
+      <input class="form-input" id="inf-orig-${ri}" placeholder="Asig. de origen (opcional)"
+             style="font-size:11px;padding:3px 5px;min-width:120px">
     </td>
-    <td style="vertical-align:top;padding:6px 4px">
-      <select class="form-input" id="inf-dec-${ri}" style="font-size:11px;padding:3px 5px">
+    <td style="vertical-align:top;padding:6px 6px;white-space:nowrap">
+      <select class="form-input" id="inf-dec-${ri}" style="font-size:11px;padding:3px 5px;color:var(--amber)"
+              onchange="_syncInformeRowBg(${ri})">
         <option value="favorable">✓ Favorable</option>
         <option value="desfavorable">✗ Desfavorable</option>
-        <option value="duda" selected>⚠ En duda</option>
+        <option value="duda" selected>⚠ Dudoso</option>
       </select>
     </td>
-    <td style="vertical-align:top;padding:6px 4px">
-      <textarea class="form-input" id="inf-mot-${ri}" rows="2" style="font-size:11px;resize:vertical;min-width:160px"></textarea>
+    <td style="vertical-align:top;padding:6px 6px">
+      <textarea class="form-input" id="inf-mot-${ri}" rows="3"
+                style="font-size:11px;resize:vertical;width:100%"></textarea>
     </td>
     <td style="vertical-align:top;padding:6px 4px">
       <button class="btn btn-danger btn-sm" style="padding:3px 7px" onclick="this.closest('tr').remove()">✕</button>
