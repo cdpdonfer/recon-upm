@@ -255,6 +255,7 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
 <div id="modal-letter"       class="modal-overlay"></div>
 <div id="modal-acta-config"  class="modal-overlay"></div>
 <div id="modal-carta-config" class="modal-overlay"></div>
+<div id="modal-informe-ponente" class="modal-overlay"></div>
 
 <script>
 /* ============================================================
@@ -1608,6 +1609,7 @@ async function openSolicitudDetail(id) {
           <span style="font-size:12px">${a.nombre_upm||'—'}</span>
           ${notaBadge}
           ${a.ponente_pie?`<div style="font-size:10px;color:var(--tx3);margin-top:1px">${a.ponente_pie}${a.nombre_depto?` · ${a.nombre_depto}`:''}</div>`:''}
+          ${a.motivacion?`<div style="font-size:10px;color:var(--blue);margin-top:2px;font-style:italic;cursor:default" title="${String(a.motivacion).replace(/"/g,'&quot;')}">💬 ${String(a.motivacion).substring(0,70)}${a.motivacion.length>70?'…':''}</div>`:''}
         </td>
         <td>
           <select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px;background:${bg||'var(--surface)'}"
@@ -1645,6 +1647,10 @@ async function openSolicitudDetail(id) {
       <button class="btn btn-success btn-sm" onclick="exportarExcelSolicitud(${id})">
         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         Exportar Excel
+      </button>
+      <button class="btn btn-secondary btn-sm" onclick="showInformeDetalladoOpts(${id})">
+        <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+        Informe detallado
       </button>
       <button class="btn btn-danger btn-sm" onclick="confirmarBorrarSolicitud(${id})">🗑 Eliminar</button>
       ${s.clasificacion==='en_duda'?`<div class="alert-banner" style="flex:1;margin:0">
@@ -1703,9 +1709,12 @@ async function openSolicitudDetail(id) {
         <td style="font-size:11px;color:var(--tx2)">${pon.depto||'—'}</td>
         <td><span class="code" style="font-size:11px">${pon.email||'—'}</span></td>
         <td style="font-size:12px">${pon.asigs.map(a=>`<div>${a.codigo_upm} ${a.nombre_upm}</div>`).join('')}</td>
-        <td>
+        <td style="white-space:nowrap">
           <button class="btn btn-primary btn-sm" onclick="solicitarInformePonente(${id},'${encodeURIComponent(pon.email||pon.nombre)}')">
             ✉ Generar carta
+          </button>
+          <button class="btn btn-secondary btn-sm" style="margin-top:4px" onclick="procesarInformePonente(${id},'${encodeURIComponent(pon.email||pon.nombre)}')">
+            📥 Procesar informe
           </button>
         </td>
       </tr>`).join('');
@@ -1783,7 +1792,7 @@ function sortAsigTable(id, key) {
     return `<tr style="background:${bg}" id="asig-row-${id}-${i}">
       <td style="color:var(--tx3);white-space:nowrap">${expandBtn}${i+1}</td>
       <td><span class="code" style="font-size:11px">${a.codigo_upm||'—'}</span></td>
-      <td style="min-width:180px"><span style="font-size:12px">${a.nombre_upm||'—'}</span>${notaBadge}${a.ponente_pie?`<div style="font-size:10px;color:var(--tx3)">${a.ponente_pie}${a.nombre_depto?' · '+a.nombre_depto:''}</div>`:''}</td>
+      <td style="min-width:180px"><span style="font-size:12px">${a.nombre_upm||'—'}</span>${notaBadge}${a.ponente_pie?`<div style="font-size:10px;color:var(--tx3)">${a.ponente_pie}${a.nombre_depto?' · '+a.nombre_depto:''}</div>`:''}${a.motivacion?`<div style="font-size:10px;color:var(--blue);font-style:italic;cursor:default" title="${String(a.motivacion).replace(/"/g,'&quot;')}">💬 ${String(a.motivacion).substring(0,70)}${a.motivacion.length>70?'…':''}</div>`:''}</td>
       <td><select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px;background:${bg||'var(--surface)'}" onchange="const _c=({'automatico':'rgba(74,222,128,.07)','favorable':'rgba(74,222,128,.07)','desfavorable':'rgba(248,113,113,.08)','en_duda':'rgba(251,191,36,.08)','manual':'rgba(56,189,248,.07)'}[this.value]||'');this.closest('tr').style.background=_c;this.style.background=_c||'var(--surface)'">${estadoOpts.replace(`value="${est}"`,`value="${est}" selected`)}</select></td>
       <td><input class="form-input" data-asig="${i}" data-field="resolucion" value="${String(a.resolucion||'').replace(/"/g,'&quot;')}" style="font-size:11px;padding:3px 6px;min-width:90px"></td>
       <td style="font-size:11px;color:var(--tx2)">${a.creditos_upm||'—'}</td>
@@ -1934,6 +1943,312 @@ async function _solicitarInformePonente(solId, ponKeyEnc, cartaOpts = {}) {
   );
   await updateSolicitud(solId, { asignaturas: newAsig });
   openSolicitudDetail(solId);
+}
+
+// ── PROCESAR INFORME DE PONENTE ──────────────────────────────────────────────
+// Estado del contexto del informe
+let _informeCtx = null;
+
+async function procesarInformePonente(solId, ponKeyEnc) {
+  const s = await dbGet('solicitudes', solId);
+  if (!s) return;
+  const ponKey = decodeURIComponent(ponKeyEnc);
+
+  // Solo asignaturas asignadas a este ponente (sin filtro de estado: podemos re-procesar)
+  const asigs = (s.asignaturas||[]).filter(a =>
+    a.email_ponente === ponKey || a.ponente_pie === ponKey
+  );
+  if (!asigs.length) return alert('No hay asignaturas asignadas a este ponente en esta solicitud.');
+
+  _informeCtx = { solId, ponKey, asigs };
+  _showInformeUploadModal(s, ponKey, asigs);
+}
+
+function _badgeClass(estado) {
+  const m = { automatico:'b-green', favorable:'b-green', desfavorable:'b-red',
+              pendiente:'b-amber', en_duda:'b-red', manual:'b-blue', comision:'b-blue' };
+  return m[estado] || 'b-amber';
+}
+
+function _showInformeUploadModal(s, ponKey, asigs) {
+  const alumName = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim() || '—';
+  const asigRows = asigs.map(a => `
+    <tr>
+      <td><span class="code" style="font-size:11px">${a.codigo_upm||'—'}</span></td>
+      <td style="font-size:12px">${a.nombre_upm||'—'}</td>
+      <td><span class="badge ${_badgeClass(a.estado_asig)}">${a.estado_asig||'pendiente'}</span></td>
+      <td style="font-size:11px;color:var(--tx3);font-style:italic">${a.motivacion ? '💬 Tiene motivación' : ''}</td>
+    </tr>`).join('');
+
+  const modal = document.getElementById('modal-informe-ponente');
+  modal.innerHTML = `<div class="modal" style="max-width:620px">
+    <div class="modal-head">
+      <h2>📥 Procesar Informe</h2>
+      <button class="modal-close" onclick="document.getElementById('modal-informe-ponente').classList.remove('on')">✕</button>
+    </div>
+    <div style="display:flex;gap:12px;align-items:baseline;margin-bottom:12px">
+      <div style="font-size:13px;color:var(--tx2)">Ponente: <strong>${ponKey}</strong></div>
+      <div style="font-size:12px;color:var(--tx3)">Alumno/a: ${alumName}</div>
+    </div>
+
+    <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--r);margin-bottom:14px;overflow:hidden">
+      <div style="padding:8px 12px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--tx3);border-bottom:1px solid var(--border)">
+        Asignaturas elegibles (${asigs.length})
+      </div>
+      <div class="table-wrap" style="max-height:160px;overflow-y:auto"><table style="font-size:12px">
+        <thead><tr><th>Código</th><th>Asignatura</th><th>Estado</th><th>Motivación</th></tr></thead>
+        <tbody>${asigRows}</tbody>
+      </table></div>
+    </div>
+
+    <div class="dz" id="informe-dz"
+         onclick="document.getElementById('informe-file-inp').click()"
+         ondragover="event.preventDefault();this.classList.add('over')"
+         ondragleave="this.classList.remove('over')"
+         ondrop="event.preventDefault();this.classList.remove('over');_handleInformeFileDrop(event.dataTransfer.files[0])">
+      <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+      <p><strong>Arrastra el informe aquí</strong> o haz clic para seleccionar</p>
+      <p style="font-size:11px;color:var(--tx3)">PDF · Word (.docx) · Texto (.txt) · Correo (.eml)</p>
+      <input type="file" id="informe-file-inp" accept=".pdf,.docx,.txt,.eml,.msg"
+             onchange="_handleInformeFileDrop(this.files[0])" style="display:none">
+    </div>
+    <div id="informe-file-status" style="margin-top:8px"></div>
+
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+      <button class="btn btn-secondary" onclick="document.getElementById('modal-informe-ponente').classList.remove('on')">Cancelar</button>
+      <button class="btn btn-primary" id="btn-analizar-informe" onclick="_analizarInformePonente()" disabled>
+        🔍 Analizar con IA
+      </button>
+    </div>
+  </div>`;
+  modal.classList.add('on');
+  window._informeFile = null;
+}
+
+function _handleInformeFileDrop(file) {
+  if (!file) return;
+  window._informeFile = file;
+  const ext = (file.name.split('.').pop()||'').toLowerCase();
+  const icon = ext === 'pdf' ? '📄' : (ext === 'docx' || ext === 'doc') ? '📝' : '📃';
+  document.getElementById('informe-file-status').innerHTML = `
+    <div class="file-ok">
+      <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+      ${icon} ${file.name} (${(file.size/1024).toFixed(0)} KB)
+    </div>`;
+  const btn = document.getElementById('btn-analizar-informe');
+  if (btn) btn.disabled = false;
+}
+
+async function _readInformeFile(file) {
+  const ext = (file.name.split('.').pop()||'').toLowerCase();
+  const content = [];
+
+  if (ext === 'pdf') {
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    let text = '';
+    const pages = [];
+    const maxPgs = Math.min(pdf.numPages, 8);
+    for (let i = 1; i <= maxPgs; i++) {
+      const page = await pdf.getPage(i);
+      const tc = await page.getTextContent();
+      text += tc.items.map(it => it.str).join(' ') + '\n';
+      const vp = page.getViewport({ scale: 1.5 });
+      const cv = document.createElement('canvas');
+      cv.width = vp.width; cv.height = vp.height;
+      await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+      pages.push(cv.toDataURL('image/jpeg', 0.72).split(',')[1]);
+    }
+    const hasText = text.trim().length > 80;
+    if (hasText && pages.length === 0) {
+      content.push({ type: 'text', text: `TEXTO DEL INFORME (PDF):\n${text.substring(0, 7000)}` });
+    } else {
+      pages.forEach((b64, i) => {
+        content.push({ type: 'text', text: `=== Página ${i+1} ===` });
+        content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64 } });
+      });
+      if (hasText) content.push({ type: 'text', text: `\nTEXTO EXTRAÍDO:\n${text.substring(0, 3000)}` });
+    }
+
+  } else if (ext === 'docx' || ext === 'doc') {
+    // Cargar JSZip dinámicamente y extraer texto de document.xml
+    if (!window.JSZip) {
+      await new Promise((res, rej) => {
+        const sc = document.createElement('script');
+        sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+        sc.onload = res;
+        sc.onerror = () => rej(new Error('No se pudo cargar JSZip. Convierte el documento a PDF e inténtalo de nuevo.'));
+        document.head.appendChild(sc);
+      });
+    }
+    const zip = await window.JSZip.loadAsync(file);
+    const xmlFile = zip.file('word/document.xml');
+    if (!xmlFile) throw new Error('Formato DOCX no válido o archivo dañado.');
+    const xml = await xmlFile.async('text');
+    const text = xml
+      .replace(/<w:br[^/]*/gi, '\n')
+      .replace(/<w:p[ >]/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&apos;/g, "'").replace(/&quot;/g, '"')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+      .substring(0, 8000);
+    content.push({ type: 'text', text: `TEXTO DEL INFORME (Word):\n${text}` });
+
+  } else {
+    // TXT, EML, MSG — leer como texto
+    const text = await file.text();
+    content.push({ type: 'text', text: `TEXTO DEL INFORME:\n${text.substring(0, 8000)}` });
+  }
+
+  return content;
+}
+
+async function _analizarInformePonente() {
+  const file = window._informeFile;
+  if (!file) return alert('Selecciona un archivo primero.');
+  const btn = document.getElementById('btn-analizar-informe');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span style="opacity:.7">⏳ Analizando…</span>'; }
+
+  try {
+    const { solId, ponKey, asigs } = _informeCtx;
+    const fileContent = await _readInformeFile(file);
+
+    const asigList = asigs.map(a => `  - ${a.codigo_upm}: "${a.nombre_upm}"`).join('\n');
+
+    const prompt = `Eres un gestor académico de la UPM. Analiza el siguiente informe de un profesor ponente sobre solicitudes de reconocimiento de estudios.
+
+PONENTE ESPERADO: ${ponKey}
+
+ASIGNATURAS ELEGIBLES (solo puedes emitir resultado para estas asignaturas exactas, no para ninguna otra):
+${asigList}
+
+INSTRUCCIONES:
+1. Identifica quién firma el informe (firmante_detectado).
+2. Para cada asignatura de la lista mencionada en el informe, extrae:
+   - codigo_upm: el código exacto de la lista de elegibles
+   - resultado: "favorable" si el ponente apoya el reconocimiento, "desfavorable" si no lo apoya
+   - motivacion: el texto literal o resumen fiel de la argumentación del ponente para esa asignatura
+3. Si una asignatura elegible NO aparece en el informe, NO la incluyas en resultados.
+4. Si el informe tiene una misma motivación para varias asignaturas, repite el texto en cada una.
+5. Nunca inventes asignaturas que no estén en la lista de elegibles.
+
+Responde ÚNICAMENTE con JSON válido, sin markdown ni texto adicional:
+{"firmante_detectado":"","resultados":[{"codigo_upm":"","resultado":"favorable","motivacion":""}]}`;
+
+    const response = await callClaude(
+      [...fileContent, { type: 'text', text: prompt }],
+      { model: 'claude-opus-4-5', maxTokens: 4000 }
+    );
+
+    // Extraer JSON de la respuesta
+    const jsonMatch = response.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) throw new Error('La IA no devolvió un JSON válido. Respuesta: ' + response.substring(0, 200));
+    const result = JSON.parse(jsonMatch[0]);
+
+    document.getElementById('modal-informe-ponente').classList.remove('on');
+    _showInformeConfirmacion(solId, ponKey, asigs, result);
+
+  } catch(err) {
+    alert('Error analizando el informe: ' + (err.message || String(err)));
+    console.error(err);
+    if (btn) { btn.disabled = false; btn.textContent = '🔍 Analizar con IA'; }
+  }
+}
+
+function _showInformeConfirmacion(solId, ponKey, asigs, result) {
+  const resultMap = {};
+  (result.resultados || []).forEach(r => { resultMap[r.codigo_upm] = r; });
+
+  const rows = asigs.map((a, i) => {
+    const ri  = resultMap[a.codigo_upm] || {};
+    const res = ri.resultado || 'sin_cambio';
+    const mot = (ri.motivacion || a.motivacion || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    const bg  = res === 'favorable' ? 'rgba(74,222,128,.06)' : res === 'desfavorable' ? 'rgba(248,113,113,.06)' : '';
+    return `<tr style="background:${bg}">
+      <td style="font-size:11px"><span class="code">${a.codigo_upm}</span></td>
+      <td style="font-size:12px">${a.nombre_upm}</td>
+      <td>
+        <select class="form-input" id="iconf-estado-${i}" style="font-size:11px;padding:3px 6px"
+                onchange="this.closest('tr').style.background=({'favorable':'rgba(74,222,128,.06)','desfavorable':'rgba(248,113,113,.06)'}[this.value]||'')">
+          <option value="sin_cambio" ${res==='sin_cambio'?'selected':''}>Sin cambio (${a.estado_asig||'pendiente'})</option>
+          <option value="favorable"    ${res==='favorable'?'selected':''}>✓ Favorable</option>
+          <option value="desfavorable" ${res==='desfavorable'?'selected':''}>✗ Desfavorable</option>
+        </select>
+      </td>
+      <td><textarea class="form-input" id="iconf-mot-${i}" rows="2"
+            style="font-size:11px;resize:vertical;min-width:180px">${mot}</textarea></td>
+    </tr>`;
+  }).join('');
+
+  const modal = document.getElementById('modal-informe-ponente');
+  modal.innerHTML = `<div class="modal" style="max-width:860px">
+    <div class="modal-head">
+      <h2>✅ Confirmar resultados del informe</h2>
+      <button class="modal-close" onclick="document.getElementById('modal-informe-ponente').classList.remove('on')">✕</button>
+    </div>
+    <div style="display:flex;gap:16px;align-items:baseline;margin-bottom:10px">
+      <div style="font-size:13px;color:var(--tx2)">Ponente: <strong>${ponKey}</strong></div>
+      ${result.firmante_detectado ? `<div style="font-size:12px;color:var(--tx3)">Firmante detectado: <em>${result.firmante_detectado}</em></div>` : ''}
+    </div>
+    <p style="font-size:12px;color:var(--tx3);margin-bottom:12px">
+      Revisa y edita los resultados antes de guardar. Las filas con "Sin cambio" no modifican el estado de la asignatura, pero se guarda la motivación si la introduces.
+    </p>
+    <div class="table-wrap" style="margin-bottom:14px">
+      <table style="font-size:12px">
+        <thead><tr><th>Código</th><th>Asignatura</th><th style="min-width:160px">Resultado</th><th style="min-width:240px">Motivación</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;padding-top:14px;border-top:1px solid var(--border)">
+      <button class="btn btn-secondary" onclick="procesarInformePonente(${solId},'${encodeURIComponent(ponKey)}')">← Repetir análisis</button>
+      <button class="btn btn-secondary" onclick="document.getElementById('modal-informe-ponente').classList.remove('on')">Cancelar</button>
+      <button class="btn btn-primary" onclick="_aplicarResultadosInforme(${solId})">💾 Aplicar y guardar</button>
+    </div>
+  </div>`;
+  modal.classList.add('on');
+  window._informeConfCtx = { solId, asigs };
+}
+
+async function _aplicarResultadosInforme(solId) {
+  const { asigs } = window._informeConfCtx || {};
+  if (!asigs) return;
+  const s = await dbGet('solicitudes', solId);
+  if (!s) return;
+
+  const now = new Date().toISOString();
+  // Recoge cambios del modal
+  const cambios = asigs.map((a, i) => ({
+    codigo_upm: a.codigo_upm,
+    estado:     document.getElementById(`iconf-estado-${i}`)?.value || 'sin_cambio',
+    motivacion: (document.getElementById(`iconf-mot-${i}`)?.value || '').trim(),
+  }));
+
+  const newAsig = (s.asignaturas||[]).map(a => {
+    const c = cambios.find(x => x.codigo_upm === a.codigo_upm);
+    if (!c) return a;
+    return {
+      ...a,
+      ...(c.estado !== 'sin_cambio' ? { estado_asig: c.estado } : {}),
+      motivacion: c.motivacion || a.motivacion || '',
+      informe_recibido_ts: now,
+    };
+  });
+
+  const newClasif = autoClassify(newAsig);
+  await updateSolicitud(solId, { asignaturas: newAsig, clasificacion: newClasif, estado: newClasif });
+
+  const nCambios = cambios.filter(c => c.estado !== 'sin_cambio').length;
+  document.getElementById('modal-informe-ponente').classList.remove('on');
+  openSolicitudDetail(solId);
+  // Pequeño toast de confirmación
+  setTimeout(() => {
+    const toast = document.createElement('div');
+    toast.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:9999;background:var(--green);color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,.3)';
+    toast.textContent = `✓ Informe guardado · ${nCambios} estado(s) actualizado(s)`;
+    document.body.appendChild(toast);
+    setTimeout(() => toast.remove(), 3200);
+  }, 300);
 }
 
 async function confirmarBorrarSolicitud(id) {
@@ -2282,7 +2597,18 @@ async function showActaConfigModal(convId) {
         <input id="acf_p5t" class="form-input" value="${q(v.p5_tit)}" style="font-weight:600">
       </div>
     </div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:20px;padding-top:14px;border-top:1px solid var(--border)">
+    <div style="padding:12px 0;margin-top:16px;border-top:1px solid var(--border)">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--tx2);margin-bottom:10px">Motivaciones de informe</div>
+      <div style="display:flex;gap:20px;flex-wrap:wrap">
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+          <input type="checkbox" id="acf_motfav" checked> Incluir motivaciones <span class="badge b-green" style="font-size:10px">favorables</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+          <input type="checkbox" id="acf_motdesf" checked> Incluir motivaciones <span class="badge b-red" style="font-size:10px">desfavorables</span>
+        </label>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
       <button class="btn btn-secondary" onclick="document.getElementById('modal-acta-config').classList.remove('on')">Cancelar</button>
       <button class="btn btn-primary" onclick="confirmActaGenerate(${convId})">📄 Generar Acta</button>
     </div>
@@ -2302,6 +2628,8 @@ async function confirmActaGenerate(convId) {
     p3_tit: g('acf_p3t').trim(),
     p4_tit: g('acf_p4t').trim(), p4_txt: g('acf_p4x').trim(),
     p5_tit: g('acf_p5t').trim(),
+    mot_fav:  document.getElementById('acf_motfav')?.checked  !== false,
+    mot_desf: document.getElementById('acf_motdesf')?.checked !== false,
   };
   document.getElementById('modal-acta-config').classList.remove('on');
   const [conv, allSols] = await Promise.all([getConvocatoria(convId), getAllSolicitudes()]);
@@ -2497,7 +2825,10 @@ async function generateActa(conv, solicitudes, overrides = {}) {
       children: [r(text, { sz: 20 })] })],
   });
 
-  const makeActaTable = (lista, label, labelColor) => {
+  const showMotFav  = overrides.mot_fav  !== false;
+  const showMotDesf = overrides.mot_desf !== false;
+
+  const makeActaTable = (lista, label, labelColor, tipoMot) => {
     if (!lista.length) return;
     children.push(new Paragraph({
       spacing: { before: 100, after: 70, line: 276 },
@@ -2509,21 +2840,54 @@ async function generateActa(conv, solicitudes, overrides = {}) {
       rows: [
         new TableRow({ children: [hCellA('Cód. UPM',1000), hCellA('Asignatura UPM',2800), hCellA('Asignatura(s) de origen',3200), hCellA('Ponente',2000)] }),
         ...lista.map((a, idx) => {
-          const alt = idx % 2 === 1;
-          const origTxt = (() => {
-            const origs = (a.origen || []).filter(o => o.nombre_orig);
-            return origs.length ? origs.map((o,k)=>`${k+1}) ${o.codigo_orig?o.codigo_orig+' ':''}${o.nombre_orig}`).join('\n') : '—';
-          })();
-          const ponente = titleCaseName(a.ponente_pie || a.nombre_pila || a.email_ponente || '') || '—';
+          const alt     = idx % 2 === 1;
+          const origs   = (a.origen || []).filter(o => o.nombre_orig);
+          const origLines = origs.length
+            ? origs.map((o,k)=>`${k+1}) ${o.codigo_orig?o.codigo_orig+' ':''}${titleCaseName(o.nombre_orig||'')}`)
+            : ['—'];
+          const ponente   = titleCaseName(a.ponente_pie || a.nombre_pila || a.email_ponente || '') || '—';
+          const nombreUpm = titleCaseName(a.nombre_upm || '') || '—';
+          // Celda con múltiples párrafos para origen
+          const origCell = new TableCell({
+            borders: bLightAll, width: { size: 3200, type: WidthType.DXA },
+            shading: alt ? { fill: C_ALT, type: ShadingType.CLEAR } : undefined,
+            margins: { top: 55, bottom: 55, left: 90, right: 90 },
+            children: origLines.map((line, li) => new Paragraph({
+              alignment: AlignmentType.LEFT,
+              spacing: { after: li < origLines.length - 1 ? 40 : 0 },
+              children: [r(line, { sz: 20 })],
+            })),
+          });
           return new TableRow({ children: [
-            dCellA(a.codigo_upm||'', 1000, true, alt),
-            dCellA(a.nombre_upm||'', 2800, false, alt),
-            dCellA(origTxt, 3200, false, alt),
-            dCellA(ponente, 2000, false, alt),
+            dCellA(a.codigo_upm||'', 1000, true,  alt),
+            dCellA(nombreUpm,        2800, false, alt),
+            origCell,
+            dCellA(ponente,          2000, false, alt),
           ]});
         }),
       ],
     }));
+    // Motivaciones (si se han pedido y existen)
+    const showMot = (tipoMot === 'fav' && showMotFav) || (tipoMot === 'desf' && showMotDesf);
+    if (showMot) {
+      const conMot = lista.filter(a => a.motivacion && String(a.motivacion).trim());
+      if (conMot.length) {
+        children.push(new Paragraph({
+          spacing: { before: 80, after: 30, line: 276 },
+          children: [r('Motivaciones:', { italic: true, sz: 20, color: '555555' })],
+        }));
+        conMot.forEach(a => {
+          children.push(new Paragraph({
+            spacing: { before: 30, after: 60, line: 276 },
+            indent: { left: 360 },
+            children: [
+              r(`${a.codigo_upm} ${a.nombre_upm}: `, { bold: true, sz: 20, color: '333333' }),
+              r(String(a.motivacion).trim(), { italic: true, sz: 20, color: '333333' }),
+            ],
+          }));
+        });
+      }
+    }
     children.push(blank(140));
   };
 
@@ -2643,9 +3007,9 @@ async function generateActa(conv, solicitudes, overrides = {}) {
         const aDesf = asigs.filter(a => a.estado_asig === 'desfavorable');
         const aPend = asigs.filter(a => ['pendiente','en_duda','correo_enviado'].includes(a.estado_asig));
         const aAuto = asigs.filter(a => a.estado_asig === 'automatico');
-        makeActaTable([...aFav, ...aAuto], '✓  Informe favorable:', C_GREEN);
-        makeActaTable(aDesf,               '✗  Informe desfavorable:', C_RED);
-        makeActaTable(aPend,               '◌  Pendiente de informe:', C_AMB);
+        makeActaTable([...aFav, ...aAuto], '✓  Informe favorable:',    C_GREEN, 'fav');
+        makeActaTable(aDesf,               '✗  Informe desfavorable:', C_RED,   'desf');
+        makeActaTable(aPend,               '◌  Pendiente de informe:', C_AMB,   null);
       }
       children.push(blank(160));
     }
@@ -2793,6 +3157,9 @@ async function generateRelacion(conv, solicitudes) {
       const makeTable = (lista, label) => {
         if (!lista.length) return;
         children.push(p([r(label, { bold: true })], { after: 60 }));
+        const { bAll: bA } = _docxHelpers();
+        const bLine2 = { style: BorderStyle.SINGLE, size: 4, color: '000000' };
+        const bAll2  = { top: bLine2, bottom: bLine2, left: bLine2, right: bLine2 };
         const rows = [
           new TableRow({ children: [
             hCell('Cód. UPM', 1200),
@@ -2800,14 +3167,24 @@ async function generateRelacion(conv, solicitudes) {
             hCell('Asignatura(s) de origen', 4400),
           ]}),
           ...lista.map(a => {
-            const origs = (a.origen || []).filter(o => o.nombre_orig);
-            const origTxt = origs.length
-              ? origs.map((o, k) => `${k+1}) ${o.codigo_orig ? o.codigo_orig+' ' : ''}${o.nombre_orig}`).join('\n')
-              : '—';
+            const origs     = (a.origen || []).filter(o => o.nombre_orig);
+            const origLines = origs.length
+              ? origs.map((o, k) => `${k+1}) ${o.codigo_orig ? o.codigo_orig+' ' : ''}${titleCaseName(o.nombre_orig||'')}`)
+              : ['—'];
+            const nombreUpm = titleCaseName(a.nombre_upm || '') || '—';
+            const origCell  = new TableCell({
+              borders: bAll2, width: { size: 4400, type: WidthType.DXA },
+              margins: { top: 40, bottom: 40, left: 80, right: 80 },
+              children: origLines.map((line, li) => new Paragraph({
+                alignment: AlignmentType.LEFT,
+                spacing: { after: li < origLines.length - 1 ? 40 : 0 },
+                children: [r(line, { sz: 20 })],
+              })),
+            });
             return new TableRow({ children: [
               dCell(a.codigo_upm || '', 1200, true),
-              dCell(a.nombre_upm || '', 3400),
-              dCell(origTxt, 4400),
+              dCell(nombreUpm, 3400),
+              origCell,
             ]});
           }),
         ];
@@ -2894,6 +3271,266 @@ async function generateRelacion(conv, solicitudes) {
 
   await _packerSave(document, `Relacion_${conv.numero_sesion||conv.numero_acta||conv.nombre}_${(conv.fecha||'').slice(0,10)}.docx`);
 }
+
+// ── GENERAR INFORME DETALLADO POR ALUMNO ────────────────────────────────────
+function showInformeDetalladoOpts(solId) {
+  const modal = document.getElementById('modal-informe-ponente');
+  modal.innerHTML = `<div class="modal" style="max-width:440px">
+    <div class="modal-head">
+      <h2>📋 Informe detallado — opciones</h2>
+      <button class="modal-close" onclick="document.getElementById('modal-informe-ponente').classList.remove('on')">✕</button>
+    </div>
+    <div style="margin-bottom:16px">
+      <label class="form-label">Incluir motivaciones de ponentes</label>
+      <select class="form-input" id="idet-mot-opt" style="max-width:260px">
+        <option value="todas">Todas (favorables + desfavorables)</option>
+        <option value="favorables">Solo favorables</option>
+        <option value="desfavorables">Solo desfavorables</option>
+        <option value="ninguna">Ninguna</option>
+      </select>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;padding-top:12px;border-top:1px solid var(--border)">
+      <button class="btn btn-secondary" onclick="document.getElementById('modal-informe-ponente').classList.remove('on')">Cancelar</button>
+      <button class="btn btn-primary" onclick="document.getElementById('modal-informe-ponente').classList.remove('on');generateInformeDetalladoAlumno(${solId},document.getElementById('idet-mot-opt')?.value||'todas')">
+        📄 Generar .docx
+      </button>
+    </div>
+  </div>`;
+  modal.classList.add('on');
+}
+
+async function generateInformeDetalladoAlumno(solId, motivOpt = 'todas') {
+  const s = await dbGet('solicitudes', solId);
+  if (!s) return alert('Solicitud no encontrada.');
+
+  const { Document, Paragraph, TextRun, Table, TableRow, TableCell,
+          AlignmentType, WidthType, BorderStyle, ShadingType, Footer, PageNumber } = docx;
+  const { r, p, blank, logoPara, bAll, bAllNone, shadeBlue } = _docxHelpers();
+
+  const d = s.personalData || {};
+  const apellidos = (d.apellidos || '').toUpperCase();
+  const nombre    = titleCaseName(d.nombre || '');
+  const fullName  = `${apellidos}${apellidos && nombre ? ', ' : ''}${nombre}`.trim() || '—';
+
+  const C_DARK  = '1F3864';
+  const C_MID   = '2E74B5';
+  const C_LIGHT = 'D6E4F0';
+  const C_GREEN = '1F6B3E';
+  const C_RED   = 'C00000';
+  const C_AMB   = '8A5A00';
+
+  const bLight    = { style: BorderStyle.SINGLE, size: 4, color: 'A0B4C8' };
+  const bLightAll = { top: bLight, bottom: bLight, left: bLight, right: bLight };
+
+  const hCellD = (text, w) => new TableCell({
+    borders: bLightAll, width: { size: w, type: WidthType.DXA },
+    shading: { fill: C_DARK, type: ShadingType.CLEAR },
+    margins: { top: 60, bottom: 60, left: 80, right: 80 },
+    children: [new Paragraph({ alignment: AlignmentType.CENTER,
+      children: [r(text, { bold: true, sz: 20, color: 'FFFFFF' })] })],
+  });
+  const dCellD = (text, w, center = false) => new TableCell({
+    borders: bLightAll, width: { size: w, type: WidthType.DXA },
+    margins: { top: 50, bottom: 50, left: 80, right: 80 },
+    children: [new Paragraph({ alignment: center ? AlignmentType.CENTER : AlignmentType.LEFT,
+      children: [r(text || '—', { sz: 20 })] })],
+  });
+
+  const children = [];
+
+  // Cabecera
+  children.push(logoPara);
+  children.push(new Paragraph({
+    spacing: { after: 120 },
+    border: { bottom: { style: BorderStyle.SINGLE, size: 10, color: C_DARK, space: 6 } },
+    children: [],
+  }));
+  children.push(p([r('INFORME DETALLADO DE RECONOCIMIENTO DE ESTUDIOS', { bold: true, sz: 26, color: C_DARK })], { center: true, after: 60 }));
+  children.push(p([r('SUBCOMISIÓN DE RECONOCIMIENTO DE ESTUDIOS — ETSII UPM', { sz: 20, color: C_MID })], { center: true, after: 200 }));
+
+  // Datos del alumno
+  children.push(new Paragraph({
+    spacing: { before: 80, after: 80 },
+    shading: { fill: C_LIGHT, type: ShadingType.CLEAR },
+    children: [r(fullName, { bold: true, sz: 26, color: C_DARK })],
+  }));
+  children.push(p([
+    r('DNI / NIE / Pasaporte: ', { bold: true, sz: 22 }),
+    r(d.pasaporte_nie_dni || '—', { sz: 22 }),
+    r('    Fecha de solicitud: ', { bold: true, sz: 22 }),
+    r(d.fecha_solicitud || '—', { sz: 22 }),
+  ], { after: 40 }));
+  children.push(p([
+    r('Universidad de origen: ', { bold: true, sz: 22 }),
+    r(d.universidad_origen || '—', { sz: 22 }),
+    ...(d.pais_origen ? [r(` (${d.pais_origen})`, { sz: 22, color: '666666' })] : []),
+  ], { after: 40 }));
+  children.push(p([
+    r('Titulación de origen: ', { bold: true, sz: 22 }),
+    r(d.titulacion_origen || '—', { italic: true, sz: 22 }),
+  ], { after: 40 }));
+  children.push(p([
+    r('Titulación de destino UPM: ', { bold: true, sz: 22 }),
+    r(d.titulacion_destino || '—', { italic: true, sz: 22 }),
+  ], { after: 160 }));
+
+  // ── Ordenar asignaturas: favorable/auto → desfavorable → resto ───────────
+  const asigsSorted = [...(s.asignaturas || [])].sort((a, b) => {
+    const order = e => ['favorable','automatico'].includes(e) ? 0 : e === 'desfavorable' ? 1 : 2;
+    return order(a.estado_asig) - order(b.estado_asig);
+  });
+
+  const estadoLabel = { favorable: 'Favorable', desfavorable: 'Desfavorable', automatico: 'Automático',
+                        pendiente: 'Pendiente', en_duda: 'En revisión', manual: 'Manual', comision: 'Comisión' };
+  const estadoColor = { favorable: C_GREEN, desfavorable: C_RED, automatico: C_GREEN,
+                        pendiente: C_AMB, en_duda: C_RED, manual: C_MID, comision: C_MID };
+
+  if (asigsSorted.length) {
+    children.push(new Paragraph({
+      spacing: { before: 80, after: 80 },
+      shading: { fill: C_DARK, type: ShadingType.CLEAR },
+      children: [r('ASIGNATURAS SOLICITADAS', { bold: true, sz: 22, color: 'FFFFFF' })],
+    }));
+
+    const headerRow = new TableRow({ children: [
+      hCellD('Cód.',  800),
+      hCellD('Asignatura UPM', 2600),
+      hCellD('Cr.',   500),
+      hCellD('Estado',1300),
+      hCellD('Ponente',1700),
+      hCellD('Asignaturas de origen', 3200),
+    ]});
+
+    // Celda multi-línea: cada línea en su propio Paragraph
+    const mkMultiCell = (lines, w, col, center = false, shade) => new TableCell({
+      borders: bLightAll, width: { size: w, type: WidthType.DXA },
+      shading: shade,
+      margins: { top: 50, bottom: 50, left: 80, right: 80 },
+      children: (Array.isArray(lines) ? lines : [String(lines||'—')]).map((line, li) =>
+        new Paragraph({
+          alignment: center ? AlignmentType.CENTER : AlignmentType.LEFT,
+          spacing: { after: li < (Array.isArray(lines)?lines.length:1) - 1 ? 50 : 0 },
+          children: [r(line || '—', { sz: 19, color: col || '000000' })],
+        })
+      ),
+    });
+
+    const dataRows = asigsSorted.map((a, idx) => {
+      const alt      = idx % 2 === 1;
+      const shade    = alt ? { fill: 'EEF4FB', type: ShadingType.CLEAR } : undefined;
+      const estTxt   = estadoLabel[a.estado_asig] || (a.estado_asig || 'Pendiente');
+      const estColor = estadoColor[a.estado_asig] || C_AMB;
+      const nombreUpm = titleCaseName(a.nombre_upm || '') || '—';
+      const ponente   = titleCaseName(a.ponente_pie || a.nombre_pila || a.email_ponente || '') || '—';
+      const origs     = (a.origen || []).filter(o => o.nombre_orig);
+      const origLines = origs.length
+        ? origs.map((o, k) => `${k+1}) ${o.codigo_orig ? o.codigo_orig+' ' : ''}${titleCaseName(o.nombre_orig)}${o.nota?' · '+o.nota:''}${o.creditos?' ('+o.creditos+' cr)':''}`)
+        : ['—'];
+      return new TableRow({ children: [
+        mkMultiCell([a.codigo_upm||'—'], 800,  null,     true, shade),
+        mkMultiCell([nombreUpm],         2600, null,     false, shade),
+        mkMultiCell([String(a.creditos_upm||'—')], 500, null, true, shade),
+        mkMultiCell([estTxt],            1300, estColor, true, shade),
+        mkMultiCell([ponente],           1700, null,     false, shade),
+        mkMultiCell(origLines,           3200, null,     false, shade),
+      ]});
+    });
+
+    children.push(new Table({
+      width: { size: 10100, type: WidthType.DXA },
+      columnWidths: [800, 2600, 500, 1300, 1700, 3200],
+      rows: [headerRow, ...dataRows],
+    }));
+    children.push(blank(200));
+
+    // ── Motivaciones (según opción elegida) ───────────────────────────────
+    const incFav  = motivOpt === 'todas' || motivOpt === 'favorables';
+    const incDesf = motivOpt === 'todas' || motivOpt === 'desfavorables';
+    const conMot  = asigsSorted.filter(a => {
+      if (!a.motivacion || !String(a.motivacion).trim()) return false;
+      if (incFav  && ['favorable','automatico'].includes(a.estado_asig)) return true;
+      if (incDesf && a.estado_asig === 'desfavorable') return true;
+      return false;
+    });
+
+    if (conMot.length && motivOpt !== 'ninguna') {
+      const motTituloMap = { todas: 'MOTIVACIONES DE LOS INFORMES DE PONENTES',
+                             favorables: 'MOTIVACIONES — INFORMES FAVORABLES',
+                             desfavorables: 'MOTIVACIONES — INFORMES DESFAVORABLES' };
+      children.push(new Paragraph({
+        spacing: { before: 200, after: 80 },
+        shading: { fill: C_DARK, type: ShadingType.CLEAR },
+        children: [r(motTituloMap[motivOpt]||'MOTIVACIONES', { bold: true, sz: 22, color: 'FFFFFF' })],
+      }));
+      conMot.forEach(a => {
+        const estColor  = estadoColor[a.estado_asig] || C_AMB;
+        const ponente   = titleCaseName(a.ponente_pie || '') || '—';
+        const nombreUpm = titleCaseName(a.nombre_upm || '') || '—';
+        children.push(new Paragraph({
+          spacing: { before: 160, after: 50 },
+          border: { bottom: { style: BorderStyle.SINGLE, size: 4, color: C_MID, space: 3 } },
+          children: [
+            r(`${a.codigo_upm} — ${nombreUpm}`, { bold: true, sz: 22, color: C_DARK }),
+            r(`  [${estadoLabel[a.estado_asig]||'—'}]`, { bold: true, sz: 20, color: estColor }),
+          ],
+        }));
+        children.push(p([
+          r('Ponente: ', { bold: true, sz: 20, color: '666666' }),
+          r(ponente, { italic: true, sz: 20 }),
+        ], { after: 40 }));
+        children.push(p([
+          r(String(a.motivacion).trim(), { italic: true, sz: 22, color: '222222' }),
+        ], { after: 120 }));
+      });
+    }
+
+    // Resumen estadístico
+    const nFav  = asigsSorted.filter(a => ['favorable','automatico'].includes(a.estado_asig)).length;
+    const nDesf = asigsSorted.filter(a => a.estado_asig === 'desfavorable').length;
+    const nPend = asigsSorted.filter(a => ['pendiente','en_duda','correo_enviado'].includes(a.estado_asig)).length;
+    children.push(blank(200));
+    children.push(new Paragraph({
+      spacing: { before: 80, after: 80 },
+      shading: { fill: 'F0F4F8', type: ShadingType.CLEAR },
+      children: [
+        r('RESUMEN: ', { bold: true, sz: 22 }),
+        r(`${asigsSorted.length} asignaturas  ·  `, { sz: 22 }),
+        r(`${nFav} favorables`, { bold: true, sz: 22, color: C_GREEN }),
+        r('  ·  ', { sz: 22 }),
+        r(`${nDesf} desfavorables`, { bold: true, sz: 22, color: C_RED }),
+        r('  ·  ', { sz: 22 }),
+        r(`${nPend} pendientes`, { bold: true, sz: 22, color: C_AMB }),
+      ],
+    }));
+  }
+
+  const bNoneAll = { top: bAllNone.top, bottom: bAllNone.bottom, left: bAllNone.left, right: bAllNone.right };
+  const document = new Document({
+    styles: { default: { document: { run: { font: 'Times New Roman', size: 24 } } } },
+    sections: [{
+      properties: {
+        page: {
+          size: { width: 11906, height: 16838 },
+          margin: { top: 1134, right: 1134, bottom: 1417, left: 1134 },
+        },
+      },
+      footers: {
+        default: new Footer({ children: [
+          new Paragraph({ alignment: AlignmentType.CENTER, children: [
+            new TextRun({ children: [PageNumber.CURRENT], font: 'Times New Roman', size: 18, color: '888888' }),
+            new TextRun({ text: ' / ', font: 'Times New Roman', size: 18, color: '888888' }),
+            new TextRun({ children: [PageNumber.TOTAL_PAGES], font: 'Times New Roman', size: 18, color: '888888' }),
+          ]}),
+        ]}),
+      },
+      children,
+    }],
+  });
+
+  const safeName = (d.apellidos || 'alumno').replace(/\s+/g, '_').toUpperCase();
+  await _packerSave(document, `Informe_detallado_${safeName}_${new Date().toISOString().slice(0,10)}.docx`);
+}
+
 async function renderCorreos() {
   const sec = document.getElementById('sec-correos');
   const solicitudes = await getAllSolicitudes();
@@ -3563,41 +4200,76 @@ async function handleInformeFile(file) {
     // Parsear nombre del fichero para pistas de identificación
     const fnHints = parseInformeFilename(file.name);
 
-    // Prompt específico para el formato exacto de la carta + anexo de la ETSII
-    const promptText = `Eres un asistente que analiza informes de reconocimiento de créditos de la ETSII-UPM.
-El documento tiene DOS partes:
-- Página 1: carta de solicitud de informe al profesor (generada por la ETSII)
-- Página 2: ANEXO que el profesor devuelve firmado, con una tabla que incluye la columna "INFORME FAVORABLE Si / No" y una sección "MOTIVACIÓN / ACLARACIONES"
+    // Prompt multi-asignatura: extrae TODAS las asignaturas con sus decisiones
+    const promptText = `Eres un asistente experto en análisis de informes académicos de reconocimiento de créditos de la ETSII-UPM.
 
-Tu tarea: extraer del ANEXO:
-1. La decisión del profesor en la columna "INFORME FAVORABLE Si / No" (busca "Sí", "Si", "SÍ", "SI" = favorable; "No", "NO" = desfavorable; celda vacía o ilegible = duda)
-2. El texto de la sección "MOTIVACIÓN / ACLARACIONES" (max 400 chars)
-3. El nombre del solicitante (línea "Solicitante:")
-4. El DNI/NIE (línea "Documento de Identidad:")
-5. El código de asignatura UPM (número en la columna de asignaturas de destino, ej: 55000068)
+El documento puede ser:
+- Un ANEXO estructurado con tabla "INFORME FAVORABLE Si/No" y sección "MOTIVACIÓN/ACLARACIONES"
+- Una carta libre del profesor con sus propias palabras
+- Un correo electrónico
+- Un documento Word redactado libremente
 
-Devuelve SOLO JSON sin markdown:
-{"decision":"favorable"|"desfavorable"|"duda","motivo":"...","solicitante":"...","dni":"...","codigo_asignatura":"..."}
+Tu tarea: extraer TODA la información relevante.
+
+EXTRAE:
+1. firmante: nombre del profesor que firma/redacta el informe
+2. solicitante: nombre del alumno al que se refiere (si aparece)
+3. dni: DNI/NIE del alumno (si aparece)
+4. asignaturas: ARRAY con TODAS las asignaturas mencionadas. Para cada una:
+   - nombre_detectado: nombre de la asignatura tal como aparece en el documento
+   - codigo_detectado: código numérico UPM si aparece (ej: 55000068), vacío si no
+   - decision: "favorable" si el profesor apoya el reconocimiento / "desfavorable" si lo rechaza / "duda" si no está claro
+   - motivo: argumentación del profesor para esa asignatura (max 500 chars)
+
+IMPORTANTE:
+- Si una asignatura aparece pero la decisión no es clara, usa "duda"
+- Detecta TODAS las asignaturas mencionadas, aunque sean varias
+- Para informes libres: infiere la decisión del tono del texto (acepta/rechaza/recomienda/no recomienda)
+- Si el mismo motivo aplica a varias asignaturas, repítelo en cada una
+
+Devuelve SOLO JSON válido sin markdown ni texto adicional:
+{"firmante":"","solicitante":"","dni":"","asignaturas":[{"nombre_detectado":"","codigo_detectado":"","decision":"favorable","motivo":""}]}
 
 Texto del documento:
-${text.substring(0, 4000)}`;
+${text.substring(0, 5000)}`;
 
     const content = [];
-    // Add rendered pages as images if available (for scanned docs)
     imagePages.forEach(imgB64 => {
       content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: imgB64 } });
     });
     content.push({ type: 'text', text: promptText });
 
-    const raw   = await callClaude(content, { model: 'claude-haiku-4-5-20251001', maxTokens: 400 });
+    const raw   = await callClaude(content, { model: 'claude-haiku-4-5-20251001', maxTokens: 1200 });
     const clean = raw.replace(/```json\n?|```/g,'').trim();
     let parsed;
-    try { parsed = JSON.parse(clean); }
-    catch { parsed = { decision: 'duda', motivo: raw.substring(0, 200), solicitante: '', dni: '', codigo_asignatura: '' }; }
+    try {
+      parsed = JSON.parse(clean.match(/\{[\s\S]*\}/)?.[0] || clean);
+    } catch {
+      // Fallback: wrap in a single asignatura with duda
+      parsed = { firmante: '', solicitante: fnHints.apellidosHint||'', dni: '', asignaturas: [{
+        nombre_detectado: fnHints.codigoUpm ? `Código ${fnHints.codigoUpm}` : '¿?',
+        codigo_detectado: fnHints.codigoUpm||'',
+        decision: 'duda',
+        motivo: raw.substring(0, 300)
+      }]};
+    }
 
-    // Merge filename hints into parsed result
-    if (!parsed.codigo_asignatura && fnHints.codigoUpm) parsed.codigo_asignatura = fnHints.codigoUpm;
+    // Normalizar estructura — soportar formato antiguo también
+    if (!parsed.asignaturas && parsed.codigo_asignatura !== undefined) {
+      parsed = { firmante: '', solicitante: parsed.solicitante||'', dni: parsed.dni||'',
+        asignaturas: [{ nombre_detectado: '', codigo_detectado: parsed.codigo_asignatura||'',
+                        decision: parsed.decision||'duda', motivo: parsed.motivo||'' }] };
+    }
+    if (!Array.isArray(parsed.asignaturas) || !parsed.asignaturas.length) {
+      parsed.asignaturas = [{ nombre_detectado:'', codigo_detectado: fnHints.codigoUpm||'', decision:'duda', motivo:'' }];
+    }
+
+    // Hints del nombre de fichero
     if (!parsed.solicitante && fnHints.apellidosHint) parsed.solicitante = fnHints.apellidosHint;
+    // Si hay un código en el filename y solo una asignatura sin código, rellenar
+    if (fnHints.codigoUpm && parsed.asignaturas.length === 1 && !parsed.asignaturas[0].codigo_detectado) {
+      parsed.asignaturas[0].codigo_detectado = fnHints.codigoUpm;
+    }
 
     procEl.classList.remove('on');
     openInformeAsignModal(file.name, parsed);
@@ -3610,19 +4282,12 @@ ${text.substring(0, 4000)}`;
 }
 
 async function openInformeAsignModal(filename, parsed) {
-  // parsed = { decision, motivo, solicitante, dni, codigo_asignatura }
-  const { decision, motivo, solicitante, dni, codigo_asignatura } = parsed;
+  // parsed = { firmante, solicitante, dni, asignaturas:[{nombre_detectado, codigo_detectado, decision, motivo}] }
+  const { firmante='', solicitante='', dni='', asignaturas=[] } = parsed;
   const solicitudes = await getAllSolicitudes();
   const modal = document.getElementById('modal-letter');
 
-  const decisionPill = decision === 'favorable'
-    ? '<span class="estado-pill ep-favorable">✓ Favorable</span>'
-    : decision === 'desfavorable'
-    ? '<span class="estado-pill ep-desfavorable">✗ Desfavorable</span>'
-    : '<span class="estado-pill ep-duda">⚠ En duda — revisa manualmente</span>';
-
   // ── Auto-match solicitud ──────────────────────────────────────────────────
-  // Priority: 1) DNI exacto  2) apellidos por norma()  3) sin match
   let autoSolId = null;
   if (dni) {
     const byDni = solicitudes.find(s => (s.personalData?.pasaporte_nie_dni||'').trim() === dni.trim());
@@ -3637,125 +4302,215 @@ async function openInformeAsignModal(filename, parsed) {
     if (byName) autoSolId = byName.id;
   }
 
-  // ── Auto-match asignatura ─────────────────────────────────────────────────
-  let autoAsigIdx = null;
-  if (autoSolId && codigo_asignatura) {
-    const sol = solicitudes.find(s => s.id === autoSolId);
-    const idx = (sol?.asignaturas||[]).findIndex(a =>
-      String(a.codigo_upm||'').trim() === String(codigo_asignatura).trim()
-    );
-    if (idx >= 0) autoAsigIdx = idx;
-  }
+  const autoSol = autoSolId ? solicitudes.find(s => s.id === autoSolId) : null;
 
-  const autoMatch = autoSolId !== null && autoAsigIdx !== null;
-  const autoSol   = autoSolId ? solicitudes.find(s => s.id === autoSolId) : null;
-  const autoAsig  = autoSol && autoAsigIdx !== null ? (autoSol.asignaturas||[])[autoAsigIdx] : null;
+  const solOptions = [
+    '<option value="">— Selecciona alumno —</option>',
+    ...solicitudes.map(s => {
+      const sname = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+      return `<option value="${s.id}"${s.id===autoSolId?' selected':''}>${sname} (${s.personalData?.pasaporte_nie_dni||'—'})</option>`;
+    })
+  ].join('');
 
-  // ── Build select options ──────────────────────────────────────────────────
-  const solOptions = solicitudes.map(s => {
-    const sname = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
-    return `<option value="${s.id}"${s.id===autoSolId?' selected':''}>${sname} (${s.personalData?.pasaporte_nie_dni||'—'})</option>`;
+  // ── Build asig options helper ─────────────────────────────────────────────
+  const buildAsigOpts = (sol, autoIdx = -1) => {
+    if (!sol) return '<option value="">— Primero selecciona alumno —</option>';
+    return ['<option value="">— Selecciona asignatura —</option>',
+      ...(sol.asignaturas||[]).map((a,i) =>
+        `<option value="${i}"${i===autoIdx?' selected':''}>${a.codigo_upm||'?'} — ${a.nombre_upm||'?'} [${a.estado_asig||'?'}]</option>`)
+    ].join('');
+  };
+
+  // ── Build rows for each detected asignatura ───────────────────────────────
+  const rowsHtml = asignaturas.map((det, ri) => {
+    // Try to auto-match asignatura by code or name
+    let autoIdx = -1;
+    if (autoSol) {
+      if (det.codigo_detectado) {
+        autoIdx = (autoSol.asignaturas||[]).findIndex(a =>
+          String(a.codigo_upm||'').trim() === String(det.codigo_detectado).trim());
+      }
+      if (autoIdx < 0 && det.nombre_detectado) {
+        const nd = norm(det.nombre_detectado);
+        autoIdx = (autoSol.asignaturas||[]).findIndex(a =>
+          norm(a.nombre_upm||'').includes(nd.substring(0,8)) || nd.includes(norm(a.nombre_upm||'').substring(0,8)));
+      }
+    }
+    const decColor = det.decision==='favorable' ? 'var(--green)' : det.decision==='desfavorable' ? 'var(--red)' : 'var(--amber)';
+    const decLabel = det.decision==='favorable' ? '✓ Favorable' : det.decision==='desfavorable' ? '✗ Desfavorable' : '⚠ En duda';
+    const motEsc = (det.motivo||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    return `<tr id="inf-row-${ri}">
+      <td style="vertical-align:top;padding:6px 4px">
+        <div style="font-size:11px;font-weight:600;color:var(--tx2)">${(det.nombre_detectado||det.codigo_detectado||'¿?').replace(/&/g,'&amp;')}</div>
+        ${det.codigo_detectado?`<div style="font-size:10px;color:var(--tx3)">${det.codigo_detectado}</div>`:''}
+      </td>
+      <td style="vertical-align:top;padding:6px 4px;min-width:200px">
+        <select class="form-input" id="inf-asig-${ri}" style="font-size:11px;padding:3px 5px">
+          ${buildAsigOpts(autoSol, autoIdx)}
+        </select>
+      </td>
+      <td style="vertical-align:top;padding:6px 4px">
+        <select class="form-input" id="inf-dec-${ri}" style="font-size:11px;padding:3px 5px;color:${decColor}">
+          <option value="favorable" ${det.decision==='favorable'?'selected':''}>✓ Favorable</option>
+          <option value="desfavorable" ${det.decision==='desfavorable'?'selected':''}>✗ Desfavorable</option>
+          <option value="duda" ${det.decision==='duda'?'selected':''}>⚠ En duda</option>
+        </select>
+      </td>
+      <td style="vertical-align:top;padding:6px 4px;min-width:180px">
+        <textarea class="form-input" id="inf-mot-${ri}" rows="2"
+                  style="font-size:11px;resize:vertical;min-width:160px">${motEsc}</textarea>
+      </td>
+      <td style="vertical-align:top;padding:6px 4px">
+        <button class="btn btn-danger btn-sm" style="padding:3px 7px" onclick="document.getElementById('inf-row-${ri}').remove()">✕</button>
+      </td>
+    </tr>`;
   }).join('');
 
-  const asigOptions = autoSol ? (autoSol.asignaturas||[]).map((a,i) =>
-    `<option value="${i}"${i===autoAsigIdx?' selected':''}>${a.codigo_upm||'?'} — ${a.nombre_upm||'?'} [${a.estado_asig||'?'}]</option>`
-  ).join('') : '<option value="">— Primero selecciona alumno —</option>';
-
-  const autoInfo = autoMatch
-    ? `<div style="background:rgba(74,222,128,.08);border:1px solid var(--green);border-radius:6px;padding:8px 12px;font-size:12px;color:var(--green);margin-bottom:12px">
-        ✓ Auto-identificado: <strong>${autoSol ? `${autoSol.personalData?.apellidos||''} ${autoSol.personalData?.nombre||''}`.trim() : ''}</strong>
-        — asignatura <strong>${autoAsig?.codigo_upm} ${autoAsig?.nombre_upm}</strong>
+  const autoInfo = autoSol
+    ? `<div style="background:rgba(74,222,128,.08);border:1px solid var(--greenB);border-radius:6px;padding:8px 12px;font-size:12px;color:var(--green);margin-bottom:10px">
+        ✓ Alumno identificado: <strong>${autoSol.personalData?.apellidos||''} ${autoSol.personalData?.nombre||''}</strong>
        </div>`
-    : `<div style="background:rgba(251,191,36,.08);border:1px solid var(--amber);border-radius:6px;padding:8px 12px;font-size:12px;color:var(--amber);margin-bottom:12px">
-        ⚠ No se pudo identificar automáticamente. Selecciona manualmente.${solicitante?` (Nombre detectado: "${solicitante}")`:''}${codigo_asignatura?` (Código: ${codigo_asignatura})`:''}
-       </div>`;
+    : `<div style="background:rgba(251,191,36,.08);border:1px solid var(--amberB);border-radius:6px;padding:8px 12px;font-size:12px;color:var(--amber);margin-bottom:10px">
+        ⚠ Alumno no identificado automáticamente. Selecciona manualmente.${solicitante?` (Detectado: "<em>${solicitante}</em>")`:''}</div>`;
 
-  const motDecoded = motivo || 'Sin motivación registrada.';
-
-  modal.innerHTML = `<div class="modal" style="max-width:620px">
+  modal.innerHTML = `<div class="modal" style="max-width:880px">
     <div class="modal-head">
-      <h2>Informe recibido</h2>
+      <h2>📥 Informe recibido — <span style="font-weight:400;font-size:13px">${filename}</span></h2>
       <button class="modal-close" onclick="document.getElementById('modal-letter').classList.remove('on')">✕</button>
     </div>
+    ${firmante?`<div style="font-size:12px;color:var(--tx2);margin-bottom:10px">Firmante detectado: <strong>${firmante}</strong></div>`:''}
 
-    <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:12px;margin-bottom:12px">
-      <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;flex-wrap:wrap">
-        <span style="font-size:11px;color:var(--tx3);word-break:break-all">${filename}</span>
-        ${decisionPill}
-      </div>
-      <div style="font-size:12px;color:var(--tx1);font-style:italic;max-height:80px;overflow-y:auto">"${motDecoded}"</div>
-    </div>
-
-    ${autoInfo}
-
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px">
-      <div>
-        <label class="form-label">Solicitud (alumno)</label>
-        <select class="form-input" id="inf-sol-sel" onchange="updateInformeAsigSelect()">
-          <option value="">— Selecciona alumno —</option>
-          ${solOptions}
-        </select>
-      </div>
-      <div>
-        <label class="form-label">Asignatura</label>
-        <select class="form-input" id="inf-asig-sel">
-          ${asigOptions}
-        </select>
-      </div>
-    </div>
-    <div style="margin-bottom:14px">
-      <label class="form-label">Corrección de decisión (si Claude se equivocó)</label>
-      <select class="form-input" id="inf-dec-sel" style="width:200px">
-        <option value="favorable"${decision==='favorable'?' selected':''}>✓ Favorable</option>
-        <option value="desfavorable"${decision==='desfavorable'?' selected':''}>✗ Desfavorable</option>
-        <option value="duda"${decision==='duda'?' selected':''}>⚠ En duda</option>
+    <div style="margin-bottom:12px">
+      <label class="form-label">Alumno/a (solicitud)</label>
+      <select class="form-input" id="inf-sol-sel" style="max-width:400px"
+              onchange="_updateInformeAsigSelects()">
+        ${solOptions}
       </select>
     </div>
-    <div style="display:flex;gap:8px">
-      <button class="btn btn-primary" onclick="confirmarInformeAsign('${encodeURIComponent(filename)}','${encodeURIComponent(motDecoded)}')">
-        Guardar informe
+    ${autoInfo}
+
+    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--tx2);margin-bottom:8px">
+      Asignaturas detectadas — ${asignaturas.length} en el informe
+    </div>
+    <div class="table-wrap" style="margin-bottom:10px">
+      <table style="font-size:12px" id="inf-asigs-table">
+        <thead><tr>
+          <th>Detectado en informe</th>
+          <th>Asignatura en BD</th>
+          <th>Decisión</th>
+          <th>Motivación</th>
+          <th></th>
+        </tr></thead>
+        <tbody id="inf-rows">${rowsHtml}</tbody>
+      </table>
+    </div>
+    <button class="btn btn-secondary btn-sm" style="margin-bottom:14px" onclick="_addInformeRow()">+ Añadir fila manualmente</button>
+
+    <div style="display:flex;gap:8px;padding-top:12px;border-top:1px solid var(--border)">
+      <button class="btn btn-primary" onclick="_confirmarInformeAsign('${encodeURIComponent(filename)}')">
+        💾 Guardar informe
       </button>
       <button class="btn btn-secondary" onclick="document.getElementById('modal-letter').classList.remove('on')">Cancelar</button>
     </div>
   </div>`;
   modal.classList.add('on');
   modal._infSolicitudes = solicitudes;
+  modal._infRowCount = asignaturas.length;
 }
 
-function updateInformeAsigSelect() {
-  const modal   = document.getElementById('modal-letter');
-  const sols    = modal._infSolicitudes || [];
-  const solId   = parseInt(document.getElementById('inf-sol-sel')?.value);
-  const sol     = sols.find(s=>s.id===solId);
-  const sel     = document.getElementById('inf-asig-sel');
-  if (!sel) return;
-  if (!sol) { sel.innerHTML = '<option value="">— Primero selecciona alumno —</option>'; return; }
-  sel.innerHTML = (sol.asignaturas||[]).map((a,i)=>
-    `<option value="${i}">${a.codigo_upm||'?'} — ${a.nombre_upm||'?'} [${a.estado_asig||'?'}]</option>`
-  ).join('');
+function _updateInformeAsigSelects() {
+  const modal  = document.getElementById('modal-letter');
+  const sols   = modal._infSolicitudes || [];
+  const solId  = parseInt(document.getElementById('inf-sol-sel')?.value);
+  const sol    = sols.find(s=>s.id===solId);
+  const opts   = sol
+    ? ['<option value="">— Selecciona asignatura —</option>',
+       ...(sol.asignaturas||[]).map((a,i)=>
+         `<option value="${i}">${a.codigo_upm||'?'} — ${a.nombre_upm||'?'} [${a.estado_asig||'?'}]</option>`)
+      ].join('')
+    : '<option value="">— Primero selecciona alumno —</option>';
+  document.querySelectorAll('[id^="inf-asig-"]').forEach(sel => { sel.innerHTML = opts; });
 }
 
-async function confirmarInformeAsign(filenameEnc, motivoEnc) {
-  const solId   = parseInt(document.getElementById('inf-sol-sel')?.value);
-  const asigIdx = parseInt(document.getElementById('inf-asig-sel')?.value);
-  const decision = document.getElementById('inf-dec-sel')?.value || 'duda';
-  if (!solId || isNaN(asigIdx)) return alert('Selecciona alumno y asignatura.');
+// Mantener compatibilidad con nombre antiguo
+function updateInformeAsigSelect() { _updateInformeAsigSelects(); }
 
+function _addInformeRow() {
+  const modal = document.getElementById('modal-letter');
+  const sol   = (() => {
+    const solId = parseInt(document.getElementById('inf-sol-sel')?.value);
+    return (modal._infSolicitudes||[]).find(s=>s.id===solId);
+  })();
+  const ri = (modal._infRowCount || 0);
+  modal._infRowCount = ri + 1;
+  const opts = sol
+    ? ['<option value="">— Selecciona —</option>',
+       ...(sol.asignaturas||[]).map((a,i)=>`<option value="${i}">${a.codigo_upm||'?'} — ${a.nombre_upm||'?'} [${a.estado_asig||'?'}]</option>`)
+      ].join('')
+    : '<option value="">— Primero selecciona alumno —</option>';
+  const row = document.createElement('tr');
+  row.id = `inf-row-${ri}`;
+  row.innerHTML = `
+    <td style="vertical-align:top;padding:6px 4px">
+      <input class="form-input" id="inf-det-${ri}" placeholder="Nombre detectado" style="font-size:11px;padding:3px 5px;min-width:120px">
+    </td>
+    <td style="vertical-align:top;padding:6px 4px">
+      <select class="form-input" id="inf-asig-${ri}" style="font-size:11px;padding:3px 5px">${opts}</select>
+    </td>
+    <td style="vertical-align:top;padding:6px 4px">
+      <select class="form-input" id="inf-dec-${ri}" style="font-size:11px;padding:3px 5px">
+        <option value="favorable">✓ Favorable</option>
+        <option value="desfavorable">✗ Desfavorable</option>
+        <option value="duda" selected>⚠ En duda</option>
+      </select>
+    </td>
+    <td style="vertical-align:top;padding:6px 4px">
+      <textarea class="form-input" id="inf-mot-${ri}" rows="2" style="font-size:11px;resize:vertical;min-width:160px"></textarea>
+    </td>
+    <td style="vertical-align:top;padding:6px 4px">
+      <button class="btn btn-danger btn-sm" style="padding:3px 7px" onclick="this.closest('tr').remove()">✕</button>
+    </td>`;
+  document.getElementById('inf-rows')?.appendChild(row);
+}
+
+async function _confirmarInformeAsign(filenameEnc) {
   const filename = decodeURIComponent(filenameEnc);
-  const motivo   = decodeURIComponent(motivoEnc);
-  const s        = await dbGet('solicitudes', solId);
+  const solId    = parseInt(document.getElementById('inf-sol-sel')?.value);
+  if (isNaN(solId) || !solId) return alert('Selecciona el alumno/a primero.');
+
+  const s = await dbGet('solicitudes', solId);
   if (!s) return;
 
-  const newEstado = decision === 'favorable' ? 'favorable'
-                  : decision === 'desfavorable' ? 'desfavorable'
-                  : 'en_duda';
+  // Collect all rows
+  const rows = document.querySelectorAll('#inf-rows tr[id^="inf-row-"]');
+  if (!rows.length) return alert('No hay asignaturas que guardar.');
 
+  const cambios = [];
+  let alguna = false;
+  for (const row of rows) {
+    const ri = row.id.replace('inf-row-','');
+    const asigIdxRaw = document.getElementById(`inf-asig-${ri}`)?.value;
+    const asigIdx    = asigIdxRaw !== '' ? parseInt(asigIdxRaw) : NaN;
+    const decision   = document.getElementById(`inf-dec-${ri}`)?.value || 'duda';
+    const motivo     = (document.getElementById(`inf-mot-${ri}`)?.value || '').trim();
+    if (isNaN(asigIdx)) continue; // skip rows without asignatura selected
+    alguna = true;
+    cambios.push({ asigIdx, decision, motivo });
+  }
+  if (!alguna) return alert('Selecciona al menos una asignatura en BD para guardar.');
+
+  const now = new Date().toISOString();
   const newAsig = (s.asignaturas||[]).map((a, i) => {
-    if (i !== asigIdx) return a;
+    const c = cambios.find(x => x.asigIdx === i);
+    if (!c) return a;
+    const newEstado = c.decision === 'favorable' ? 'favorable'
+                    : c.decision === 'desfavorable' ? 'desfavorable'
+                    : 'en_duda';
     return { ...a,
       estado_asig: newEstado,
-      resolucion:  decision,
-      _informe: { filename, decision, motivo, fecha: new Date().toISOString() },
+      resolucion:  c.decision,
+      motivacion:  c.motivo || a.motivacion || '',
+      _informe: { filename, decision: c.decision, motivo: c.motivo, fecha: now },
     };
   });
 
@@ -3766,6 +4521,17 @@ async function confirmarInformeAsign(filenameEnc, motivoEnc) {
   });
   document.getElementById('modal-letter').classList.remove('on');
   renderInformes();
+  // Toast
+  const toast = document.createElement('div');
+  toast.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:9999;background:var(--green);color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,.3)';
+  toast.textContent = `✓ Informe guardado · ${cambios.length} asignatura(s) actualizadas`;
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), 3000);
+}
+
+// Compatibilidad con nombre antiguo (usado en corregirInforme)
+async function confirmarInformeAsign(filenameEnc, motivoEnc) {
+  return _confirmarInformeAsign(filenameEnc);
 }
 
 async function corregirInforme(solId, asigIdx) {
