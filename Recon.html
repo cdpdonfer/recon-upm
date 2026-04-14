@@ -252,8 +252,9 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
 
 <!-- MODALS -->
 <div id="modal-duplicate"    class="modal-overlay"></div>
-<div id="modal-letter"     class="modal-overlay"></div>
-<div id="modal-acta-config" class="modal-overlay"></div>
+<div id="modal-letter"       class="modal-overlay"></div>
+<div id="modal-acta-config"  class="modal-overlay"></div>
+<div id="modal-carta-config" class="modal-overlay"></div>
 
 <script>
 /* ============================================================
@@ -1834,8 +1835,12 @@ async function saveSolicitudDetail(id) {
   openSolicitudDetail(id);
 }
 
-// Genera cartas Word + abre Thunderbird para TODOS los ponentes pendientes de una solicitud
-async function solicitarInformesDesdeSolicitud(id) {
+// Wrappers públicos → muestran modal de config primero
+async function solicitarInformesDesdeSolicitud(id) { showCartaConfigModal('todos', id); }
+async function solicitarInformePonente(solId, ponKeyEnc) { showCartaConfigModal('ponente', solId, ponKeyEnc); }
+
+// Implementaciones internas (llamadas desde confirmCartaGenerate)
+async function _solicitarInformesDesdeSolicitud(id, cartaOpts = {}) {
   const s = await dbGet('solicitudes', id);
   if (!s) return;
   const pendAsigs = (s.asignaturas||[]).filter(a => ['pendiente','en_duda'].includes(a.estado_asig));
@@ -1862,7 +1867,7 @@ async function solicitarInformesDesdeSolicitud(id) {
   let idx = 0;
   for (const pon of Object.values(byPon)) {
     // Generar carta Word
-    await generateCartaDocx(pon, s, pon.asigs, firmante);
+    await generateCartaDocx(pon, s, pon.asigs, firmante, cartaOpts);
     await new Promise(r => setTimeout(r, 300));
 
     if (pon.email) {
@@ -1896,7 +1901,7 @@ async function solicitarInformesDesdeSolicitud(id) {
 }
 
 // Genera carta + mailto para un único ponente desde el detalle de solicitud
-async function solicitarInformePonente(solId, ponKeyEnc) {
+async function _solicitarInformePonente(solId, ponKeyEnc, cartaOpts = {}) {
   const s = await dbGet('solicitudes', solId);
   if (!s) return;
   const ponKey   = decodeURIComponent(ponKeyEnc);
@@ -1913,7 +1918,7 @@ async function solicitarInformePonente(solId, ponKeyEnc) {
     depto: a0.nombre_depto||'', asigs: pendAsigs,
   };
   const firmante = (await getConfig('carta_firmante')) || '';
-  await generateCartaDocx(pon, s, pendAsigs, firmante);
+  await generateCartaDocx(pon, s, pendAsigs, firmante, cartaOpts);
 
   if (pon.email) {
     const alumName  = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
@@ -2424,7 +2429,10 @@ async function generateActa(conv, solicitudes, overrides = {}) {
           AlignmentType, WidthType, BorderStyle, ShadingType, Footer, PageNumber, Packer } = docx;
   const { r, p, blank, logoPara, bAllNone } = _docxHelpers();
 
-  const miembros   = (await getConfig('miembros_comision')) || [];
+  const miembrosRaw = (await getConfig('miembros_comision')) || [];
+  const miembros = (miembrosRaw && !Array.isArray(miembrosRaw) && typeof miembrosRaw === 'object')
+    ? miembrosRaw
+    : { fijos: Array.isArray(miembrosRaw) ? miembrosRaw : [], vocales: [], invitados: [] };
   const lugarCfg   = (await getConfig('acta_lugar'))  || 'Sala de reuniones de la ETSII — UPM';
   const horaCfg    = (await getConfig('acta_hora'))   || '10:00';
   const firmaPresidenteCfg = (await getConfig('firma_presidente')) || 'El/La Presidente/a';
@@ -2544,18 +2552,28 @@ async function generateActa(conv, solicitudes, overrides = {}) {
   ], { after: 200 }));
 
   // ── MIEMBROS ──────────────────────────────────────────────
-  if (miembros.length) {
+  const _rM = (m) => {
+    const nombre     = Array.isArray(m) ? m[0] : (m?.nombre || String(m));
+    const cargo      = Array.isArray(m) ? m[1] : (m?.cargo  || '');
+    const asistencia = Array.isArray(m) ? m[2] : (m?.asistencia || 'Asiste');
+    children.push(p([
+      r(`• ${nombre}`, { bold: true }),
+      r(cargo ? ` — ${cargo}` : ''),
+      r(` (${asistencia || 'Asiste'})`, { italic: true, color: '555555' }),
+    ], { after: 55 }));
+  };
+  const allM = [...(miembros.fijos||[]), ...(miembros.vocales||[]), ...(miembros.invitados||[])];
+  if (allM.length) {
     children.push(p([r('Asisten los siguientes miembros:', { bold: true })], { after: 80 }));
-    miembros.forEach(m => {
-      const nombre     = Array.isArray(m) ? m[0] : (m?.nombre     || String(m));
-      const cargo      = Array.isArray(m) ? m[1] : (m?.cargo      || '');
-      const asistencia = Array.isArray(m) ? m[2] : (m?.asistencia || 'Asiste');
-      children.push(p([
-        r(`• ${nombre}`, { bold: true }),
-        r(cargo ? ` — ${cargo}` : ''),
-        r(asistencia ? ` (${asistencia})` : ' (Asiste)', { italic: true, color: '555555' }),
-      ], { after: 60 }));
-    });
+    if ((miembros.fijos||[]).length)     { (miembros.fijos||[]).forEach(_rM); }
+    if ((miembros.vocales||[]).length)   {
+      children.push(p([r('Vocales:', { italic: true, sz: 22, color: '444444' })], { before: 120, after: 40 }));
+      (miembros.vocales||[]).forEach(_rM);
+    }
+    if ((miembros.invitados||[]).length) {
+      children.push(p([r('Invitados:', { italic: true, sz: 22, color: '444444' })], { before: 120, after: 40 }));
+      (miembros.invitados||[]).forEach(_rM);
+    }
     children.push(blank(200));
   }
 
@@ -3159,10 +3177,69 @@ async function confirmarEnvioCorreo(profKeyEncoded, consolidado) {
   document.getElementById('modal-letter').classList.remove('on');
   renderCorreos();
 }
+// ── MODAL CONFIG CARTA ───────────────────────────────────────────────────
+// cartaTipo: 'todos' (solId) | 'ponente' (solId, ponKeyEnc)
+let _cartaModalCtx = null;
+
+async function showCartaConfigModal(tipo, solId, ponKeyEnc = null) {
+  _cartaModalCtx = { tipo, solId, ponKeyEnc };
+  const firmante = (await getConfig('carta_firmante')) || '';
+  const hoy = new Date().toISOString().slice(0, 10);
+  const q = s => (s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+  const modal = document.getElementById('modal-carta-config');
+  modal.innerHTML = `<div class="modal" style="max-width:500px">
+    <div class="modal-head">
+      <h2>✉ Configurar carta</h2>
+      <button class="modal-close" onclick="document.getElementById('modal-carta-config').classList.remove('on')">✕</button>
+    </div>
+    <div style="margin-bottom:16px">
+      <label class="form-label">Fecha del documento</label>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+          <input type="radio" name="ccFecha" value="electronica" checked> A fecha de la firma electrónica <span style="font-size:11px;color:var(--tx3)">(recomendado)</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+          <input type="radio" name="ccFecha" value="especifica"> Fecha específica:
+          <input id="ccFechaVal" type="date" class="form-input" value="${q(hoy)}" style="width:160px;padding:3px 8px">
+        </label>
+      </div>
+    </div>
+    <div style="margin-bottom:14px">
+      <label class="form-label">Firmante</label>
+      <input id="ccFirmante" class="form-input" value="${q(firmante)}" placeholder="Nombre del firmante">
+    </div>
+    <div style="margin-bottom:18px;display:flex;align-items:center;gap:10px">
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+        <input type="checkbox" id="ccPO"> Firmar <strong>P.O.</strong> (Por Orden)
+      </label>
+      <span style="font-size:11px;color:var(--tx3)">— añade "P.O." sobre la firma</span>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;padding-top:14px;border-top:1px solid var(--border)">
+      <button class="btn btn-secondary" onclick="document.getElementById('modal-carta-config').classList.remove('on')">Cancelar</button>
+      <button class="btn btn-primary" onclick="confirmCartaGenerate()">✉ Generar carta(s)</button>
+    </div>
+  </div>`;
+  modal.classList.add('on');
+}
+
+async function confirmCartaGenerate() {
+  const fechaMode = document.querySelector('input[name="ccFecha"]:checked')?.value || 'electronica';
+  const cartaOpts = {
+    fecha:    fechaMode === 'especifica' ? (document.getElementById('ccFechaVal')?.value || 'electronica') : 'electronica',
+    firmante: document.getElementById('ccFirmante')?.value || '',
+    po:       document.getElementById('ccPO')?.checked || false,
+  };
+  document.getElementById('modal-carta-config').classList.remove('on');
+  const { tipo, solId, ponKeyEnc } = _cartaModalCtx || {};
+  if (!tipo) return;
+  if (tipo === 'todos')   await _solicitarInformesDesdeSolicitud(solId, cartaOpts);
+  if (tipo === 'ponente') await _solicitarInformePonente(solId, ponKeyEnc, cartaOpts);
+}
+
 // ── GENERAR CARTA A PROFESOR (.docx) ─────────────────────────────────────
 // Formato: página 1 = carta, página 2 = ANEXO (tabla asignaturas + firma ponente)
 // Igual al documento de muestra: HEADER_B64 en cabecera, pie con nombre+depto del ponente
-async function generateCartaDocx(prof, sol, asigs, firmante) {
+async function generateCartaDocx(prof, sol, asigs, firmante, cartaOpts = {}) {
   const { Document, Paragraph, TextRun, Table, TableRow, TableCell,
           AlignmentType, WidthType, BorderStyle, ShadingType,
           PageBreak, Footer, ImageRun, Packer } = docx;
@@ -3189,7 +3266,15 @@ async function generateCartaDocx(prof, sol, asigs, firmante) {
   const piePara2 = new Paragraph({ spacing:{after:0}, children:[r(`DPTO. ${deptoUpper}`,{sz:20,bold:true})] });
 
   // ── PÁGINA 1: CARTA ────────────────────────────────────────────────────────
-  const fecha = new Date().toLocaleDateString('es-ES', { day:'numeric', month:'long', year:'numeric' });
+  // Fecha: puede ser "a fecha de la firma electrónica" o una fecha concreta
+  const _hoy = new Date().toLocaleDateString('es-ES', { day:'numeric', month:'long', year:'numeric' });
+  const cartaFechaOpt = cartaOpts.fecha; // 'electronica' | 'YYYY-MM-DD'
+  const cartaFechaStr = (!cartaFechaOpt || cartaFechaOpt === 'electronica')
+    ? 'a fecha de la firma electrónica'
+    : `a ${new Date(cartaFechaOpt + 'T12:00:00').toLocaleDateString('es-ES', { day:'numeric', month:'long', year:'numeric' })}`;
+  // Firmante: puede sobrescribirse por opts, y puede ir con P.O.
+  const cartaFirmante  = cartaOpts.firmante !== undefined ? cartaOpts.firmante : firmante;
+  const cartaPO        = !!cartaOpts.po;
 
   const cartaChildren = [
     logoPara,
@@ -3202,10 +3287,11 @@ async function generateCartaDocx(prof, sol, asigs, firmante) {
     ], { after: 200 }),
     p('Dado que no contamos con antecedentes necesitamos que emita informe sobre las asignaturas que se detallan en el anexo con el fin de elaborar la propuesta de reconocimiento que deberá aprobarse en la próxima reunión de la Subcomisión de Reconocimiento de Estudios de nuestro Centro. En caso de que el informe fuera negativo le recuerdo que, de acuerdo con lo establecido en la legislación del procedimiento administrativo común de las administraciones públicas de 2015, es necesaria su motivación.',
       { after: 400 }),
-    p('En Madrid, a fecha de la firma electrónica.', { center: true, after: 0 }),
+    p(`En Madrid, ${cartaFechaStr}.`, { center: true, after: 0 }),
     p('EL JEFE DE SECCIÓN', { center: true, after: 0 }),
-    p('DE GESTIÓN ADMINISTRATIVA,', { center: true, after: 700 }),
-    firmante ? p([r(firmante, { bold: true })], { center: true, after: 0 }) : blank(200),
+    p('DE GESTIÓN ADMINISTRATIVA,', { center: true, after: cartaPO ? 60 : 700 }),
+    ...(cartaPO ? [p([r('P.O.', { bold: true })], { center: true, after: 600 })] : []),
+    cartaFirmante ? p([r(cartaFirmante, { bold: true })], { center: true, after: 0 }) : blank(200),
   ];
 
   // ── PÁGINA 2: ANEXO ────────────────────────────────────────────────────────
@@ -3263,7 +3349,7 @@ async function generateCartaDocx(prof, sol, asigs, firmante) {
     new Table({
       width: { size: 9000, type: WidthType.DXA },
       columnWidths: [3600, 3600, 1800],
-      rows: [anexoHeader, ...anexoRows, emptyRow(), emptyRow()],
+      rows: [anexoHeader, ...anexoRows],
     }),
     blank(400),
     p([r('MOTIVACIÓN / ACLARACIONES', { bold: true })], { after: 200 }),
@@ -3878,10 +3964,15 @@ async function renderAdmin() {
     getConfig('carta_firmante'),
   ]);
 
-  const miembrosArr = Array.isArray(miembros) ? miembros : [];
-  const miembrosJson = miembrosArr.length
-    ? miembrosArr.map(m => Array.isArray(m) ? m.join(' | ') : (typeof m === 'object' ? `${m.nombre} | ${m.cargo||''} | ${m.asistencia||'Asiste'}` : m)).join('\n')
-    : '';
+  // Normalizar formato miembros: puede ser array viejo o {fijos, vocales, invitados}
+  const mData = (miembros && !Array.isArray(miembros) && typeof miembros === 'object')
+    ? miembros
+    : { fijos: Array.isArray(miembros) ? miembros : [], vocales: [], invitados: [] };
+  const mToTxt = arr => (arr||[]).map(m =>
+    `${m.nombre||''} | ${m.cargo||''} | ${m.asistencia||'Asiste'}`).join('\n');
+  const mFijosJson    = mToTxt(mData.fijos);
+  const mVocalesJson  = mToTxt(mData.vocales);
+  const mInvitJson    = mToTxt(mData.invitados);
 
   sec.innerHTML = `
     <div style="max-width:760px">
@@ -3967,11 +4058,16 @@ async function renderAdmin() {
           <h2>Miembros de la Subcomisión</h2>
         </div>
         <p style="font-size:12px;color:var(--tx3);margin-bottom:10px">
-          Una línea por miembro. Formato: <code style="background:var(--surface2);padding:1px 5px;border-radius:3px">Nombre Apellidos | Cargo | Asiste</code><br>
+          Una línea por miembro. Formato: <code style="background:var(--bg);padding:1px 5px;border-radius:3px">Nombre Apellidos | Cargo | Asiste</code><br>
           Asistencia: <em>Asiste</em> / <em>No asiste</em> / <em>Excusa asistencia</em>
         </p>
-        <textarea class="form-input" id="admin-miembros" rows="8" style="font-size:12px;font-family:'JetBrains Mono',monospace">${miembrosJson}</textarea>
-        <button class="btn btn-primary btn-sm" style="margin-top:8px" onclick="saveAdminMiembros()">Guardar miembros</button>
+        <label class="form-label" style="color:var(--blue);font-weight:700">Miembros fijos</label>
+        <textarea class="form-input" id="admin-miembros-fijos" rows="6" style="font-size:12px;font-family:'JetBrains Mono',monospace;margin-bottom:10px">${mFijosJson}</textarea>
+        <label class="form-label" style="color:var(--blue);font-weight:700">Vocales</label>
+        <textarea class="form-input" id="admin-miembros-vocales" rows="4" style="font-size:12px;font-family:'JetBrains Mono',monospace;margin-bottom:10px">${mVocalesJson}</textarea>
+        <label class="form-label" style="color:var(--blue);font-weight:700">Invitados</label>
+        <textarea class="form-input" id="admin-miembros-invitados" rows="3" style="font-size:12px;font-family:'JetBrains Mono',monospace;margin-bottom:10px">${mInvitJson}</textarea>
+        <button class="btn btn-primary btn-sm" onclick="saveAdminMiembros()">Guardar miembros</button>
       </div>
 
       <!-- BASE DE DATOS -->
@@ -4038,15 +4134,17 @@ async function saveAdminEmailTemplate() {
 }
 
 async function saveAdminMiembros() {
-  const raw = document.getElementById('admin-miembros')?.value || '';
-  const miembros = raw.split('\n')
-    .map(l => l.trim()).filter(Boolean)
-    .map(l => {
-      const parts = l.split('|').map(x => x.trim());
-      return { nombre: parts[0]||'', cargo: parts[1]||'', asistencia: parts[2]||'Asiste' };
-    });
+  const parseTxt = id => (document.getElementById(id)?.value || '')
+    .split('\n').map(l => l.trim()).filter(Boolean)
+    .map(l => { const p = l.split('|').map(x => x.trim()); return { nombre: p[0]||'', cargo: p[1]||'', asistencia: p[2]||'Asiste' }; });
+  const miembros = {
+    fijos:     parseTxt('admin-miembros-fijos'),
+    vocales:   parseTxt('admin-miembros-vocales'),
+    invitados: parseTxt('admin-miembros-invitados'),
+  };
   await setConfig('miembros_comision', miembros);
-  alert(`${miembros.length} miembro(s) guardado(s).`);
+  const tot = miembros.fijos.length + miembros.vocales.length + miembros.invitados.length;
+  alert(`${tot} miembro(s) guardado(s): ${miembros.fijos.length} fijos · ${miembros.vocales.length} vocales · ${miembros.invitados.length} invitados.`);
 }
 
 async function confirmarBorrarTodo() {
