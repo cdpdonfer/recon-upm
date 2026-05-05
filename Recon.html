@@ -236,6 +236,10 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     Administración
   </button>
+  <button class="nav-item" id="nav-config" onclick="showSection('config')">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    Configuración
+  </button>
 </div>
 
 <!-- ── MAIN CONTENT ── -->
@@ -247,6 +251,7 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
   <div id="sec-informes"      class="section-content" style="display:none"></div>
   <div id="sec-estadisticas"  class="section-content" style="display:none"></div>
   <div id="sec-admin"         class="section-content" style="display:none"></div>
+  <div id="sec-config"        class="section-content" style="display:none"></div>
 </div>
 </div>
 
@@ -558,6 +563,7 @@ function showSection(name) {
     informes:       renderInformes,
     estadisticas:   renderEstadisticas,
     admin:          renderAdmin,
+    config:         renderConfig,
   };
   if (renders[name]) renders[name]();
 }
@@ -2688,10 +2694,9 @@ function _docxHelpers() {
   const shadeBlue = { fill: 'C0CDE0', type: ShadingType.CLEAR };
   const shadeGrey = { fill: 'EEEEEE', type: ShadingType.CLEAR };
 
-  // Times New Roman run
   const r = (txt, opts = {}) => new TextRun({
     text: String(txt || ''),
-    font: 'Times New Roman',
+    font: 'Calibri',
     size: opts.sz || 24,
     bold: !!opts.bold,
     italics: !!opts.italic,
@@ -2826,13 +2831,20 @@ async function generateActa(conv, solicitudes, overrides = {}) {
     border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: C_MID, space: 4 } },
     children: [r(text, { bold: true, sz: 24 })],
   });
+  const pPunto = (titRaw) => {
+    const m = String(titRaw).match(/^(\d+)\.\s*(.*)/);
+    const txt = m ? `PUNTO ${m[1]} DEL ORDEN DEL DÍA: ${m[2].toUpperCase()}` : String(titRaw).toUpperCase();
+    return new Paragraph({
+      alignment: AlignmentType.LEFT,
+      spacing: { before: 240, after: 100, line: 276 },
+      children: [r(txt, { bold: true, sz: 24 })],
+    });
+  };
 
-  // Párrafo de título de grado (fondo azul claro)
   const pGrado = (text) => new Paragraph({
-    alignment: AlignmentType.CENTER,
+    alignment: AlignmentType.LEFT,
     spacing: { before: 320, after: 200, line: 276 },
-    shading: { fill: C_LIGHT, type: ShadingType.CLEAR },
-    children: [r(text, { bold: true, sz: 24, color: C_DARK })],
+    children: [r(text, { bold: true, sz: 24 })],
   });
 
   // Celdas de tabla: cabecera azul oscuro / datos con alt rows
@@ -2972,8 +2984,7 @@ async function generateActa(conv, solicitudes, overrides = {}) {
     children: [],
   }));
   children.push(p([r('SUBCOMISIÓN DE RECONOCIMIENTO DE ESTUDIOS', { bold: true, sz: 28, color: C_DARK })], { center: true, after: 60 }));
-  children.push(p([r('ESCUELA TÉCNICA SUPERIOR DE INGENIEROS INDUSTRIALES — UPM', { bold: true, sz: 22, color: C_MID })], { center: true, after: 240 }));
-  children.push(p([r(`Acta nº ${actaNum}`, { bold: true, sz: 28, color: C_DARK })], { center: true, after: 40 }));
+  children.push(p([r(`Acta nº ${actaNum}`, { bold: true, sz: 28, color: C_DARK })], { right: true, after: 40 }));
   children.push(new Paragraph({
     spacing: { after: 240 },
     border: { bottom: { style: BorderStyle.SINGLE, size: 4, color: C_MID, space: 6 } },
@@ -2982,55 +2993,54 @@ async function generateActa(conv, solicitudes, overrides = {}) {
 
   // ── PÁRRAFO DE APERTURA ───────────────────────────────────
   children.push(p([
-    r('En Madrid, a '), r(formatDate(actaFecha) || '—', { bold: true }),
-    r(`, a las ${actaHora} horas, se reúne en ${actaLugar} la Subcomisión de Reconocimiento de Estudios de la E.T.S.I. Industriales para celebrar sesión ordinaria.`),
+    r(`En Madrid, a las ${actaHora} horas del día `), r(formatDate(actaFecha) || '—', { bold: true }),
+    r(`, se reúne en ${actaLugar} la Subcomisión de Reconocimiento de Estudios de la E.T.S.I. Industriales para celebrar sesión ordinaria.`),
   ], { after: 200 }));
 
   // ── MIEMBROS ──────────────────────────────────────────────
-  const _rM = (m) => {
+  // Fijos: "Cargo: Nombre Asistencia" en texto normal (igual que acta 56)
+  const _rFijo = (m) => {
     const nombre     = Array.isArray(m) ? m[0] : (m?.nombre || String(m));
     const cargo      = Array.isArray(m) ? m[1] : (m?.cargo  || '');
     const asistencia = Array.isArray(m) ? m[2] : (m?.asistencia || 'Asiste');
-    children.push(p([
-      r(`• ${nombre}`, { bold: true }),
-      r(cargo ? ` — ${cargo}` : ''),
-      r(` (${asistencia || 'Asiste'})`, { italic: true, color: '555555' }),
-    ], { after: 55 }));
+    children.push(p([r(`${cargo ? cargo + ': ' : ''}${nombre} ${asistencia}`)], { after: 55 }));
+  };
+  // Vocales/Invitados: "Nombre Asistencia" en texto normal (igual que acta 56)
+  const _rVocal = (m) => {
+    const nombre     = Array.isArray(m) ? m[0] : (m?.nombre || String(m));
+    const asistencia = Array.isArray(m) ? m[2] : (m?.asistencia || 'Asiste');
+    children.push(p([r(`${nombre} ${asistencia}`)], { after: 55 }));
   };
   const allM = [...(miembros.fijos||[]), ...(miembros.vocales||[]), ...(miembros.invitados||[])];
   if (allM.length) {
-    children.push(p([r('Asisten los siguientes miembros:', { bold: true })], { after: 80 }));
-    if ((miembros.fijos||[]).length)     { (miembros.fijos||[]).forEach(_rM); }
+    if ((miembros.fijos||[]).length)     { (miembros.fijos||[]).forEach(_rFijo); }
     if ((miembros.vocales||[]).length)   {
-      children.push(p([r('Vocales:', { italic: true, sz: 22, color: '444444' })], { before: 120, after: 40 }));
-      (miembros.vocales||[]).forEach(_rM);
+      children.push(p([r('Vocales:')], { before: 120, after: 40 }));
+      (miembros.vocales||[]).forEach(_rVocal);
     }
     if ((miembros.invitados||[]).length) {
-      children.push(p([r('Invitados:', { italic: true, sz: 22, color: '444444' })], { before: 120, after: 40 }));
-      (miembros.invitados||[]).forEach(_rM);
+      const lblInv = miembros.invitados.length === 1 ? 'Invitado:' : 'Invitados:';
+      children.push(p([r(lblInv)], { before: 120, after: 40 }));
+      (miembros.invitados||[]).forEach(_rVocal);
     }
     children.push(blank(200));
   }
 
   // ── ORDEN DEL DÍA ─────────────────────────────────────────
-  children.push(new Paragraph({
-    alignment: AlignmentType.CENTER,
-    spacing: { before: 160, after: 140, line: 276 },
-    shading: { fill: C_DARK, type: ShadingType.CLEAR },
-    children: [r('ORDEN DEL DÍA', { bold: true, sz: 24, color: 'FFFFFF' })],
-  }));
+  children.push(p([r('La sesión se desarrolla con arreglo al siguiente')], { after: 60 }));
+  children.push(p([r('ORDEN DEL DÍA', { bold: true, sz: 24 })], { center: true, after: 140 }));
   [p1Tit, p2Tit, p3Tit, p4Tit, p5Tit]
   .forEach(pt => children.push(p([r(pt)], { after: 70 })));
   children.push(blank(200));
 
   // ── PUNTOS 1 y 2 ─────────────────────────────────────────
-  children.push(pNum(p1Tit));
+  children.push(pPunto(p1Tit));
   children.push(p([r(textoP1)], { after: 200 }));
-  children.push(pNum(p2Tit));
+  children.push(pPunto(p2Tit));
   children.push(p([r(textoP2)], { after: 200 }));
 
   // ── PUNTO 3: RECONOCIMIENTO ───────────────────────────────
-  children.push(pNum(p3Tit));
+  children.push(pPunto(p3Tit));
   children.push(p([
     r('Se presentan a la Subcomisión las solicitudes de reconocimiento de estudios correspondientes a la convocatoria '),
     r(conv.nombre || '', { bold: true }),
@@ -3082,8 +3092,6 @@ async function generateActa(conv, solicitudes, overrides = {}) {
         makeActaTable(aFav,  '✓  Informe favorable:',    C_GREEN, 'fav');
         makeActaTable(aDesf, '✗  Informe desfavorable:', C_RED,   'desf');
         makeActaTable(aPend, '◌  Pendiente de informe:', C_AMB,   null);
-        // Materias reconocidas (resultado final de la comisión)
-        makeMateriasTable([...aFav, ...aAuto]);
       }
       children.push(blank(160));
     }
@@ -3115,18 +3123,17 @@ async function generateActa(conv, solicitudes, overrides = {}) {
           r('Titulación de destino: ', { italic: true, color: '555555' }),
           r(gradoNombre, { italic: true }),
         ], { after: 120 }));
-        // Materias reconocidas por precedente (todas son automatico)
         const aAuto = (s.asignaturas || []).filter(a => a.estado_asig === 'automatico');
-        makeMateriasTable(aAuto);
+        makeActaTable(aAuto, '✓  Reconocida por precedente:', C_GREEN, null);
       });
       children.push(blank(180));
     }
   }
 
   // ── PUNTOS 4 y 5 ─────────────────────────────────────────
-  children.push(pNum(p4Tit));
+  children.push(pPunto(p4Tit));
   children.push(p([r(textoP4)], { after: 200 }));
-  children.push(pNum(p5Tit));
+  children.push(pPunto(p5Tit));
   children.push(p([
     r(`Sin más asuntos que tratar, el/la Presidente/a levanta la sesión en Madrid, a ${formatDate(actaFecha) || '—'}.`),
   ], { after: 480 }));
@@ -3152,7 +3159,7 @@ async function generateActa(conv, solicitudes, overrides = {}) {
   }));
 
   const document = new Document({
-    styles: { default: { document: { run: { font: 'Times New Roman', size: 24 } } } },
+    styles: { default: { document: { run: { font: 'Calibri', size: 24 } } } },
     sections: [{
       properties: {
         page: {
@@ -3162,10 +3169,9 @@ async function generateActa(conv, solicitudes, overrides = {}) {
       },
       footers: {
         default: new Footer({ children: [
-          new Paragraph({ alignment: AlignmentType.CENTER, children: [
-            new TextRun({ children: [PageNumber.CURRENT], font: 'Times New Roman', size: 18, color: '888888' }),
-            new TextRun({ text: ' / ', font: 'Times New Roman', size: 18, color: '888888' }),
-            new TextRun({ children: [PageNumber.TOTAL_PAGES], font: 'Times New Roman', size: 18, color: '888888' }),
+          new Paragraph({ alignment: AlignmentType.RIGHT, children: [
+            new TextRun({ text: `Subcomisión de Reconocimiento de Estudios nº${actaNum} / ${formatDate(actaFecha) || ''} / Pág.: `, font: 'Calibri', size: 18, color: '888888' }),
+            new TextRun({ children: [PageNumber.CURRENT], font: 'Calibri', size: 18, color: '888888' }),
           ]}),
         ]}),
       },
