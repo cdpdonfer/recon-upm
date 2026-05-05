@@ -5121,7 +5121,7 @@ function renderConfig() {
   const labels = { '05IQ': 'Ing. Química', '05IR': 'Ing. Organización', '05TI': 'Tec. Industriales' };
 
   const tabsHtml = grades.map((g, i) => `
-    <button class="tab${i === 0 ? ' active' : ''}" onclick="cfgSwitchTab('${g}')">${g} — ${labels[g]}</button>
+    <button class="tab${i === 0 ? ' active' : ''}" data-grade="${g}" onclick="cfgSwitchTab('${g}')">${g} — ${labels[g]}</button>
   `).join('');
 
   const panelsHtml = grades.map((g, i) => `
@@ -5195,9 +5195,8 @@ function renderConfig() {
 }
 
 function cfgSwitchTab(grado) {
-  document.querySelectorAll('#sec-config .tab').forEach((t, i) => {
-    const g = ['05IQ','05IR','05TI'][i];
-    t.classList.toggle('active', g === grado);
+  document.querySelectorAll('#sec-config .tab').forEach(t => {
+    t.classList.toggle('active', t.dataset.grade === grado);
   });
   document.querySelectorAll('#sec-config .tab-content').forEach(p => {
     p.classList.toggle('active', p.id === `cfg-panel-${grado}`);
