@@ -5203,6 +5203,47 @@ function cfgSwitchTab(grado) {
   });
 }
 
+async function loadConfigMeta() {
+  const grades = ['05IQ', '05IR', '05TI'];
+  for (const g of grades) {
+    const excelMeta = await getConfig(`excel_${g}_meta`).catch(() => null);
+    const precMeta  = await getConfig(`prec_${g}_meta`).catch(() => null);
+    cfgSetStatus('excel', g, excelMeta);
+    cfgSetStatus('prec', g, precMeta);
+  }
+}
+
+function cfgSetStatus(type, grado, meta) {
+  const el = document.getElementById(`cfg-status-${type}-${grado}`);
+  if (!el) return;
+  if (!meta) {
+    el.innerHTML = '<span style="color:var(--tx3)">Sin datos personalizados — usando datos por defecto</span>';
+    return;
+  }
+  const icon  = meta.estado === 'ok' ? '✅' : '❌';
+  const count = type === 'excel'
+    ? `${meta.n_asigs} asignaturas cargadas`
+    : `${meta.n_prec} precedentes cargados`;
+  const fecha = meta.fecha ? new Date(meta.fecha).toLocaleString('es-ES') : '';
+  el.innerHTML = `${icon} ${count}<br><span style="color:var(--tx3);font-size:10px">Actualizado: ${fecha}</span>`;
+}
+
+function cfgSetExcelFile(file, grado) {
+  if (!file) return;
+  if (!window._cfgFiles) window._cfgFiles = {};
+  window._cfgFiles[`excel_${grado}`] = file;
+  const el = document.getElementById(`cfg-preview-excel-${grado}`);
+  if (el) el.textContent = `📄 ${file.name}`;
+}
+
+function cfgSetPrecFile(file, grado) {
+  if (!file) return;
+  if (!window._cfgFiles) window._cfgFiles = {};
+  window._cfgFiles[`prec_${grado}`] = file;
+  const el = document.getElementById(`cfg-preview-prec-${grado}`);
+  if (el) el.textContent = `📄 ${file.name}`;
+}
+
 async function saveAdminApiKey() {
   const k = document.getElementById('admin-apikey')?.value?.trim();
   if (!k) return;
