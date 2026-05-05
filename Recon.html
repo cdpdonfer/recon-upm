@@ -5116,6 +5116,94 @@ async function renderAdmin() {
     </div>`;
 }
 
+function renderConfig() {
+  const grades = ['05IQ', '05IR', '05TI'];
+  const labels = { '05IQ': 'Ing. Química', '05IR': 'Ing. Organización', '05TI': 'Tec. Industriales' };
+
+  const tabsHtml = grades.map((g, i) => `
+    <button class="tab${i === 0 ? ' active' : ''}" onclick="cfgSwitchTab('${g}')">${g} — ${labels[g]}</button>
+  `).join('');
+
+  const panelsHtml = grades.map((g, i) => `
+    <div class="tab-content${i === 0 ? ' active' : ''}" id="cfg-panel-${g}">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:4px">
+
+        <!-- Excel Ponentes -->
+        <div class="card">
+          <div class="card-header">
+            <svg viewBox="0 0 24 24" stroke="var(--green)"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+            <h2>Excel Ponentes</h2>
+          </div>
+          <div class="dz" id="cfg-dz-excel-${g}"
+               onclick="document.getElementById('cfg-in-excel-${g}').click()"
+               ondragover="event.preventDefault();this.classList.add('over')"
+               ondragleave="this.classList.remove('over')"
+               ondrop="event.preventDefault();this.classList.remove('over');cfgSetExcelFile(event.dataTransfer.files[0],'${g}')">
+            <input type="file" id="cfg-in-excel-${g}" accept=".xlsx,.xls"
+                   onchange="cfgSetExcelFile(this.files[0],'${g}')">
+            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+            <p>Arrastra el .xlsx o <strong>selecciona el archivo</strong></p>
+          </div>
+          <div id="cfg-preview-excel-${g}" style="font-size:11px;color:var(--tx3);margin:6px 0;min-height:16px"></div>
+          <button class="btn btn-primary" style="width:100%;margin-top:4px"
+                  onclick="handleExcelUpload('${g}')">Actualizar Excel</button>
+          <div id="cfg-status-excel-${g}" style="font-size:11px;margin-top:8px;min-height:16px"></div>
+        </div>
+
+        <!-- Precedentes PDF -->
+        <div class="card">
+          <div class="card-header">
+            <svg viewBox="0 0 24 24" stroke="var(--blue)"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <h2>Precedentes PDF</h2>
+          </div>
+          <div class="dz" id="cfg-dz-prec-${g}"
+               onclick="document.getElementById('cfg-in-prec-${g}').click()"
+               ondragover="event.preventDefault();this.classList.add('over')"
+               ondragleave="this.classList.remove('over')"
+               ondrop="event.preventDefault();this.classList.remove('over');cfgSetPrecFile(event.dataTransfer.files[0],'${g}')">
+            <input type="file" id="cfg-in-prec-${g}" accept=".pdf"
+                   onchange="cfgSetPrecFile(this.files[0],'${g}')">
+            <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <p>Arrastra el PDF o <strong>selecciónalo</strong></p>
+          </div>
+          <div id="cfg-preview-prec-${g}" style="font-size:11px;color:var(--tx3);margin:6px 0;min-height:16px"></div>
+          <button class="btn btn-primary" style="width:100%;margin-top:4px"
+                  onclick="handlePrecUpload('${g}')">Actualizar Precedentes</button>
+          <div id="cfg-status-prec-${g}" style="font-size:11px;margin-top:8px;min-height:16px"></div>
+          <div style="font-size:10px;color:var(--tx3);margin-top:4px">Procesado con Claude API (visión)</div>
+        </div>
+
+      </div>
+    </div>
+  `).join('');
+
+  const sec = document.getElementById('sec-config');
+  sec.innerHTML = `
+    <div style="padding:20px 24px">
+      <h1 style="font-size:18px;font-weight:700;color:var(--tx);margin-bottom:4px">Configuración</h1>
+      <p style="font-size:12px;color:var(--tx3);margin-bottom:20px">
+        Actualiza los datos de ponentes y precedentes por grado. Los datos se guardan en IndexedDB y persisten entre sesiones.
+      </p>
+      <div class="tabbar">${tabsHtml}</div>
+      ${panelsHtml}
+    </div>
+  `;
+
+  if (!window._cfgFiles) window._cfgFiles = {};
+
+  loadConfigMeta();
+}
+
+function cfgSwitchTab(grado) {
+  document.querySelectorAll('#sec-config .tab').forEach((t, i) => {
+    const g = ['05IQ','05IR','05TI'][i];
+    t.classList.toggle('active', g === grado);
+  });
+  document.querySelectorAll('#sec-config .tab-content').forEach(p => {
+    p.classList.toggle('active', p.id === `cfg-panel-${grado}`);
+  });
+}
+
 async function saveAdminApiKey() {
   const k = document.getElementById('admin-apikey')?.value?.trim();
   if (!k) return;
