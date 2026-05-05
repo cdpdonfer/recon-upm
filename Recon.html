@@ -5244,6 +5244,41 @@ function cfgSetPrecFile(file, grado) {
   if (el) el.textContent = `📄 ${file.name}`;
 }
 
+async function handleExcelUpload(grado) {
+  const file = window._cfgFiles?.[`excel_${grado}`];
+  const statusEl = document.getElementById(`cfg-status-excel-${grado}`);
+  if (!file) {
+    if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">❌ Selecciona un archivo .xlsx primero</span>';
+    return;
+  }
+  if (statusEl) statusEl.innerHTML = '⏳ Procesando...';
+  try {
+    const ab    = await file.arrayBuffer();
+    const wb    = XLSX.read(new Uint8Array(ab), { type: 'array' });
+    const sheet = wb.Sheets[wb.SheetNames[0]];
+    const rows  = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+
+    if (!rows.length) throw new Error('El archivo está vacío o no tiene datos.');
+    const hasCodigo = rows[0].hasOwnProperty('CÓDIGO') || rows[0].hasOwnProperty('CODIGO');
+    if (!hasCodigo) throw new Error('No se encuentra columna CÓDIGO o CODIGO.');
+
+    const gradoOrder = ['05IQ','05IR','05TI'];
+    const idx = gradoOrder.indexOf(grado);
+    if (idx >= 0) S.excelData[idx] = rows;
+
+    await dbPut('planes_cache', { key: grado, data: rows });
+    const meta = { fecha: Date.now(), estado: 'ok', n_asigs: rows.length };
+    await setConfig(`excel_${grado}_meta`, meta);
+
+    updateSeedUI();
+    cfgSetStatus('excel', grado, meta);
+  } catch(err) {
+    const msg = err.message || String(err);
+    if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">❌ Error: ${msg}</span>`;
+    await setConfig(`excel_${grado}_meta`, { fecha: Date.now(), estado: 'error', n_asigs: 0 });
+  }
+}
+
 async function saveAdminApiKey() {
   const k = document.getElementById('admin-apikey')?.value?.trim();
   if (!k) return;
