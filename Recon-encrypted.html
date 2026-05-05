@@ -727,31 +727,13 @@ function isTextLegible(text) {
   return hasPersonalData || hasSubjects;
 }
 
-// ── ENCRYPTED VERSION: anonimiza datos personales antes de enviar a Claude ──
-function anonymizePdfText(text) {
-  // Redactar patrones de datos personales del texto crudo del PDF
-  // antes de enviarlo a Claude
-  let anon = text;
-  // DNI/NIE/Pasaporte: patrones típicos españoles + genéricos
-  anon = anon.replace(/\b[0-9]{8}[A-Za-z]\b/g, '[DNI_REDACTADO]');
-  anon = anon.replace(/\b[XYZxyz][0-9]{7}[A-Za-z]\b/g, '[NIE_REDACTADO]');
-  // Teléfonos: 9 dígitos (España) o con prefijo internacional
-  anon = anon.replace(/(\+34[\s-]?)?[6-9][0-9]{8}\b/g, '[TELEFONO_REDACTADO]');
-  // Emails
-  anon = anon.replace(/[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g, '[EMAIL_REDACTADO]');
-  return anon;
-}
-
 function buildPrompt() {
   const content = [];
   const textLegible = isTextLegible(S.pdfText);
 
-  // ENCRYPTED: usar texto anonimizado para envío a Claude (S.pdfText permanece intacto en memoria)
-  const pdfTextAnon = anonymizePdfText(S.pdfText);
-
   if (textLegible && (!S.pdfPages || !S.pdfPages.length)) {
     // Solo texto — modo económico para PDFs digitales
-    content.push({type:'text', text:`TEXTO DEL PDF:\n${pdfTextAnon}`});
+    content.push({type:'text', text:`TEXTO DEL PDF:\n${S.pdfText}`});
   } else {
     // Modo visión — máx 6 páginas
     const pagesToSend = (S.pdfPages || []).slice(0, 6);
@@ -760,7 +742,7 @@ function buildPrompt() {
       content.push({type:'image', source:{type:'base64', media_type:'image/jpeg', data:b64}});
     });
     if (textLegible) {
-      content.push({type:'text', text:`\nTEXTO EXTRAÍDO:\n${pdfTextAnon.substring(0, 3000)}`});
+      content.push({type:'text', text:`\nTEXTO EXTRAÍDO:\n${S.pdfText.substring(0, 3000)}`});
     }
   }
 
@@ -772,14 +754,12 @@ function buildPrompt() {
     });
   }
 
-  // ENCRYPTED: instrucción al modelo para usar identificador anonimizado
   content.push({type:'text', text:`
 Eres gestor académico UPM. Devuelve ÚNICAMENTE JSON válido sin markdown.
-El alumno debe identificarse como "Alumno 1" — NO incluyas nombre real, DNI, teléfono ni email en la respuesta.
 
-{"datos_personales":{"apellidos":"Alumno","nombre":"1","pasaporte_nie_dni":"REDACTADO","nacionalidad":"","telefono":"","email":"","titulacion_origen":"","universidad_origen":"","pais_origen":"","titulacion_destino":"","fecha_solicitud":""},"asignaturas":[{"codigo_upm":"","nombre_upm":"","origen":[{"codigo_orig":"","nombre_orig":"","nota":"","creditos":"","anio":""},{"codigo_orig":"","nombre_orig":"","nota":"","creditos":"","anio":""},{"codigo_orig":"","nombre_orig":"","nota":"","creditos":"","anio":""}]}]}
+{"datos_personales":{"apellidos":"","nombre":"","pasaporte_nie_dni":"","nacionalidad":"","telefono":"","email":"","titulacion_origen":"","universidad_origen":"","pais_origen":"","titulacion_destino":"","fecha_solicitud":""},"asignaturas":[{"codigo_upm":"","nombre_upm":"","origen":[{"codigo_orig":"","nombre_orig":"","nota":"","creditos":"","anio":""},{"codigo_orig":"","nombre_orig":"","nota":"","creditos":"","anio":""},{"codigo_orig":"","nombre_orig":"","nota":"","creditos":"","anio":""}]}]}
 
-NOTAS: origen siempre 3 elementos (rellenar con vacíos si faltan). Notas en letras→números. titulacion_destino es la titulación UPM destino. SÍ incluir: asignaturas (código+nombre), universidad_origen, titulacion_origen, notas, créditos, fechas. NO incluir: nombre real, DNI/NIE real, teléfono real, email real.`});
+NOTAS: origen siempre 3 elementos (rellenar con vacíos si faltan). Notas en letras→números. titulacion_destino es la titulación UPM destino.`});
 
   return content;
 }
@@ -1271,16 +1251,13 @@ async function startProcessing() {
       }
     }
 
-    // ENCRYPTED: cifrar pdfText con btoa antes de guardar en IndexedDB
-    const pdfTextEncrypted = btoa(unescape(encodeURIComponent(S.pdfText.substring(0, 5000))));
     const result = await saveSolicitud({
       personalData:  S.personalData,
       asignaturas:   S.asignaturas,
       clasificacion: S.clasificacion,
       estado:        S.clasificacion,
       dni:           S.personalData.pasaporte_nie_dni?.trim() || '',
-      pdfText:       pdfTextEncrypted,
-      pdfTextEncoded: true,
+      pdfText:       S.pdfText.substring(0, 5000),
     });
 
     document.getElementById('procbox').classList.remove('on');
@@ -1339,16 +1316,13 @@ async function resolveDuplicate(action, existingId) {
   closeDuplicateModal();
   if (action === 'replace') {
     await deleteSolicitud(existingId);
-    // ENCRYPTED: cifrar pdfText con btoa antes de guardar en IndexedDB
-    const pdfTextEncryptedR = btoa(unescape(encodeURIComponent(S.pdfText.substring(0, 5000))));
     const newId = await dbAdd('solicitudes', {
       personalData:  S.personalData,
       asignaturas:   S.asignaturas,
       clasificacion: S.clasificacion,
       estado:        S.clasificacion,
       dni:           S.personalData.pasaporte_nie_dni?.trim() || '',
-      pdfText:       pdfTextEncryptedR,
-      pdfTextEncoded: true,
+      pdfText:       S.pdfText.substring(0, 5000),
       fecha_procesado:  new Date().toISOString(),
       fecha_modificado: new Date().toISOString(),
     });
