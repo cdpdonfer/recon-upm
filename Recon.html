@@ -5279,6 +5279,94 @@ async function handleExcelUpload(grado) {
   }
 }
 
+function mapPrecRecords(flat) {
+  const byCode = {};
+  flat.filter(r => (r.resultado || '').toLowerCase().startsWith('fav')).forEach(r => {
+    const c = String(r.codigo_upm || '').trim();
+    if (!c) return;
+    if (!byCode[c]) {
+      byCode[c] = {
+        codigo_upm: c,
+        nombre_upm: r.nombre_upm || '',
+        titulaciones: [],
+        reconocidas: [{ codigo: c }],
+      };
+    }
+    byCode[c].titulaciones.push({
+      universidad: r.universidad_origen || '',
+      titulacion:  r.titulacion_origen  || '',
+      asigs_reconocimiento: Array.isArray(r.asignaturas_origen) ? r.asignaturas_origen : [],
+    });
+  });
+  return Object.values(byCode);
+}
+
+async function handlePrecUpload(grado) {
+  const file = window._cfgFiles?.[`prec_${grado}`];
+  const statusEl = document.getElementById(`cfg-status-prec-${grado}`);
+  if (!file) {
+    if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">❌ Selecciona un archivo PDF primero</span>';
+    return;
+  }
+  const apiKey = S.apiKey || document.getElementById('apikey-input')?.value?.trim();
+  if (!apiKey) {
+    if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">❌ Configura la clave API en Administración primero</span>';
+    return;
+  }
+  if (statusEl) statusEl.innerHTML = '⏳ Procesando con IA...';
+  try {
+    const ab  = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(ab) }).promise;
+
+    const pages = [];
+    for (let i = 1; i <= Math.min(pdf.numPages, 10); i++) {
+      const page     = await pdf.getPage(i);
+      const viewport = page.getViewport({ scale: 1.5 });
+      const canvas   = document.createElement('canvas');
+      canvas.width   = viewport.width;
+      canvas.height  = viewport.height;
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      pages.push(canvas.toDataURL('image/jpeg', 0.82).split(',')[1]);
+    }
+
+    const content = [];
+    pages.forEach((b64, i) => {
+      content.push({ type: 'text', text: `=== Página ${i + 1} ===` });
+      content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64 } });
+    });
+    content.push({ type: 'text', text: `Eres gestor académico UPM. Extrae TODOS los reconocimientos de este documento de precedentes del grado ${grado}.\nDevuelve ÚNICAMENTE un array JSON válido, sin markdown, con esta estructura por cada reconocimiento:\n[{"codigo_upm":"","nombre_upm":"","universidad_origen":"","titulacion_origen":"","asignaturas_origen":[""],"resultado":"favorable"}]\n"resultado" es "favorable" o "desfavorable". "asignaturas_origen" son los nombres de las asignaturas de origen reconocidas.\nIncluye todos los registros del documento, uno por cada resolución individual de reconocimiento.` });
+
+    if (statusEl) statusEl.innerHTML = `⏳ Analizando ${pdf.numPages} páginas con IA...`;
+    const raw = await callClaude(content, { model: 'claude-opus-4-7', maxTokens: 16000 });
+
+    let flat;
+    try {
+      const jsonStr = raw.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '').trim();
+      flat = JSON.parse(jsonStr);
+    } catch(parseErr) {
+      throw new Error('La respuesta de Claude no es JSON válido: ' + raw.substring(0, 200));
+    }
+    if (!Array.isArray(flat)) throw new Error('Claude no devolvió un array JSON.');
+
+    const records = mapPrecRecords(flat);
+    if (!records.length) throw new Error('No se encontraron reconocimientos favorables en el documento.');
+
+    await dbPut('precedentes_cache', { key: grado, data: records });
+    const meta = { fecha: Date.now(), estado: 'ok', n_prec: records.length };
+    await setConfig(`prec_${grado}_meta`, meta);
+
+    S.precedentes = S.precedentes.filter(p => p._grado !== grado);
+    records.forEach(r => S.precedentes.push({ ...r, _grado: grado }));
+
+    updateSeedUI();
+    cfgSetStatus('prec', grado, meta);
+  } catch(err) {
+    const msg = err.message || String(err);
+    if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">❌ Error: ${msg}</span>`;
+    await setConfig(`prec_${grado}_meta`, { fecha: Date.now(), estado: 'error', n_prec: 0 }).catch(() => {});
+  }
+}
+
 async function saveAdminApiKey() {
   const k = document.getElementById('admin-apikey')?.value?.trim();
   if (!k) return;
