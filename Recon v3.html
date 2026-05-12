@@ -564,7 +564,12 @@ async function loadFromFSAHandle(handle) {
   const file = await handle.getFile();
   const text = await file.text();
 
-  await loadDBFromText(text);
+  try {
+    await loadDBFromText(text);
+  } catch(e) {
+    alert('Error al cargar la base de datos: ' + e.message);
+    return;
+  }
 
   _fileHandle = handle;
   await persistFSAHandle(handle);
