@@ -176,6 +176,42 @@ tbody tr:hover td{background:var(--s2)}
 .divider{border:none;border-top:1px solid var(--border);margin:14px 0}
 pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--tx2);white-space:pre-wrap;max-height:500px;overflow-y:auto;background:var(--bg);padding:12px;border-radius:var(--r);border:1px solid var(--border);line-height:1.6}
 @media(max-width:900px){.layout{flex-direction:column}.sidebar{width:100%;height:auto;position:relative;top:0}}
+
+/* ── PASSWORD SCREEN ── */
+#pwd-screen {
+  position:fixed;inset:0;z-index:9999;
+  background:var(--bg);
+  display:flex;align-items:center;justify-content:center;
+}
+#pwd-screen.hidden { display:none; }
+#pwd-box {
+  background:var(--surface);border:1px solid var(--border);border-radius:12px;
+  padding:40px 48px;text-align:center;min-width:300px;
+}
+#pwd-box h1 { font-size:20px;font-weight:700;margin-bottom:4px; }
+#pwd-box p  { font-size:13px;color:var(--tx3);margin-bottom:24px; }
+#pwd-input  {
+  width:100%;padding:10px 14px;font-size:15px;letter-spacing:2px;
+  background:var(--bg);border:1px solid var(--border);border-radius:8px;
+  color:var(--tx);outline:none;text-align:center;
+}
+#pwd-input:focus { border-color:var(--blue); }
+#pwd-input.shake {
+  animation:shake .4s ease;border-color:var(--red);
+}
+@keyframes shake {
+  0%,100%{transform:translateX(0)}
+  20%{transform:translateX(-8px)}
+  40%{transform:translateX(8px)}
+  60%{transform:translateX(-6px)}
+  80%{transform:translateX(4px)}
+}
+#pwd-btn {
+  margin-top:14px;width:100%;padding:10px;font-size:14px;
+  background:var(--blue);color:#fff;border:none;border-radius:8px;cursor:pointer;
+}
+#pwd-btn:hover { opacity:.88; }
+#pwd-error { font-size:12px;color:var(--red);margin-top:8px;min-height:18px; }
 </style>
 <script>
 // Aplicar tema guardado antes de renderizar para evitar parpadeo
@@ -186,6 +222,18 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
 </script>
 </head>
 <body>
+
+<!-- ── PASSWORD SCREEN ── -->
+<div id="pwd-screen">
+  <div id="pwd-box">
+    <h1>🔒 ReconUPM v3</h1>
+    <p>Reconocimiento de Créditos · UPM ETSII</p>
+    <input id="pwd-input" type="password" placeholder="Contraseña"
+           onkeydown="if(event.key==='Enter')checkPassword()">
+    <button id="pwd-btn" onclick="checkPassword()">Entrar</button>
+    <div id="pwd-error"></div>
+  </div>
+</div>
 
 <!-- ── TOPBAR ── -->
 <div class="topbar">
@@ -314,6 +362,29 @@ async function decryptDB(fileContent) {
   const data = fromB64(parsed.data);
   const dec  = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, data);
   return new TextDecoder().decode(dec);
+}
+
+let _appUnlocked = false;
+
+function checkPassword() {
+  const input = document.getElementById('pwd-input');
+  const errEl = document.getElementById('pwd-error');
+  if (input.value === DB_PASS) {
+    _appUnlocked = true;
+    document.getElementById('pwd-screen').classList.add('hidden');
+    document.getElementById('pwd-input').value = '';
+    initApp();
+  } else {
+    input.classList.remove('shake');
+    void input.offsetWidth;
+    input.classList.add('shake');
+    input.value = '';
+    errEl.textContent = 'Contraseña incorrecta';
+    setTimeout(() => {
+      input.classList.remove('shake');
+      errEl.textContent = '';
+    }, 1500);
+  }
 }
 
 const DB_NAME    = 'ReconUPM';
@@ -5827,15 +5898,13 @@ async function syncDatabase() {
   }
 }
 
-async function init() {
+async function initApp() {
+  if (!_appUnlocked) return;
   try {
     await openDB();
     document.getElementById('dbStatus').className = 'topbar-db-status ok';
     document.getElementById('dbStatus').innerHTML =
       '<svg width="10" height="10" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="currentColor"/></svg> BD activa';
-
-    // Sincronizar BD al cargar para detectar duplicados
-    await syncDatabase();
   } catch (err) {
     document.getElementById('dbStatus').className = 'topbar-db-status warn';
     document.getElementById('dbStatus').innerHTML =
@@ -5843,22 +5912,13 @@ async function init() {
     console.error('IndexedDB init error:', err);
   }
 
-  // Auto-backup al cerrar (solo si hay datos)
-  window.addEventListener('beforeunload', async () => {
-    const sols = await getAllSolicitudes();
-    if (sols.length > 0) exportBackup();
+  window.addEventListener('beforeunload', () => {
+    if (typeof _fileHandle !== 'undefined' && _fileHandle) saveToFile(true);
   });
 
-  // Cargar API key guardada en memoria
   S.apiKey = (await getConfig('apikey')) || '';
-
-  // Renderizar UI primero — así los elementos seed-status y plan-* existen en el DOM
-  showSection('nueva');
-
-  // Cargar seed DESPUÉS de que el DOM esté listo para mostrar progreso
   await loadSeedIfNeeded();
 
-  // Seed 3 convocatorias por defecto si no existe ninguna
   const convs = await getAllConvocatorias();
   if (!convs.length) {
     for (const nombre of ['Extranjeros', 'Traslado', 'Ampliación']) {
@@ -5866,21 +5926,10 @@ async function init() {
     }
   }
 
-  // Ofrecer importar backup si la BD está vacía
-  const sols = await getAllSolicitudes();
-  if (sols.length === 0) {
-    const statusEl = document.getElementById('seed-status');
-    if (statusEl && !statusEl.textContent.trim()) {
-      statusEl.innerHTML = `Base de datos vacía. <label class="btn btn-secondary btn-sm" style="cursor:pointer;display:inline-flex">
-        Importar backup
-        <input type="file" accept=".json" style="display:none" onchange="importBackup(this.files[0])">
-      </label>`;
-    }
-  }
+  showStartupModal();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  init();
   // Ajustar icono del botón según tema guardado
   if (localStorage.getItem('recon_theme') === 'light') {
     const btn = document.getElementById('themeBtn');
