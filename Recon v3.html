@@ -6269,8 +6269,12 @@ async function initApp() {
     console.error('IndexedDB init error:', err);
   }
 
-  window.addEventListener('beforeunload', () => {
-    if (typeof _fileHandle !== 'undefined' && _fileHandle) saveToFile(true);
+  window.addEventListener('beforeunload', (e) => {
+    if (_fileHandle && _pendingSave) {
+      saveToFile(true);
+      e.preventDefault();
+      e.returnValue = '';
+    }
   });
 
   S.apiKey = (await getConfig('apikey')) || '';
