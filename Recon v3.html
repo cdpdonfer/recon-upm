@@ -240,6 +240,13 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
   background:rgba(251,191,36,.1);border:1px solid var(--amber);
   border-radius:8px;font-size:12px;color:var(--amber);
 }
+
+/* ── FILE STATUS ── */
+.file-status { font-size:11px;padding:3px 10px;border-radius:20px;white-space:nowrap; }
+.file-status.saved  { background:rgba(74,222,128,.1);color:var(--green); }
+.file-status.saving { background:rgba(56,189,248,.1);color:var(--blue); }
+.file-status.error  { background:rgba(248,113,113,.1);color:var(--red); }
+.file-status.nofile { background:rgba(251,191,36,.08);color:var(--amber); }
 </style>
 <script>
 // Aplicar tema guardado antes de renderizar para evitar parpadeo
@@ -312,7 +319,10 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
       <svg width="10" height="10" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="currentColor"/></svg>
       BD activa
     </div>
-    <button class="btn btn-secondary" style="font-size:11px;padding:4px 10px" onclick="exportBackup()">↓ Exportar BD</button>
+    <span class="file-status nofile" id="fileStatus">⚠ Sin archivo</span>
+    <button class="btn btn-secondary" style="font-size:11px;padding:4px 10px"
+            onclick="saveToFile()" title="Guardar BD al archivo ahora">💾 Guardar</button>
+    <button class="btn btn-secondary" style="font-size:11px;padding:4px 10px" onclick="exportBackup()">↓ Backup</button>
     <button class="btn btn-secondary" id="themeBtn" style="font-size:14px;padding:2px 8px;line-height:1" onclick="toggleTheme()" title="Cambiar tema claro/oscuro">☀</button>
   </div>
 </div>
@@ -616,12 +626,31 @@ async function importDecryptedBackup(backup) {
   renderSolicitudes();
 }
 
-// Stub hasta Task 7
+let _savedAgoTimer = null;
+
 function setFileStatus(state) {
   const el = document.getElementById('fileStatus');
   if (!el) return;
-  const labels = { saved:'✓ Guardado', saving:'⟳ Guardando...', error:'✕ Error', nofile:'⚠ Sin archivo' };
-  el.textContent = labels[state] || state;
+  clearTimeout(_savedAgoTimer);
+  el.className = `file-status ${state}`;
+  if (state === 'saved') {
+    let secs = 0;
+    const tick = () => {
+      secs++;
+      el.textContent = secs < 60
+        ? `✓ Guardado hace ${secs}s`
+        : `✓ Guardado hace ${Math.floor(secs/60)}m`;
+      _savedAgoTimer = setTimeout(tick, 1000);
+    };
+    el.textContent = '✓ Guardado';
+    _savedAgoTimer = setTimeout(tick, 1000);
+  } else if (state === 'saving') {
+    el.textContent = '⟳ Guardando...';
+  } else if (state === 'error') {
+    el.textContent = '✕ Error al guardar';
+  } else {
+    el.textContent = '⚠ Sin archivo';
+  }
 }
 
 const DB_NAME    = 'ReconUPM';
@@ -751,6 +780,7 @@ async function saveSolicitud(solicitud) {
 
   if (!solicitud.dni) {
     const id = await dbAdd('solicitudes', newRecord);
+    scheduleFileSave();
     return { duplicate: false, id };
   }
 
@@ -759,6 +789,7 @@ async function saveSolicitud(solicitud) {
 
   try {
     const newId = await dbAdd('solicitudes', newRecord);
+    scheduleFileSave();
     return { duplicate: false, id: newId };
   } catch (err) {
     if (err.name === 'ConstraintError') {
@@ -774,10 +805,12 @@ async function updateSolicitud(id, changes) {
   if (!record) throw new Error(`Solicitud id=${id} not found`);
   const { id: _id, fecha_procesado: _fp, ...safeChanges } = changes;
   await dbPut('solicitudes', { ...record, ...safeChanges, id, fecha_modificado: new Date().toISOString() });
+  scheduleFileSave();
 }
 
-function deleteSolicitud(id) {
-  return dbDelete('solicitudes', id);
+async function deleteSolicitud(id) {
+  await dbDelete('solicitudes', id);
+  scheduleFileSave();
 }
 
 function getAllSolicitudes() {
@@ -1372,6 +1405,67 @@ function autoClassify(asignaturas) {
   return 'comision';
 }
 
+
+/* ============================================================
+   // ── FILE SAVE ────────────────────────────────────────────
+   Guardado automático al archivo vinculado
+   ============================================================ */
+
+async function exportAllData() {
+  const [solicitudes, config, precCache, planCache] = await Promise.all([
+    dbGetAll('solicitudes'),
+    dbGetAll('config'),
+    dbGetAll('precedentes_cache'),
+    dbGetAll('planes_cache'),
+  ]);
+  return {
+    version: 3,
+    exportedAt: new Date().toISOString(),
+    exportedBy: 'Recon v3',
+    solicitudes,
+    config: config.filter(c => c.key !== 'apikey' && c.key !== FSA_HANDLE_KEY),
+    precedentes_cache: precCache,
+    planes_cache:      planCache,
+  };
+}
+
+async function saveToFile(isFinal = false) {
+  if (!_fileHandle) return;
+
+  setFileStatus('saving');
+  try {
+    const data      = await exportAllData();
+    const json      = JSON.stringify(data);
+    const encrypted = await encryptDB(json);
+
+    if (FSA_AVAILABLE && typeof _fileHandle.createWritable === 'function') {
+      const writable = await _fileHandle.createWritable();
+      await writable.write(encrypted);
+      await writable.close();
+    } else {
+      const blob = new Blob([encrypted], { type: 'application/json' });
+      const a    = document.createElement('a');
+      a.href     = URL.createObjectURL(blob);
+      a.download = (_fileHandle.name) || 'recon-db.json';
+      if (!isFinal) a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    _pendingSave = false;
+    setFileStatus('saved');
+  } catch(e) {
+    console.error('Error al guardar:', e);
+    setFileStatus('error');
+  }
+}
+
+function scheduleFileSave() {
+  if (!_fileHandle) return;
+  _pendingSave = true;
+  setFileStatus('saving');
+  clearTimeout(_fileSaveTimer);
+  _fileSaveTimer = setTimeout(() => saveToFile(), 2000);
+}
 
 /* ============================================================
    // ── BACKUP ───────────────────────────────────────────────
