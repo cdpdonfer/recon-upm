@@ -212,6 +212,34 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
 }
 #pwd-btn:hover { opacity:.88; }
 #pwd-error { font-size:12px;color:var(--red);margin-top:8px;min-height:18px; }
+
+/* ── STARTUP MODAL ── */
+#startup-overlay {
+  position:fixed;inset:0;z-index:9998;
+  background:rgba(0,0,0,.55);backdrop-filter:blur(4px);
+  display:flex;align-items:center;justify-content:center;
+}
+#startup-overlay.hidden { display:none; }
+#startup-box {
+  background:var(--surface);border:1px solid var(--border);border-radius:14px;
+  padding:36px 40px;min-width:340px;max-width:420px;
+}
+#startup-box h2 { font-size:17px;font-weight:700;margin-bottom:20px; }
+.startup-btn {
+  display:flex;align-items:flex-start;gap:12px;
+  width:100%;padding:14px 16px;margin-bottom:10px;
+  background:var(--bg);border:1px solid var(--border);border-radius:10px;
+  cursor:pointer;text-align:left;color:var(--tx);
+}
+.startup-btn:hover { border-color:var(--blue);background:var(--s2); }
+.startup-btn .icon { font-size:20px;flex-shrink:0;margin-top:1px; }
+.startup-btn .label { font-size:13px;font-weight:600; }
+.startup-btn .desc  { font-size:11px;color:var(--tx3);margin-top:2px; }
+#startup-v2-notice {
+  margin-top:16px;padding:10px 14px;
+  background:rgba(251,191,36,.1);border:1px solid var(--amber);
+  border-radius:8px;font-size:12px;color:var(--amber);
+}
 </style>
 <script>
 // Aplicar tema guardado antes de renderizar para evitar parpadeo
@@ -234,6 +262,47 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
     <div id="pwd-error"></div>
   </div>
 </div>
+
+<!-- ── STARTUP MODAL ── -->
+<div id="startup-overlay" class="hidden">
+  <div id="startup-box">
+    <h2>Base de datos</h2>
+
+    <button class="startup-btn" id="startup-open-btn" onclick="startupOpenFile()">
+      <span class="icon">📂</span>
+      <div>
+        <div class="label">Abrir base de datos</div>
+        <div class="desc">Selecciona recon-db.json desde tu carpeta compartida</div>
+      </div>
+    </button>
+
+    <button class="startup-btn" id="startup-reconnect-btn" onclick="startupReconnect()" style="display:none">
+      <span class="icon">🔄</span>
+      <div>
+        <div class="label">Reconectar archivo</div>
+        <div class="desc" id="startup-reconnect-desc">recon-db.json</div>
+      </div>
+    </button>
+
+    <button class="startup-btn" onclick="startupNoFile()">
+      <span class="icon">🆕</span>
+      <div>
+        <div class="label">Continuar sin archivo</div>
+        <div class="desc">Los datos se guardan solo en este navegador</div>
+      </div>
+    </button>
+
+    <div id="startup-v2-notice" style="display:none">
+      ⚠ Se encontraron datos de una sesión anterior.
+      <button class="btn btn-secondary btn-sm" style="margin-top:6px;width:100%"
+              onclick="startupExportV2()">Exportar datos como recon-db.json</button>
+    </div>
+  </div>
+</div>
+
+<!-- input file oculto para fallback -->
+<input type="file" id="file-picker-input" accept=".json" style="display:none"
+       onchange="startupFileSelected(this.files[0])">
 
 <!-- ── TOPBAR ── -->
 <div class="topbar">
@@ -385,6 +454,169 @@ function checkPassword() {
       errEl.textContent = '';
     }, 1500);
   }
+}
+
+async function showStartupModal() {
+  showSection('nueva');
+
+  const overlay = document.getElementById('startup-overlay');
+  overlay.classList.remove('hidden');
+
+  if (FSA_AVAILABLE) {
+    const handle = await retrieveFSAHandle();
+    if (handle) {
+      const reconnectBtn  = document.getElementById('startup-reconnect-btn');
+      const reconnectDesc = document.getElementById('startup-reconnect-desc');
+      reconnectBtn.style.display = 'flex';
+      reconnectDesc.textContent  = handle.name + ' · guardado anteriormente';
+      reconnectBtn._handle = handle;
+    }
+  }
+
+  try {
+    const sols = await getAllSolicitudes();
+    if (sols.length > 0) {
+      document.getElementById('startup-v2-notice').style.display = 'block';
+    }
+  } catch(_) {}
+}
+
+function closeStartupModal() {
+  document.getElementById('startup-overlay').classList.add('hidden');
+}
+
+async function startupOpenFile() {
+  if (FSA_AVAILABLE) {
+    try {
+      const [handle] = await window.showOpenFilePicker({
+        types: [{ description: 'Base de datos Recon', accept: { 'application/json': ['.json'] } }],
+        multiple: false,
+      });
+      await loadFromFSAHandle(handle);
+    } catch(e) {
+      if (e.name !== 'AbortError') alert('Error al abrir el archivo: ' + e.message);
+    }
+  } else {
+    document.getElementById('file-picker-input').click();
+  }
+}
+
+async function startupReconnect() {
+  const btn    = document.getElementById('startup-reconnect-btn');
+  const handle = btn._handle;
+  if (!handle) return;
+  const granted = await requestFSAPermission(handle);
+  if (!granted) { alert('Se necesita permiso para acceder al archivo.'); return; }
+  await loadFromFSAHandle(handle);
+}
+
+function startupNoFile() {
+  setFileStatus('nofile');
+  closeStartupModal();
+}
+
+async function startupFileSelected(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    await loadDBFromText(text);
+    closeStartupModal();
+  } catch(e) {
+    alert('Error al cargar el archivo: ' + e.message);
+  }
+}
+
+async function startupExportV2() {
+  try {
+    const [solicitudes, config, precCache, planCache] = await Promise.all([
+      dbGetAll('solicitudes'),
+      dbGetAll('config'),
+      dbGetAll('precedentes_cache'),
+      dbGetAll('planes_cache'),
+    ]);
+    if (!solicitudes.length) { alert('No hay datos para exportar.'); return; }
+    const backup = {
+      version: 3,
+      exportedAt: new Date().toISOString(),
+      exportedBy: 'Recon v3 (migración desde v2)',
+      solicitudes,
+      config: config.filter(c => c.key !== 'apikey' && c.key !== FSA_HANDLE_KEY),
+      precedentes_cache: precCache,
+      planes_cache: planCache,
+    };
+    const encrypted = await encryptDB(JSON.stringify(backup));
+    const blob = new Blob([encrypted], { type: 'application/json' });
+    const a    = document.createElement('a');
+    a.href     = URL.createObjectURL(blob);
+    a.download = `recon-db-migracion-${new Date().toISOString().split('T')[0]}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    alert(`✅ Exportados ${solicitudes.length} registros. Guarda ese archivo en tu carpeta compartida y ábrelo con "Abrir base de datos".`);
+  } catch(e) {
+    alert('Error en la migración: ' + e.message);
+  }
+}
+
+async function loadFromFSAHandle(handle) {
+  const granted = await requestFSAPermission(handle);
+  if (!granted) { alert('Se necesita permiso de lectura/escritura.'); return; }
+
+  const file = await handle.getFile();
+  const text = await file.text();
+
+  await loadDBFromText(text);
+
+  _fileHandle = handle;
+  await persistFSAHandle(handle);
+  setFileStatus('saved');
+  closeStartupModal();
+}
+
+async function loadDBFromText(text) {
+  let jsonStr;
+  try {
+    jsonStr = await decryptDB(text);
+  } catch(e) {
+    throw new Error('No se pudo descifrar el archivo. ¿Es un archivo recon-db.json válido? (' + e.message + ')');
+  }
+
+  const backup = JSON.parse(jsonStr);
+  if (!backup.version || !Array.isArray(backup.solicitudes)) {
+    throw new Error('Formato de base de datos no reconocido.');
+  }
+
+  await importDecryptedBackup(backup);
+}
+
+async function importDecryptedBackup(backup) {
+  const db = await openDB();
+  await new Promise((res, rej) => {
+    const tx = db.transaction(['solicitudes'], 'readwrite');
+    tx.objectStore('solicitudes').clear();
+    tx.oncomplete = res;
+    tx.onerror    = e => rej(e.target.error);
+  });
+
+  for (const s of (backup.solicitudes || [])) {
+    const { id, ...rest } = s;
+    await dbAdd('solicitudes', rest);
+  }
+
+  for (const c of (backup.config || [])) {
+    if (c.key !== 'apikey' && c.key !== FSA_HANDLE_KEY) {
+      await dbPut('config', c);
+    }
+  }
+
+  renderSolicitudes();
+}
+
+// Stub hasta Task 7
+function setFileStatus(state) {
+  const el = document.getElementById('fileStatus');
+  if (!el) return;
+  const labels = { saved:'✓ Guardado', saving:'⟳ Guardando...', error:'✕ Error', nofile:'⚠ Sin archivo' };
+  el.textContent = labels[state] || state;
 }
 
 const DB_NAME    = 'ReconUPM';
@@ -562,6 +794,32 @@ function updateConvocatoria(id, changes) {
 }
 function deleteConvocatoria(id) { return dbDelete('convocatorias', id); }
 
+
+/* ── FILE SYNC STATE ── */
+let _fileHandle     = null;
+let _fileSaveTimer  = null;
+let _pendingSave    = false;
+const FSA_AVAILABLE = typeof window.showOpenFilePicker === 'function';
+const FSA_HANDLE_KEY = 'v3_fsa_handle';
+
+async function persistFSAHandle(handle) {
+  try { await setConfig(FSA_HANDLE_KEY, handle); } catch(_) {}
+}
+
+async function retrieveFSAHandle() {
+  try {
+    const handle = await getConfig(FSA_HANDLE_KEY);
+    if (!handle || typeof handle.queryPermission !== 'function') return null;
+    return handle;
+  } catch(_) { return null; }
+}
+
+async function requestFSAPermission(handle) {
+  const perm = await handle.queryPermission({ mode: 'readwrite' });
+  if (perm === 'granted') return true;
+  const req = await handle.requestPermission({ mode: 'readwrite' });
+  return req === 'granted';
+}
 
 /* ============================================================
    // ── STATE ───────────────────────────────────────────────
