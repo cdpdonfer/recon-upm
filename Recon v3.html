@@ -274,6 +274,12 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
 const DB_PASS  = 'ETSIi';
 const DB_SALT  = new TextEncoder().encode('ReconUPM-v3-salt-2026');
 
+let _keyPromise = null;
+function getKey() {
+  if (!_keyPromise) _keyPromise = deriveKey(DB_PASS);
+  return _keyPromise;
+}
+
 async function deriveKey(password) {
   const keyMaterial = await crypto.subtle.importKey(
     'raw', new TextEncoder().encode(password),
@@ -288,14 +294,14 @@ async function deriveKey(password) {
 }
 
 async function encryptDB(jsonString) {
-  const key = await deriveKey(DB_PASS);
+  const key = await getKey();
   const iv  = crypto.getRandomValues(new Uint8Array(12));
   const enc = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv },
     key,
     new TextEncoder().encode(jsonString)
   );
-  const toB64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+  const toB64 = buf => { const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s); };
   return JSON.stringify({ v: 3, iv: toB64(iv.buffer), data: toB64(enc) });
 }
 
@@ -303,7 +309,7 @@ async function decryptDB(fileContent) {
   const parsed = JSON.parse(fileContent);
   if (!parsed.v || !parsed.iv || !parsed.data) throw new Error('Formato de archivo no reconocido.');
   const fromB64 = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-  const key  = await deriveKey(DB_PASS);
+  const key  = await getKey();
   const iv   = fromB64(parsed.iv);
   const data = fromB64(parsed.data);
   const dec  = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, data);
