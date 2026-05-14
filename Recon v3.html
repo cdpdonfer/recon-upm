@@ -1595,7 +1595,7 @@ function renderNueva() {
     </div>
     <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:10px">
       <input type="checkbox" id="declRespChk"
-             onchange="S.hasDeclResp=this.checked; document.getElementById('declUploadZone').style.display=this.checked?'block':'none'"
+             onchange="S.hasDeclResp=this.checked; document.getElementById('declUploadZone').style.display=this.checked?'block':'none'; if(!this.checked){document.getElementById('declOk').innerHTML=''}"
              style="width:15px;height:15px;accent-color:var(--blue)">
       <span style="font-size:13px">Esta solicitud incluye declaración responsable
         <span style="font-size:11px;color:var(--tx3)">(asignaturas pendientes de nota, convocatoria ordinaria)</span>
@@ -1826,6 +1826,13 @@ function toggleApiVis() {
 function resetNueva() {
   S.pdfFile = null; S.pdfText = ''; S.pdfPages = []; S.certPages = [];
   S.personalData = {}; S.asignaturas = []; S.clasificacion = null; S.currentSolicitudId = null;
+  S.hasDeclResp = false;
+  const chk = document.getElementById('declRespChk');
+  if (chk) { chk.checked = false; }
+  const zone = document.getElementById('declUploadZone');
+  if (zone) { zone.style.display = 'none'; }
+  const declOk = document.getElementById('declOk');
+  if (declOk) { declOk.innerHTML = ''; }
   const sec = document.getElementById('sec-nueva');
   sec._rendered = false;
   renderNueva();
@@ -1906,6 +1913,7 @@ async function startProcessing() {
       estado:        S.clasificacion,
       dni:           S.personalData.pasaporte_nie_dni?.trim() || '',
       pdfText:       S.pdfText.substring(0, 5000),
+      tiene_decl_resp: S.hasDeclResp,
     });
 
     document.getElementById('procbox').classList.remove('on');
