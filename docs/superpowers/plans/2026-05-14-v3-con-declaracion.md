@@ -197,7 +197,8 @@ No incluyas explicaciones ni texto fuera del JSON.` });
 
     declOk.innerHTML = '<span style="color:var(--tx3);font-size:12px">Claude analizando declaración…</span>';
 
-    const raw   = await callClaude(content, apiKey);
+    S.apiKey = apiKey;  // callClaude lee la key de S.apiKey
+    const raw   = await callClaude(content);
     const clean = raw.replace(/```json\n?|```/g, '').trim();
     let parsed;
     try { parsed = JSON.parse(clean); }
@@ -235,16 +236,9 @@ No incluyas explicaciones ni texto fuera del JSON.` });
 }
 ```
 
-- [ ] **Step 2: Verificar la firma de `callClaude`**
+- [ ] **Step 2: Verificar en consola que no hay errores de sintaxis**
 
-Busca la función `callClaude` en V3 para confirmar su firma. Si acepta `(content, apiKey)` o `(messages)` — ajusta la llamada si es necesario. En V3 la llamada típica es `callClaude(buildPrompt())` donde `buildPrompt()` devuelve el array de contenido. Si `callClaude` toma solo el array (la apiKey la lee de `S.apiKey`), cambia la llamada a:
-
-```javascript
-S.apiKey = apiKey;  // asegurarse que S.apiKey está actualizado antes de llamar
-const raw = await callClaude(content);
-```
-
-Revisa la definición de `callClaude` (~línea 1060-1100) y adapta según lo que ves.
+Recarga la página. En DevTools → Console no deben aparecer errores. La función existe pero no se llama hasta que se suba un archivo.
 
 - [ ] **Step 3: Verificar en navegador**
 
