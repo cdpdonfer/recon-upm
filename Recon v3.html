@@ -1781,7 +1781,7 @@ No incluyas explicaciones ni texto fuera del JSON.` });
     declOk.innerHTML = '<span style="color:var(--tx3);font-size:12px">Claude analizando declaración…</span>';
 
     S.apiKey = apiKey;  // callClaude lee la key de S.apiKey
-    const raw   = await callClaude(content, { model: 'claude-sonnet-4-5-20251101', maxTokens: 1200 });
+    const raw   = await callClaude(content, { model: 'claude-sonnet-4-5', maxTokens: 1200 });
     const clean = raw.replace(/```json\n?|```/g, '').trim();
     let parsed;
     try { parsed = JSON.parse(clean); }
