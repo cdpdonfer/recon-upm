@@ -2085,7 +2085,10 @@ async function renderSolicitudes() {
       const isAlert = clasif === 'en_duda';
       const conv    = s.convocatoria_id ? (convMap[s.convocatoria_id]?.nombre || '—') : '—';
       html += `<tr style="${isAlert?'background:var(--redBg)':''}">
-        <td><strong>${name}</strong></td>
+        <td>
+          <strong>${name}</strong>
+          ${s.tiene_decl_resp ? ' <span class="badge b-blue" style="font-size:9px">Dec. Resp.</span>' : ''}
+        </td>
         <td><span class="code">${s.personalData?.pasaporte_nie_dni||'—'}</span></td>
         <td style="font-size:11px;color:var(--tx2)">${univ}</td>
         <td style="text-align:center">${nAsig}</td>
