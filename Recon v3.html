@@ -2267,7 +2267,7 @@ async function openSolicitudDetail(id) {
              style="background:none;border:none;cursor:pointer;color:var(--tx3);font-size:11px;padding:2px 4px" title="Mostrar asignaturas de origen">▶</button>`
         : '';
 
-      return `<tr style="background:${bg};${isDR ? 'border-left:3px solid #38bdf8' : ''}" id="asig-row-${id}-${i}">
+      return `<tr style="background:${bg};${isDR ? 'border-left:3px solid #38bdf8' : ''}" data-is-dr="${isDR}" id="asig-row-${id}-${i}">
         <td style="color:var(--tx3);white-space:nowrap">${expandBtn}${i+1}</td>
         <td><span class="code" style="font-size:11px">${a.codigo_upm||'—'}</span></td>
         <td style="min-width:180px">
@@ -2278,7 +2278,7 @@ async function openSolicitudDetail(id) {
         </td>
         <td>
           <select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px;background:${bg||'var(--surface)'}"
-                  onchange="const _c=({'automatico':'rgba(74,222,128,.07)','favorable':'rgba(74,222,128,.07)','desfavorable':'rgba(248,113,113,.08)','en_duda':'rgba(251,191,36,.08)','manual':'rgba(56,189,248,.07)'}[this.value]||'');this.closest('tr').style.background=_c;this.style.background=_c||'var(--surface)'">
+                  onchange="const _dr=this.closest('tr').dataset.isDr==='true';const _c=_dr?'rgba(56,189,248,.10)':({'automatico':'rgba(74,222,128,.07)','favorable':'rgba(74,222,128,.07)','desfavorable':'rgba(248,113,113,.08)','en_duda':'rgba(251,191,36,.08)','manual':'rgba(56,189,248,.07)'}[this.value]||'');this.closest('tr').style.background=_c;this.style.background=(_dr?'rgba(56,189,248,.10)':_c)||'var(--surface)'">
             ${estadoOpts.replace(`value="${est}"`,`value="${est}" selected`)}
           </select>
         </td>
@@ -2463,11 +2463,11 @@ function sortAsigTable(id, key) {
       <td style="color:var(--tx3)">${o.anio||'—'}</td>
       <td colspan="3"></td></tr>`).join('');
     const expandBtn=origs.length?`<button onclick="toggleOrigRow(${id},${i},${origs.length})" id="orig-btn-${id}-${i}" style="background:none;border:none;cursor:pointer;color:var(--tx3);font-size:11px;padding:2px 4px">▶</button>`:'';
-    return `<tr style="background:${bg};${isDR?'border-left:3px solid #38bdf8':''}" id="asig-row-${id}-${i}">
+    return `<tr style="background:${bg};${isDR?'border-left:3px solid #38bdf8':''}" data-is-dr="${isDR}" id="asig-row-${id}-${i}">
       <td style="color:var(--tx3);white-space:nowrap">${expandBtn}${i+1}</td>
       <td><span class="code" style="font-size:11px">${a.codigo_upm||'—'}</span></td>
       <td style="min-width:180px"><span style="font-size:12px">${a.nombre_upm||'—'}</span>${isDR?' <span class="badge b-blue" style="font-size:9px;vertical-align:middle">⚠ Dec. Resp.</span>':''}${notaBadge}${a.ponente_pie?`<div style="font-size:10px;color:var(--tx3)">${a.ponente_pie}${a.nombre_depto?' · '+a.nombre_depto:''}</div>`:''}${a.motivacion?`<div style="font-size:10px;color:var(--blue);font-style:italic;cursor:default" title="${String(a.motivacion).replace(/"/g,'&quot;')}">💬 ${String(a.motivacion).substring(0,70)}${a.motivacion.length>70?'…':''}</div>`:''}</td>
-      <td><select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px;background:${bg||'var(--surface)'}" onchange="const _c=({'automatico':'rgba(74,222,128,.07)','favorable':'rgba(74,222,128,.07)','desfavorable':'rgba(248,113,113,.08)','en_duda':'rgba(251,191,36,.08)','manual':'rgba(56,189,248,.07)'}[this.value]||'');this.closest('tr').style.background=_c;this.style.background=_c||'var(--surface)'">${estadoOpts.replace(`value="${est}"`,`value="${est}" selected`)}</select></td>
+      <td><select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px;background:${bg||'var(--surface)'}" onchange="const _dr=this.closest('tr').dataset.isDr==='true';const _c=_dr?'rgba(56,189,248,.10)':({'automatico':'rgba(74,222,128,.07)','favorable':'rgba(74,222,128,.07)','desfavorable':'rgba(248,113,113,.08)','en_duda':'rgba(251,191,36,.08)','manual':'rgba(56,189,248,.07)'}[this.value]||'');this.closest('tr').style.background=_c;this.style.background=(_dr?'rgba(56,189,248,.10)':_c)||'var(--surface)'">${estadoOpts.replace(`value="${est}"`,`value="${est}" selected`)}</select></td>
       <td><input class="form-input" data-asig="${i}" data-field="resolucion" value="${String(a.resolucion||'').replace(/"/g,'&quot;')}" style="font-size:11px;padding:3px 6px;min-width:90px"></td>
       <td style="font-size:11px;color:var(--tx2)">${a.creditos_upm||'—'}</td>
       <td style="font-size:11px;color:var(--tx3)">${a.tipo||'—'}</td>
