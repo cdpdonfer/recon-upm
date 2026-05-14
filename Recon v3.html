@@ -484,29 +484,57 @@ function checkPassword() {
   }
 }
 
-async function showStartupModal() {
+async function showStartupModal(opts = {}) {
   showSection('nueva');
-
   const overlay = document.getElementById('startup-overlay');
   overlay.classList.remove('hidden');
 
-  if (FSA_AVAILABLE) {
-    const handle = await retrieveFSAHandle();
-    if (handle) {
-      const reconnectBtn  = document.getElementById('startup-reconnect-btn');
-      const reconnectDesc = document.getElementById('startup-reconnect-desc');
-      reconnectBtn.style.display = 'flex';
-      reconnectDesc.textContent  = handle.name + ' · guardado anteriormente';
-      reconnectBtn._handle = handle;
-    }
+  // Variante B: handle conocido, mostrar reconexión prominente
+  if (opts.hasHandle) {
+    const btn  = document.getElementById('startup-reconnect-btn');
+    const desc = document.getElementById('startup-reconnect-desc');
+    btn.style.display = 'flex';
+    desc.textContent  = opts.hasHandle.name + ' · guardado anteriormente';
+    btn._handle = opts.hasHandle;
   }
 
+  // Variante C: error de auto-carga
+  if (opts.error) {
+    const notice = document.getElementById('startup-error-notice');
+    notice.style.display = 'block';
+    notice.textContent   = '⚠ ' + opts.error;
+  }
+
+  // Aviso datos V2 en IndexedDB (sin cambios)
   try {
     const sols = await getAllSolicitudes();
     if (sols.length > 0) {
       document.getElementById('startup-v2-notice').style.display = 'block';
     }
   } catch(_) {}
+}
+
+async function tryAutoLoad() {
+  if (!FSA_AVAILABLE) { showStartupModal(); return; }
+  const handle = await retrieveFSAHandle();
+  if (!handle) { showStartupModal(); return; }
+
+  let perm;
+  try { perm = await handle.queryPermission({ mode: 'readwrite' }); }
+  catch(_) { showStartupModal(); return; }
+
+  if (perm === 'granted') {
+    try {
+      await loadFromFSAHandle(handle);
+      // Carga silenciosa — no mostrar modal
+    } catch(e) {
+      showStartupModal({ error: 'No se pudo cargar "' + handle.name + '": ' + e.message });
+    }
+    return;
+  }
+
+  // perm === 'prompt' — necesita gesto del usuario
+  showStartupModal({ hasHandle: handle });
 }
 
 function closeStartupModal() {
