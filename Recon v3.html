@@ -533,6 +533,12 @@ async function tryAutoLoad() {
     return;
   }
 
+  if (perm === 'denied') {
+    // Acceso revocado — no mostrar botón de reconexión, solo error informativo
+    showStartupModal({ error: 'Acceso al archivo anterior denegado. Selecciona el archivo manualmente.' });
+    return;
+  }
+
   // perm === 'prompt' — necesita gesto del usuario
   showStartupModal({ hasHandle: handle });
 }
