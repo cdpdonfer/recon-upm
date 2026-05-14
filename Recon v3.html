@@ -1595,7 +1595,7 @@ function renderNueva() {
     </div>
     <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:10px">
       <input type="checkbox" id="declRespChk"
-             onchange="S.hasDeclResp=this.checked; document.getElementById('declUploadZone').style.display=this.checked?'block':'none'; if(!this.checked){document.getElementById('declOk').innerHTML=''}"
+             onchange="S.hasDeclResp=this.checked; document.getElementById('declUploadZone').style.display=this.checked?'block':'none'; if(!this.checked){document.getElementById('declOk').innerHTML='';S.asignaturas=S.asignaturas.filter(function(a){return !a.declaracion_responsable})}"
              style="width:15px;height:15px;accent-color:var(--blue)">
       <span style="font-size:13px">Esta solicitud incluye declaración responsable
         <span style="font-size:11px;color:var(--tx3)">(asignaturas pendientes de nota, convocatoria ordinaria)</span>
@@ -1879,13 +1879,16 @@ async function startProcessing() {
     catch { throw new Error('Claude devolvió JSON inválido. Intenta de nuevo.'); }
 
     S.personalData = parsed.datos_personales || {};
+    // Save any DR subjects added before processing began
+    const drSubjectsBefore = S.asignaturas.filter(a => a.declaracion_responsable);
+
     let rows = parsed.asignaturas || [];
     setPS('Cruzando con planes de estudio…', `${rows.length} asignaturas encontradas`);
     rows = enrichExcel(rows);
     setPS('Buscando precedentes…', `Comparando contra ${S.precedentes.length} registros`);
     rows = enrichPrec(rows);
-    S.asignaturas    = rows;
-    S.clasificacion  = autoClassify(rows);
+    S.asignaturas    = [...rows, ...drSubjectsBefore];
+    S.clasificacion  = autoClassify(S.asignaturas);
 
     // Detección de duplicado por DNI
     const dni = S.personalData?.pasaporte_nie_dni?.trim();
