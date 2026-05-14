@@ -2577,6 +2577,16 @@ async function saveAsignaturaInline(id, i) {
   openSolicitudDetail(id);
 }
 
+async function toggleDeclResp(solId, asigIdx) {
+  const s = await dbGet('solicitudes', solId);
+  if (!s || !s.asignaturas?.[asigIdx]) return;
+  const newAsig = s.asignaturas.map((a, i) =>
+    i !== asigIdx ? a : { ...a, declaracion_responsable: !a.declaracion_responsable }
+  );
+  await updateSolicitud(solId, { asignaturas: newAsig });
+  openSolicitudDetail(solId);
+}
+
 async function addAsignaturaToSolicitud(id) {
   const s = await dbGet('solicitudes', id);
   if (!s) return;
