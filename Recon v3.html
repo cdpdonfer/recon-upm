@@ -6478,7 +6478,7 @@ async function initApp() {
     }
   }
 
-  showStartupModal();
+  await tryAutoLoad();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
