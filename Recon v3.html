@@ -1740,9 +1740,11 @@ async function handleCertFile(file) {
 
 async function handleDeclRespFile(file) {
   if (!file) return;
+  if (file.type !== 'application/pdf') return showErr('Selecciona un PDF para la declaración responsable.');
   const apiKey = document.getElementById('apikey-input')?.value?.trim();
   if (!apiKey) return showErr('Introduce tu clave API antes de subir la declaración.');
 
+  hideErr();
   const declOk = document.getElementById('declOk');
   declOk.innerHTML = '<span style="color:var(--tx3);font-size:12px">Leyendo declaración…</span>';
 
@@ -1779,7 +1781,7 @@ No incluyas explicaciones ni texto fuera del JSON.` });
     declOk.innerHTML = '<span style="color:var(--tx3);font-size:12px">Claude analizando declaración…</span>';
 
     S.apiKey = apiKey;  // callClaude lee la key de S.apiKey
-    const raw   = await callClaude(content);
+    const raw   = await callClaude(content, { model: 'claude-sonnet-4-5-20251101', maxTokens: 1200 });
     const clean = raw.replace(/```json\n?|```/g, '').trim();
     let parsed;
     try { parsed = JSON.parse(clean); }
