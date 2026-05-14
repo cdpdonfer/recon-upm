@@ -1738,6 +1738,84 @@ async function handleCertFile(file) {
   } catch(e) { showErr('Error en certificado: ' + e.message); }
 }
 
+async function handleDeclRespFile(file) {
+  if (!file) return;
+  const apiKey = document.getElementById('apikey-input')?.value?.trim();
+  if (!apiKey) return showErr('Introduce tu clave API antes de subir la declaración.');
+
+  const declOk = document.getElementById('declOk');
+  declOk.innerHTML = '<span style="color:var(--tx3);font-size:12px">Leyendo declaración…</span>';
+
+  try {
+    // Leer PDF con pdf.js (igual que handlePdfFile)
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    const pages = [];
+    for (let p = 1; p <= Math.min(pdf.numPages, 4); p++) {
+      const page = await pdf.getPage(p);
+      const viewport = page.getViewport({ scale: 1.5 });
+      const canvas = document.createElement('canvas');
+      canvas.width  = viewport.width;
+      canvas.height = viewport.height;
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      pages.push(canvas.toDataURL('image/jpeg', 0.85).split(',')[1]);
+    }
+
+    // Construir contenido para Claude
+    const content = [];
+    pages.forEach((b64, i) => {
+      content.push({ type: 'text', text: `Página ${i + 1} de la declaración responsable:` });
+      content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64 } });
+    });
+    content.push({ type: 'text', text: `
+Eres un asistente de reconocimiento de créditos universitarios.
+Analiza este documento de declaración responsable de un alumno.
+Extrae la lista de asignaturas que el alumno declara que va a superar en la convocatoria ordinaria.
+Devuelve SOLO un JSON válido sin markdown con este formato:
+{"asignaturas":[{"nombre_orig":"","codigo_orig":"","creditos":""}]}
+Si un campo no aparece en el documento, devuélvelo como cadena vacía.
+No incluyas explicaciones ni texto fuera del JSON.` });
+
+    declOk.innerHTML = '<span style="color:var(--tx3);font-size:12px">Claude analizando declaración…</span>';
+
+    S.apiKey = apiKey;  // callClaude lee la key de S.apiKey
+    const raw   = await callClaude(content);
+    const clean = raw.replace(/```json\n?|```/g, '').trim();
+    let parsed;
+    try { parsed = JSON.parse(clean); }
+    catch { throw new Error('Claude devolvió JSON inválido en la declaración. Intenta de nuevo.'); }
+
+    const extraidas = (parsed.asignaturas || []).filter(r => r.nombre_orig);
+    if (!extraidas.length) {
+      declOk.innerHTML = '<span style="color:var(--amber);font-size:12px">⚠ No se detectaron asignaturas. Márcalas manualmente.</span>';
+      return;
+    }
+
+    // Construir objetos asignatura con flag DR
+    const nuevasAsigs = extraidas.map(r => ({
+      codigo_upm: '', nombre_upm: r.nombre_orig, creditos_upm: r.creditos || '',
+      tipo: '', curso: '', ponente_pie: '', nombre_pila: '',
+      tratamiento: '', nombre_depto: '', email_ponente: '',
+      origen: [
+        { codigo_orig: r.codigo_orig || '', nombre_orig: r.nombre_orig,
+          nota: '', creditos: r.creditos || '', anio: '' },
+        {}, {}
+      ],
+      _excelMatch: false, _precMatches: [], _precCount: 0,
+      estado_asig: 'pendiente', resolucion: '',
+      declaracion_responsable: true
+    }));
+
+    // Acumular (no reemplazar) en S.asignaturas
+    S.asignaturas = [...S.asignaturas, ...nuevasAsigs];
+
+    declOk.innerHTML = `<span style="color:var(--green);font-size:12px">✓ ${extraidas.length} asignatura(s) de declaración responsable añadidas</span>`;
+
+  } catch (err) {
+    declOk.innerHTML = `<span style="color:var(--red);font-size:12px">Error: ${err.message}</span>`;
+  }
+}
+
 function toggleApiVis() {
   const inp = document.getElementById('apikey-input');
   inp.type = inp.type === 'password' ? 'text' : 'password';
