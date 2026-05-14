@@ -873,6 +873,7 @@ const S = {
   personalData: {},
   asignaturas: [],
   clasificacion: null, // 'automatico'|'comision'|'en_duda'
+  hasDeclResp: false,  // refleja el checkbox de declaración responsable
   currentSolicitudId: null,
 
   // Datos de referencia (cargados desde IndexedDB / recon-data.js)
@@ -2462,7 +2463,8 @@ async function addAsignaturaToSolicitud(id) {
     codigo_upm:'', nombre_upm:'', creditos_upm:'', tipo:'', curso:'',
     ponente_pie:'', nombre_pila:'', tratamiento:'', nombre_depto:'', email_ponente:'',
     origen:[{},{},{}], _excelMatch:false, _precMatches:[], _precCount:0,
-    estado_asig:'pendiente', resolucion:''
+    estado_asig:'pendiente', resolucion:'',
+    declaracion_responsable: false
   }];
   const newClasif = autoClassify(newAsig);
   await updateSolicitud(id, { asignaturas: newAsig, clasificacion: newClasif, estado: newClasif });
