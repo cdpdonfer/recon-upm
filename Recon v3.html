@@ -247,6 +247,12 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
   background:rgba(251,191,36,.1);border:1px solid var(--amber);
   border-radius:8px;font-size:12px;color:var(--amber);
 }
+#startup-error-notice {
+  padding:10px 14px;
+  background:rgba(251,191,36,.1);border:1px solid var(--amber);
+  border-radius:8px;font-size:12px;color:var(--amber);
+  margin-bottom:12px;
+}
 
 /* ── FILE STATUS ── */
 .file-status { font-size:11px;padding:3px 10px;border-radius:20px;white-space:nowrap; }
@@ -282,13 +288,10 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
   <div id="startup-box">
     <h2>Base de datos</h2>
 
-    <!-- Variante C: error de auto-carga (oculto por defecto) -->
-    <div id="startup-error-notice" style="display:none;
-         background:rgba(251,191,36,.1);border:1px solid var(--amber,#f59e0b);
-         border-radius:8px;padding:10px 14px;font-size:12px;color:var(--amber,#d97706);
-         margin-bottom:12px"></div>
+    <!-- error de auto-carga (oculto por defecto) -->
+    <div id="startup-error-notice" style="display:none"></div>
 
-    <!-- Variante B: reconexión prominente (oculto por defecto, aparece PRIMERO) -->
+    <!-- reconectar sesión anterior (oculto por defecto) -->
     <button class="startup-btn startup-btn-primary" id="startup-reconnect-btn"
             onclick="startupReconnect()" style="display:none">
       <span class="icon">🔄</span>
