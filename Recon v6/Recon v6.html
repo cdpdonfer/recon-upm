@@ -4651,7 +4651,7 @@ async function exportarParaAccessV2(id) {
   const ESTADOS_VALIDOS = new Set(['favorable','desfavorable','automatico','correo_enviado']);
 
   try {
-    const solicitud = await DB.solicitudes.get(id);
+    const solicitud = await dbGet('solicitudes', id);
     if (!solicitud) {
       alert('Solicitud no encontrada');
       return;
