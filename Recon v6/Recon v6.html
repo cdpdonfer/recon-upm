@@ -4474,7 +4474,7 @@ Sub InsertarAsignaturas(oDb, sJson, nSolicitudID, ByRef sErr)
         oDb.Execute sSQL
 
         ' Insertar asignaturas de origen
-        sOrigenArray = ExtractJsonValue(sAsig, "origenes")
+        sOrigenArray = ParseJsonArray(sAsig, "origenes")
         nOrigenCount = GetJsonObjectCount(sOrigenArray)
 
         For j = 0 To nOrigenCount - 1
