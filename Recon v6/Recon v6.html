@@ -328,8 +328,9 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
             onclick="startupReconnect()" style="display:none">
       <span class="icon">🔄</span>
       <div>
-        <div class="label">Cargar sesión anterior</div>
+        <div class="label">Continuar con la sesión guardada</div>
         <div class="desc" id="startup-reconnect-desc">recon-db.json</div>
+        <div class="desc" style="margin-top:3px;font-style:italic">El navegador pedirá permiso de acceso al archivo</div>
       </div>
     </button>
 
@@ -350,7 +351,7 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
     </button>
 
     <div id="startup-v2-notice" style="display:none">
-      ⚠ Se encontraron datos de una sesión anterior.
+      ⚠ Tienes datos solo en este navegador (sin archivo vinculado). Exporta para no perderlos.
       <button class="btn btn-secondary btn-sm" style="margin-top:6px;width:100%"
               onclick="startupExportV2()">Exportar datos como recon-db.json</button>
     </div>
@@ -537,13 +538,15 @@ async function showStartupModal(opts = {}) {
     notice.textContent   = '⚠ ' + opts.error;
   }
 
-  // Aviso datos V2 en IndexedDB (sin cambios)
-  try {
-    const sols = await getAllSolicitudes();
-    if (sols.length > 0) {
-      document.getElementById('startup-v2-notice').style.display = 'block';
-    }
-  } catch(_) {}
+  // Aviso datos sin archivo: solo mostrar si no hay un handle conocido al que reconectar
+  if (!opts.hasHandle) {
+    try {
+      const sols = await getAllSolicitudes();
+      if (sols.length > 0) {
+        document.getElementById('startup-v2-notice').style.display = 'block';
+      }
+    } catch(_) {}
+  }
 }
 
 async function tryAutoLoad() {
