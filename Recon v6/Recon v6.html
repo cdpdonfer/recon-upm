@@ -4508,6 +4508,11 @@ Sub InsertarAsignaturas(oConn, sJson, nSolicitudID, ByRef sErr)
         sNotaAlfaD = ExtractJsonValue(sAsig, "nota_alfa_destino")
         sEsOpt = ExtractJsonValue(sAsig, "es_optativa")
 
+        ' Normalizar numéricos de destino
+        sCreditos = Replace(sCreditos, ",", ".")
+        If sCreditos = "" Or Not IsNumeric(sCreditos) Then sCreditos = "0"
+        sNotaD = Replace(sNotaD, ",", ".")
+
         ' Insertar asignatura de destino
         If LCase(sEsOpt) = "true" Then
             sSQL = "INSERT INTO ASIG_DESTINO_OPT " & _
@@ -4538,6 +4543,11 @@ Sub InsertarAsignaturas(oConn, sJson, nSolicitudID, ByRef sErr)
             sNotaOrig = ExtractJsonValue(sOrigen, "nota_orig")
             sCreditosOrig = ExtractJsonValue(sOrigen, "creditos_orig")
             sTipoRecon = ExtractJsonValue(sOrigen, "tipo_recon")
+
+            ' Normalizar numéricos: coma española → punto, vacío → 0
+            sCreditosOrig = Replace(sCreditosOrig, ",", ".")
+            If sCreditosOrig = "" Or Not IsNumeric(sCreditosOrig) Then sCreditosOrig = "0"
+            sNotaOrig = Replace(sNotaOrig, ",", ".")
 
             sSQL = "INSERT INTO ASIG_ORIGEN " & _
                    "(ID_SOLICITUD, UNIV_ORIGEN, CENTRO_ORIGEN, TITUL_ORIGEN, ASIGNATURA, TIPO_RECON, CREDITOS, NOTA) " & _
