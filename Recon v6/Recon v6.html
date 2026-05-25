@@ -3876,8 +3876,7 @@ async function generateAccessVBSData(id) {
   const solicitud = await dbGet('solicitudes', id);
   if (!solicitud) throw new Error('Solicitud no encontrada');
 
-  // Obtiene config
-  const config = await dbGetAll('config');
+  // Obtiene convocatorias
   const convocatorias = await getAllConvocatorias();
 
   // Estructura de datos para VBS
