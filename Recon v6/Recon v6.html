@@ -692,18 +692,42 @@ async function loadDBFromText(text) {
 
 async function importDecryptedBackup(backup) {
   const db = await openDB();
+
+  // Limpiar y restaurar solicitudes
   await new Promise((res, rej) => {
     const tx = db.transaction(['solicitudes'], 'readwrite');
     tx.objectStore('solicitudes').clear();
     tx.oncomplete = res;
     tx.onerror    = e => rej(e.target.error);
   });
-
   for (const s of (backup.solicitudes || [])) {
     const { id, ...rest } = s;
     await dbAdd('solicitudes', rest);
   }
 
+  // Limpiar y restaurar convocatorias
+  if (Array.isArray(backup.convocatorias) && backup.convocatorias.length > 0) {
+    await new Promise((res, rej) => {
+      const tx = db.transaction(['convocatorias'], 'readwrite');
+      tx.objectStore('convocatorias').clear();
+      tx.oncomplete = res;
+      tx.onerror    = e => rej(e.target.error);
+    });
+    for (const c of backup.convocatorias) {
+      const { id, ...rest } = c;
+      await dbAdd('convocatorias', rest);
+    }
+  }
+
+  // Restaurar caches de precedentes y planes
+  for (const item of (backup.precedentes_cache || [])) {
+    await dbPut('precedentes_cache', item);
+  }
+  for (const item of (backup.planes_cache || [])) {
+    await dbPut('planes_cache', item);
+  }
+
+  // Restaurar config (sin API key ni handle FSA)
   for (const c of (backup.config || [])) {
     if (c.key !== 'apikey' && c.key !== FSA_HANDLE_KEY) {
       await dbPut('config', c);
@@ -1920,11 +1944,12 @@ function autoClassify(asignaturas) {
    ============================================================ */
 
 async function exportAllData() {
-  const [solicitudes, config, precCache, planCache] = await Promise.all([
+  const [solicitudes, config, precCache, planCache, convocatorias] = await Promise.all([
     dbGetAll('solicitudes'),
     dbGetAll('config'),
     dbGetAll('precedentes_cache'),
     dbGetAll('planes_cache'),
+    dbGetAll('convocatorias'),
   ]);
   return {
     version: 3,
@@ -1934,6 +1959,7 @@ async function exportAllData() {
     config: config.filter(c => c.key !== 'apikey' && c.key !== FSA_HANDLE_KEY),
     precedentes_cache: precCache,
     planes_cache:      planCache,
+    convocatorias,
   };
 }
 
@@ -1982,11 +2008,12 @@ function scheduleFileSave() {
 
 async function exportBackup() {
   try {
-    const [solicitudes, config, precCache, planCache] = await Promise.all([
+    const [solicitudes, config, precCache, planCache, convocatorias] = await Promise.all([
       dbGetAll('solicitudes'),
       dbGetAll('config'),
       dbGetAll('precedentes_cache'),
       dbGetAll('planes_cache'),
+      dbGetAll('convocatorias'),
     ]);
     const backup = {
       version: 3,
@@ -1995,6 +2022,7 @@ async function exportBackup() {
       config: config.filter(c => c.key !== 'apikey'), // no exportar la API key
       precedentes_cache: precCache,
       planes_cache: planCache,
+      convocatorias,
     };
     const json = JSON.stringify(backup, null, 2);
     const blob = new Blob([json], {type:'application/json'});
@@ -2036,7 +2064,16 @@ async function importBackup(file) {
         if (!existing) await dbPut('precedentes_cache', item);
       }
     }
-    alert(`Importación completada:\n✅ ${importadas} solicitudes importadas\n⏭ ${omitidas} omitidas (DNI duplicado)`);
+    let convsImportadas = 0;
+    if (Array.isArray(backup.convocatorias)) {
+      for (const c of backup.convocatorias) {
+        const { id, ...rest } = c;
+        await dbAdd('convocatorias', rest);
+        convsImportadas++;
+      }
+    }
+    const convMsg = convsImportadas ? `\n✅ ${convsImportadas} convocatorias importadas` : '';
+    alert(`Importación completada:\n✅ ${importadas} solicitudes importadas\n⏭ ${omitidas} omitidas (DNI duplicado)${convMsg}`);
     renderSolicitudes();
   } catch(e) {
     alert('Error importando backup: ' + e.message);
