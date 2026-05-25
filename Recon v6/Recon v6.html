@@ -4430,48 +4430,62 @@ End If
 
 ' (SelectAccessDatabase eliminado: ahora se usa oAccApp.FileDialog directamente)
 
-Function InsertarSolicitud(oDb, sJson, ByRef sErr)
-    Dim oRS, nNewID, sDNI, sNombre, sApellido1, sApellido2, sEmail, sTelefono
-    Dim sSQL
+' Constantes de esquema (segun BD real)
+'   CENTRO ETSII = 5
+'   PLAN destino = 05TI
+'   SOLIC_PROC = "Universidad", PAGADA_TASA = 1, RECONTRANS = "Reconocimiento"
 
-    sDNI = ExtractJsonValue(sJson, "dni")
-    sNombre = EscapeSQL(ExtractJsonValue(sJson, "nombre"))
-    sApellido1 = EscapeSQL(ExtractJsonValue(sJson, "apellido1"))
-    sApellido2 = EscapeSQL(ExtractJsonValue(sJson, "apellido2"))
-    sEmail = EscapeSQL(ExtractJsonValue(sJson, "email"))
-    sTelefono = ExtractJsonValue(sJson, "telefono")
+Function InsertarSolicitud(oDb, sJson, ByRef sErr)
+    Dim oRS, oRSI, nNewID
+    Dim sDNI, sNombre, sApellido1, sApellido2, sEmail, sTelefono, sCursoAcadem
+
+    sDNI         = ExtractJsonValue(sJson, "dni")
+    sNombre      = ExtractJsonValue(sJson, "nombre")
+    sApellido1   = ExtractJsonValue(sJson, "apellido1")
+    sApellido2   = ExtractJsonValue(sJson, "apellido2")
+    sEmail       = ExtractJsonValue(sJson, "email")
+    sTelefono    = ExtractJsonValue(sJson, "telefono")
+    sCursoAcadem = ExtractJsonValue(sJson, "curso_academ")
+    If sCursoAcadem = "" Then sCursoAcadem = "2026-27"
 
     On Error Resume Next
 
     ' Verificar si DNI ya existe
-    sSQL = "SELECT ID FROM SOLICITUDES WHERE DNI = '" & sDNI & "'"
-    Set oRS = oDb.OpenRecordset(sSQL)
+    Set oRS = oDb.OpenRecordset("SELECT ID FROM SOLICITUDES WHERE DNI = '" & Replace(sDNI, "'", "''") & "'")
+    If Err.Number <> 0 Then
+        sErr = "Error consultando SOLICITUDES por DNI: " & Err.Description
+        InsertarSolicitud = 0
+        Exit Function
+    End If
 
     If Not oRS.EOF Then
-        ' Ya existe — actualizar campos basicos
+        ' UPDATE registro existente
         nNewID = oRS.Fields("ID").Value
         oRS.Close
 
-        sSQL = "UPDATE SOLICITUDES SET NOMBRE='" & sNombre & "', APELLIDO1='" & sApellido1 & "', " & _
-               "APELLIDO2='" & sApellido2 & "', EMAIL='" & sEmail & "', TELEFONO='" & sTelefono & "', " & _
-               "FECHA_ESTADO=Date(), ESTADO='actualizado' WHERE ID=" & nNewID
-        oDb.Execute sSQL, 64
+        Set oRSI = oDb.OpenRecordset("SELECT * FROM SOLICITUDES WHERE ID=" & nNewID, 2)
+        oRSI.Edit
+        oRSI.Fields("NOMBRE").Value    = sNombre
+        oRSI.Fields("APELLIDO1").Value = sApellido1
+        oRSI.Fields("APELLIDO2").Value = sApellido2
+        oRSI.Fields("EMAIL").Value     = sEmail
+        oRSI.Fields("TELEFONO").Value  = sTelefono
+        oRSI.Fields("FECHA_ESTADO").Value = Date()
+        oRSI.Fields("ESTADO").Value    = "actualizado"
+        oRSI.Update
         If Err.Number <> 0 Then
-            sErr = "Error en UPDATE: " & Err.Description
+            sErr = "Error UPDATE SOLICITUDES: " & Err.Description
+            On Error Resume Next
+            oRSI.CancelUpdate
+            oRSI.Close
             InsertarSolicitud = 0
             Exit Function
         End If
+        oRSI.Close
     Else
-        ' Nuevo registro — usar AddNew/Update para que ValidationRule propague errores
         oRS.Close
 
-        Dim oRSI
-        ' Intentar dbOpenTable (1); si es tabla vinculada usar dbOpenDynaset (2)
-        Set oRSI = oDb.OpenRecordset("SOLICITUDES", 1)
-        If Err.Number <> 0 Then
-            Err.Clear
-            Set oRSI = oDb.OpenRecordset("SOLICITUDES", 2)
-        End If
+        Set oRSI = oDb.OpenRecordset("SOLICITUDES", 2)
         If Err.Number <> 0 Or oRSI Is Nothing Then
             sErr = "No se pudo abrir tabla SOLICITUDES: " & Err.Description
             InsertarSolicitud = 0
@@ -4479,21 +4493,26 @@ Function InsertarSolicitud(oDb, sJson, ByRef sErr)
         End If
 
         oRSI.AddNew
-        oRSI.Fields("DNI").Value       = sDNI
-        oRSI.Fields("NOMBRE").Value    = sNombre
-        oRSI.Fields("APELLIDO1").Value = sApellido1
-        oRSI.Fields("APELLIDO2").Value = sApellido2
-        oRSI.Fields("EMAIL").Value     = sEmail
-        oRSI.Fields("TELEFONO").Value  = sTelefono
-        oRSI.Fields("CENTRO").Value    = "ETSII"
-        oRSI.Fields("PLAN").Value      = "05TI"
-        oRSI.Fields("CURSO_ACADEM").Value = "2026-27"
-        oRSI.Fields("ESTADO").Value    = "nuevo"
+        ' Requeridos
+        oRSI.Fields("DNI").Value          = sDNI
+        oRSI.Fields("EMAIL").Value        = sEmail
+        oRSI.Fields("CENTRO").Value       = 5
+        oRSI.Fields("PLAN").Value         = "05TI"
+        oRSI.Fields("CURSO_ACADEM").Value = sCursoAcadem
+        oRSI.Fields("FECHA").Value        = Date()
+        oRSI.Fields("PAGADA_TASA").Value  = 1
+        oRSI.Fields("SOLIC_PROC").Value   = "Universidad"
+        ' Opcionales
+        oRSI.Fields("NOMBRE").Value       = sNombre
+        oRSI.Fields("APELLIDO1").Value    = sApellido1
+        oRSI.Fields("APELLIDO2").Value    = sApellido2
+        oRSI.Fields("TELEFONO").Value     = sTelefono
+        oRSI.Fields("ESTADO").Value       = "nuevo"
         oRSI.Fields("FECHA_ESTADO").Value = Date()
 
         oRSI.Update
         If Err.Number <> 0 Then
-            sErr = "Error al guardar solicitud (AddNew/Update): " & Err.Description
+            sErr = "Error guardando SOLICITUDES (AddNew): " & Err.Description
             On Error Resume Next
             oRSI.CancelUpdate
             oRSI.Close
@@ -4501,7 +4520,6 @@ Function InsertarSolicitud(oDb, sJson, ByRef sErr)
             Exit Function
         End If
 
-        ' Leer el ID asignado por el autonumero
         oRSI.Bookmark = oRSI.LastModified
         nNewID = oRSI.Fields("ID").Value
         oRSI.Close
@@ -4515,93 +4533,127 @@ Sub InsertarAsignaturas(oDb, sJson, nSolicitudID, ByRef sErr)
     Dim sCod, sNom, sEsp, sCurso, sSem, sTipo, sCreditos
     Dim sNotaD, sNotaAlfaD, sEsOpt
     Dim sUnivOrig, sCentroOrig, sTitulOrig, sAsigOrig, sNotaOrig, sCreditosOrig, sTipoRecon
-    Dim sSQL, nOrigenCount
-    Dim nAsigCount_Check
-    Dim sOrigenArray
+    Dim nOrigenCount, sOrigenArray, sTblDest
+    Dim oRSD, oRSO, vCod
 
     On Error Resume Next
 
-    ' Extraer array de asignaturas
     sAsigArray = ParseJsonArray(sJson, "asignaturas")
     nAsigCount = GetJsonObjectCount(sAsigArray)
-
     If nAsigCount = 0 Then Exit Sub
 
-    ' Para cada asignatura
     For i = 0 To nAsigCount - 1
         sAsig = ExtractJsonObjectAt(sAsigArray, i)
         If sAsig = "" Then Exit For
 
-        ' Extraer campos de asignatura
-        sCod = ExtractJsonValue(sAsig, "cod_asig")
-        sNom = EscapeSQL(ExtractJsonValue(sAsig, "asignatura"))
-        sEsp = EscapeSQL(ExtractJsonValue(sAsig, "especialidad"))
-        sCurso = ExtractJsonValue(sAsig, "curso")
-        sSem = ExtractJsonValue(sAsig, "semestre")
-        sTipo = ExtractJsonValue(sAsig, "tipo")
-        sCreditos = ExtractJsonValue(sAsig, "creditos")
-        sNotaD = ExtractJsonValue(sAsig, "nota_destino")
-        sNotaAlfaD = ExtractJsonValue(sAsig, "nota_alfa_destino")
-        sEsOpt = ExtractJsonValue(sAsig, "es_optativa")
+        sCod        = ExtractJsonValue(sAsig, "cod_asig")
+        sNom        = ExtractJsonValue(sAsig, "asignatura")
+        sEsp        = ExtractJsonValue(sAsig, "especialidad")
+        sCurso      = ExtractJsonValue(sAsig, "curso")
+        sSem        = ExtractJsonValue(sAsig, "semestre")
+        sTipo       = ExtractJsonValue(sAsig, "tipo")
+        sCreditos   = ExtractJsonValue(sAsig, "creditos")
+        sNotaD      = ExtractJsonValue(sAsig, "nota_destino")
+        sNotaAlfaD  = ExtractJsonValue(sAsig, "nota_alfa_destino")
+        sEsOpt      = ExtractJsonValue(sAsig, "es_optativa")
 
-        ' Normalizar numéricos de destino
-        sCreditos = Replace(sCreditos, ",", ".")
-        If sCreditos = "" Or Not IsNumeric(sCreditos) Then sCreditos = "0"
-        sNotaD = Replace(sNotaD, ",", ".")
-
-        ' Insertar asignatura de destino
         If LCase(sEsOpt) = "true" Then
-            sSQL = "INSERT INTO ASIG_DESTINO_OPT " & _
-                   "(ID_SOLICITUD, COD_ASIG, ASIGNATURA, ESPECIALIDAD, CURSO, SEMESTRE, TIPO, CREDITOS, NOTA, NOTA_ALFA) " & _
-                   "VALUES (" & nSolicitudID & ", '" & sCod & "', '" & sNom & "', '" & sEsp & "', '" & sCurso & "', '" & sSem & "', " & _
-                   "'" & sTipo & "', " & sCreditos & ", '" & sNotaD & "', '" & sNotaAlfaD & "')"
+            sTblDest = "ASIG_DESTINO_OPT"
         Else
-            sSQL = "INSERT INTO ASIG_DESTINO " & _
-                   "(ID_SOLICITUD, COD_ASIG, ASIGNATURA, ESPECIALIDAD, CURSO, SEMESTRE, TIPO, CREDITOS, NOTA, NOTA_ALFA) " & _
-                   "VALUES (" & nSolicitudID & ", '" & sCod & "', '" & sNom & "', '" & sEsp & "', '" & sCurso & "', '" & sSem & "', " & _
-                   "'" & sTipo & "', " & sCreditos & ", '" & sNotaD & "', '" & sNotaAlfaD & "')"
+            sTblDest = "ASIG_DESTINO"
         End If
 
-        oDb.Execute sSQL, 64
-        If Err.Number <> 0 Then
-            If sErr = "" Then sErr = "INSERT ASIG_DESTINO: " & Err.Description & vbCrLf & Left(sSQL, 500)
+        Err.Clear
+        Set oRSD = oDb.OpenRecordset(sTblDest, 2)
+        If Err.Number <> 0 Or oRSD Is Nothing Then
+            If sErr = "" Then sErr = "Abriendo " & sTblDest & ": " & Err.Description
             Err.Clear
+        Else
+            oRSD.AddNew
+            oRSD.Fields("ID_SOLICITUD").Value = nSolicitudID
+            ' COD_ASIG es DECIMAL en BD — convertir
+            vCod = NormNum(sCod, 0)
+            oRSD.Fields("COD_ASIG").Value = CDec(vCod)
+            If sNom   <> "" Then oRSD.Fields("ASIGNATURA").Value   = Left(sNom, 100)
+            If sEsp   <> "" Then oRSD.Fields("ESPECIALIDAD").Value = Left(sEsp, 150)
+            If sCurso <> "" And IsNumeric(sCurso) Then oRSD.Fields("CURSO").Value = CInt(sCurso)
+            If sSem   <> "" Then oRSD.Fields("SEMESTRE").Value     = Left(sSem, 5)
+            If sTipo  <> "" Then oRSD.Fields("TIPO").Value         = Left(sTipo, 20)
+            If sCreditos <> "" Then oRSD.Fields("CREDITOS").Value  = CSng(NormNum(sCreditos, 0))
+            If sNotaD <> "" Then oRSD.Fields("NOTA").Value         = Left(sNotaD, 50)
+            If sNotaAlfaD <> "" Then oRSD.Fields("NOTA_ALFA").Value = Left(sNotaAlfaD, 30)
+            oRSD.Update
+            If Err.Number <> 0 Then
+                If sErr = "" Then sErr = "INSERT " & sTblDest & " (COD=" & sCod & "): " & Err.Description
+                Err.Clear
+                On Error Resume Next
+                oRSD.CancelUpdate
+            End If
+            oRSD.Close
         End If
 
-        ' Insertar asignaturas de origen
+        ' Origenes
         sOrigenArray = ParseJsonArray(sAsig, "origenes")
         nOrigenCount = GetJsonObjectCount(sOrigenArray)
-
         For j = 0 To nOrigenCount - 1
             sOrigen = ExtractJsonObjectAt(sOrigenArray, j)
             If sOrigen = "" Then Exit For
 
-            sUnivOrig = EscapeSQL(ExtractJsonValue(sOrigen, "univ_origen"))
-            sCentroOrig = EscapeSQL(ExtractJsonValue(sOrigen, "centro_origen"))
-            sTitulOrig = EscapeSQL(ExtractJsonValue(sOrigen, "titul_origen"))
-            sAsigOrig = EscapeSQL(ExtractJsonValue(sOrigen, "asignatura_orig"))
-            sNotaOrig = ExtractJsonValue(sOrigen, "nota_orig")
+            sUnivOrig     = ExtractJsonValue(sOrigen, "univ_origen")
+            sCentroOrig   = ExtractJsonValue(sOrigen, "centro_origen")
+            sTitulOrig    = ExtractJsonValue(sOrigen, "titul_origen")
+            sAsigOrig     = ExtractJsonValue(sOrigen, "asignatura_orig")
+            sNotaOrig     = ExtractJsonValue(sOrigen, "nota_orig")
             sCreditosOrig = ExtractJsonValue(sOrigen, "creditos_orig")
-            sTipoRecon = ExtractJsonValue(sOrigen, "tipo_recon")
+            sTipoRecon    = ExtractJsonValue(sOrigen, "tipo_recon")
 
-            ' Normalizar numéricos: coma española → punto, vacío → 0
-            sCreditosOrig = Replace(sCreditosOrig, ",", ".")
-            If sCreditosOrig = "" Or Not IsNumeric(sCreditosOrig) Then sCreditosOrig = "0"
+            ' Valores por defecto en campos REQUERIDOS de ASIG_ORIGEN
+            If sUnivOrig = ""   Then sUnivOrig = "(Sin universidad)"
+            If sCentroOrig = "" Then sCentroOrig = "(Sin centro)"
+            If sTitulOrig = ""  Then sTitulOrig = "(Sin titulacion)"
+            If sAsigOrig = ""   Then sAsigOrig = "(Sin asignatura)"
+            If sTipoRecon = ""  Then sTipoRecon = "Reconocimiento"
+
             sNotaOrig = Replace(sNotaOrig, ",", ".")
 
-            sSQL = "INSERT INTO ASIG_ORIGEN " & _
-                   "(ID_SOLICITUD, UNIV_ORIGEN, CENTRO_ORIGEN, TITUL_ORIGEN, ASIGNATURA, TIPO_RECON, CREDITOS, NOTA) " & _
-                   "VALUES (" & nSolicitudID & ", '" & sUnivOrig & "', '" & sCentroOrig & "', '" & sTitulOrig & "', " & _
-                   "'" & sAsigOrig & "', '" & sTipoRecon & "', " & sCreditosOrig & ", '" & sNotaOrig & "')"
-
-            oDb.Execute sSQL, 64
-            If Err.Number <> 0 Then
-                If sErr = "" Then sErr = "INSERT ASIG_ORIGEN: " & Err.Description & vbCrLf & Left(sSQL, 500)
+            Err.Clear
+            Set oRSO = oDb.OpenRecordset("ASIG_ORIGEN", 2)
+            If Err.Number <> 0 Or oRSO Is Nothing Then
+                If sErr = "" Then sErr = "Abriendo ASIG_ORIGEN: " & Err.Description
                 Err.Clear
+            Else
+                oRSO.AddNew
+                oRSO.Fields("ID_SOLICITUD").Value  = nSolicitudID
+                oRSO.Fields("UNIV_ORIGEN").Value   = Left(sUnivOrig, 75)
+                oRSO.Fields("CENTRO_ORIGEN").Value = Left(sCentroOrig, 50)
+                oRSO.Fields("TITUL_ORIGEN").Value  = Left(sTitulOrig, 100)
+                oRSO.Fields("ASIGNATURA").Value    = Left(sAsigOrig, 100)
+                oRSO.Fields("RECONTRANS").Value    = Left(sTipoRecon, 50)
+                If sTipo     <> "" Then oRSO.Fields("TIPO_RECON").Value = Left(sTipo, 20)
+                If sNotaOrig <> "" Then oRSO.Fields("NOTA").Value       = Left(sNotaOrig, 50)
+                If sCreditosOrig <> "" Then oRSO.Fields("CREDITOS").Value = Left(CStr(sCreditosOrig), 50)
+                oRSO.Update
+                If Err.Number <> 0 Then
+                    If sErr = "" Then sErr = "INSERT ASIG_ORIGEN: " & Err.Description
+                    Err.Clear
+                    On Error Resume Next
+                    oRSO.CancelUpdate
+                End If
+                oRSO.Close
             End If
         Next
     Next
 End Sub
+
+Function NormNum(s, dflt)
+    Dim t
+    t = Replace(CStr(s), ",", ".")
+    If t = "" Or Not IsNumeric(t) Then
+        NormNum = dflt
+    Else
+        NormNum = t
+    End If
+End Function
 
 Function ExtractJsonValue(sJson, sKey)
     Dim nPos, nStart, nEnd, sValue, nBackslash, nCheck
