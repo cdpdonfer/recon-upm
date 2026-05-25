@@ -4430,29 +4430,50 @@ Sub InsertarAsignaturas(oDb, sJson, nSolicitudID, ByRef sErr)
 End Sub
 
 Function ExtractJsonValue(sJson, sKey)
-    Dim nPos, nStart, nEnd, sValue
+    Dim nPos, nStart, nEnd, sValue, nQuotes
+
+    ' Buscar el campo clave en formato JSON: "key":
     nPos = InStr(sJson, """" & sKey & """:")
     If nPos = 0 Then
         ExtractJsonValue = ""
         Exit Function
     End If
 
+    ' Posicionar después del ":"
     nStart = InStr(nPos, sJson, ":") + 1
-    Do While Mid(sJson, nStart, 1) = " "
+
+    ' Saltear espacios
+    Do While nStart <= Len(sJson) And Mid(sJson, nStart, 1) = " "
         nStart = nStart + 1
     Loop
 
+    ' Detectar tipo de valor
     If Mid(sJson, nStart, 1) = """" Then
+        ' String: encontrar cierre (manejando escapes)
         nStart = nStart + 1
-        nEnd = InStr(nStart, sJson, """")
+        nEnd = nStart
+        Do While nEnd <= Len(sJson)
+            If Mid(sJson, nEnd, 1) = """" Then
+                ' Verificar si está escapada (precedida por backslash)
+                If nEnd > nStart And Mid(sJson, nEnd - 1, 1) <> Chr(92) Then
+                    Exit Do
+                End If
+            End If
+            nEnd = nEnd + 1
+        Loop
     Else
+        ' Número, booleano, null: encontrar siguiente delimitador
         nEnd = InStr(nStart, sJson, ",")
         If nEnd = 0 Then nEnd = InStr(nStart, sJson, "}")
+        If nEnd = 0 Then nEnd = Len(sJson) + 1
     End If
 
     sValue = Mid(sJson, nStart, nEnd - nStart)
-    sValue = Replace(sValue, """""", """")
-    sValue = Replace(sValue, "\""", """")
+
+    ' Desescapar JSON
+    sValue = Replace(sValue, """""", """")  ' "" → "
+    sValue = Replace(sValue, "\""", """")   ' \" → "
+    sValue = Trim(sValue)
 
     ExtractJsonValue = sValue
 End Function
