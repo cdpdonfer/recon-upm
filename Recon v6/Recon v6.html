@@ -3921,6 +3921,10 @@ async function generateAccessVBSData(id) {
 
   // Estructura de datos para VBS
   const apellidoParts = (solicitud.personalData?.apellidos || '').split(' ');
+  const paisOrigen = solicitud.personalData?.pais_origen || '';
+  const nacionalidad = solicitud.personalData?.nacionalidad || '';
+  const esEspanol = /espa[nñ]/i.test(nacionalidad) || /^es$/i.test(nacionalidad);
+  const esExtranjera = paisOrigen !== '' && !/espa[nñ]a|spain|^es$/i.test(paisOrigen);
   const datos = {
     solicitud: {
       id: solicitud.id,
@@ -3930,6 +3934,13 @@ async function generateAccessVBSData(id) {
       apellido2: apellidoParts.slice(1).join(' ') || '',
       email: solicitud.personalData?.email || '',
       telefono: solicitud.personalData?.telefono || '',
+      nacionalidad: nacionalidad,
+      pais_origen: paisOrigen,
+      es_pasaporte: !esEspanol && nacionalidad !== '' ? 'true' : 'false',
+      univ_extranjera: esExtranjera ? 'true' : 'false',
+      titulacion_destino: solicitud.personalData?.titulacion_destino || '',
+      rama: solicitud.personalData?.rama || '',
+      fecha_solicitud: solicitud.personalData?.fecha_solicitud || '',
       centro: 'ETSII',
       plan: '05TI',
       curso_academ: (() => {
@@ -4438,6 +4449,7 @@ End If
 Function InsertarSolicitud(oDb, sJson, ByRef sErr)
     Dim oRS, oRSI, nNewID
     Dim sDNI, sNombre, sApellido1, sApellido2, sEmail, sTelefono, sCursoAcadem
+    Dim sFechaSolic, sEsPasaporte, vFecha
 
     sDNI         = ExtractJsonValue(sJson, "dni")
     sNombre      = ExtractJsonValue(sJson, "nombre")
@@ -4446,7 +4458,13 @@ Function InsertarSolicitud(oDb, sJson, ByRef sErr)
     sEmail       = ExtractJsonValue(sJson, "email")
     sTelefono    = ExtractJsonValue(sJson, "telefono")
     sCursoAcadem = ExtractJsonValue(sJson, "curso_academ")
+    sFechaSolic  = ExtractJsonValue(sJson, "fecha_solicitud")
+    sEsPasaporte = ExtractJsonValue(sJson, "es_pasaporte")
     If sCursoAcadem = "" Then sCursoAcadem = "2026-27"
+
+    ' Parsear fecha de solicitud: aceptar YYYY-MM-DD, DD/MM/YYYY, vacio
+    vFecha = ParseFechaFlexible(sFechaSolic)
+    If IsNull(vFecha) Then vFecha = Date()
 
     On Error Resume Next
 
@@ -4499,7 +4517,7 @@ Function InsertarSolicitud(oDb, sJson, ByRef sErr)
         oRSI.Fields("CENTRO").Value       = 5
         oRSI.Fields("PLAN").Value         = "05TI"
         oRSI.Fields("CURSO_ACADEM").Value = sCursoAcadem
-        oRSI.Fields("FECHA").Value        = Date()
+        oRSI.Fields("FECHA").Value        = vFecha
         oRSI.Fields("PAGADA_TASA").Value  = 1
         oRSI.Fields("SOLIC_PROC").Value   = "Universidad"
         ' Opcionales
@@ -4509,6 +4527,11 @@ Function InsertarSolicitud(oDb, sJson, ByRef sErr)
         oRSI.Fields("TELEFONO").Value     = sTelefono
         oRSI.Fields("ESTADO").Value       = "nuevo"
         oRSI.Fields("FECHA_ESTADO").Value = Date()
+        If LCase(sEsPasaporte) = "true" Then
+            oRSI.Fields("PASAPORTE").Value = -1   ' Yes/No: True = -1
+        Else
+            oRSI.Fields("PASAPORTE").Value = 0
+        End If
 
         oRSI.Update
         If Err.Number <> 0 Then
@@ -4535,8 +4558,12 @@ Sub InsertarAsignaturas(oDb, sJson, nSolicitudID, ByRef sErr)
     Dim sUnivOrig, sCentroOrig, sTitulOrig, sAsigOrig, sNotaOrig, sCreditosOrig, sTipoRecon
     Dim nOrigenCount, sOrigenArray, sTblDest
     Dim oRSD, oRSO, vCod
+    Dim sUnivExtranjera, bUnivExtranjera
 
     On Error Resume Next
+
+    sUnivExtranjera = ExtractJsonValue(sJson, "univ_extranjera")
+    bUnivExtranjera = (LCase(sUnivExtranjera) = "true")
 
     sAsigArray = ParseJsonArray(sJson, "asignaturas")
     nAsigCount = GetJsonObjectCount(sAsigArray)
@@ -4629,6 +4656,11 @@ Sub InsertarAsignaturas(oDb, sJson, nSolicitudID, ByRef sErr)
                 oRSO.Fields("TITUL_ORIGEN").Value  = Left(sTitulOrig, 100)
                 oRSO.Fields("ASIGNATURA").Value    = Left(sAsigOrig, 100)
                 oRSO.Fields("RECONTRANS").Value    = Left(sTipoRecon, 50)
+                If bUnivExtranjera Then
+                    oRSO.Fields("UNIV_EXTRANJERA").Value = -1
+                Else
+                    oRSO.Fields("UNIV_EXTRANJERA").Value = 0
+                End If
                 If sTipo     <> "" Then oRSO.Fields("TIPO_RECON").Value = Left(sTipo, 20)
                 If sNotaOrig <> "" Then oRSO.Fields("NOTA").Value       = Left(sNotaOrig, 50)
                 If sCreditosOrig <> "" Then oRSO.Fields("CREDITOS").Value = Left(CStr(sCreditosOrig), 50)
@@ -4653,6 +4685,42 @@ Function NormNum(s, dflt)
     Else
         NormNum = t
     End If
+End Function
+
+' Acepta "YYYY-MM-DD", "DD/MM/YYYY", "DD-MM-YYYY". Devuelve Null si no se puede.
+Function ParseFechaFlexible(s)
+    Dim a, y, m, d
+    s = Trim(CStr(s))
+    If s = "" Then
+        ParseFechaFlexible = Null
+        Exit Function
+    End If
+
+    ' YYYY-MM-DD
+    If Len(s) = 10 And Mid(s, 5, 1) = "-" And Mid(s, 8, 1) = "-" Then
+        y = Mid(s, 1, 4) : m = Mid(s, 6, 2) : d = Mid(s, 9, 2)
+        If IsNumeric(y) And IsNumeric(m) And IsNumeric(d) Then
+            On Error Resume Next
+            ParseFechaFlexible = DateSerial(CInt(y), CInt(m), CInt(d))
+            If Err.Number <> 0 Then ParseFechaFlexible = Null
+            Err.Clear
+            Exit Function
+        End If
+    End If
+
+    ' DD/MM/YYYY o DD-MM-YYYY
+    If Len(s) = 10 And (Mid(s,3,1) = "/" Or Mid(s,3,1) = "-") Then
+        d = Mid(s, 1, 2) : m = Mid(s, 4, 2) : y = Mid(s, 7, 4)
+        If IsNumeric(y) And IsNumeric(m) And IsNumeric(d) Then
+            On Error Resume Next
+            ParseFechaFlexible = DateSerial(CInt(y), CInt(m), CInt(d))
+            If Err.Number <> 0 Then ParseFechaFlexible = Null
+            Err.Clear
+            Exit Function
+        End If
+    End If
+
+    ParseFechaFlexible = Null
 End Function
 
 Function ExtractJsonValue(sJson, sKey)
