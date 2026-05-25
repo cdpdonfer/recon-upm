@@ -4387,7 +4387,7 @@ Function SelectAccessDatabase()
         "$d.Filter='Access Files (*.mdb;*.accdb)|*.mdb;*.accdb|All Files (*.*)|*.*';" & _
         "$d.InitialDirectory=[Environment]::GetFolderPath('Desktop');" & _
         "if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){$d.FileName}else{''''}" & _
-        """)
+        """")
     Do While oDialog.Status = 0
         WScript.Sleep 100
     Loop
@@ -4627,7 +4627,7 @@ Function ExtractJsonObjectAt(sJsonArray, nIndex)
                     i = i + 1
                     If Mid(sJsonArray, i, 1) = "{" Then nBrace = nBrace + 1
                     If Mid(sJsonArray, i, 1) = "}" Then nBrace = nBrace - 1
-                End Do
+                Loop
                 nEnd = i
                 Exit For
             End If
