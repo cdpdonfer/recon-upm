@@ -4323,23 +4323,7 @@ function generateAccessVBS(datos) {
 
 Option Explicit
 
-' --------------------------------------------------------
-' Auto-relanzar como 32-bit si corremos en 64-bit.
-' El driver ACE OLEDB de Office suele ser 32-bit; desde
-' un proceso 64-bit no es visible y la conexión falla.
-' --------------------------------------------------------
-Dim sWow64Script
-sWow64Script = "C:\\Windows\\SysWOW64\\wscript.exe"
-If InStr(LCase(WScript.FullName), "syswow64") = 0 Then
-    Dim oWshTmp
-    Set oWshTmp = CreateObject("WScript.Shell")
-    If oWshTmp.Run("""" & sWow64Script & """ """ & WScript.ScriptFullName & """", 1, False) = 0 Then
-        WScript.Quit
-    End If
-    ' Si falla el relaunch (SysWOW64 no existe), continuar igual
-End If
-
-' Datos JSON embebido (será reemplazado por JavaScript)
+' Datos JSON embebido (sera reemplazado por JavaScript)
 Dim sJsonData
 sJsonData = "${jsonStr}"
 
@@ -4380,7 +4364,12 @@ End If
 Set oConn = CreateObject("ADODB.Connection")
 
 On Error Resume Next
-oConn.Open "Provider=Microsoft.ACE.OLEDB.12.0;Data Source=" & sMDBPath & ";Persist Security Info=False;"
+' Probar ACE 16 (Office 2016/365), luego ACE 12, luego Jet 4
+oConn.Open "Provider=Microsoft.ACE.OLEDB.16.0;Data Source=" & sMDBPath & ";Persist Security Info=False;"
+If Err.Number <> 0 Or oConn.State <> 1 Then
+    Err.Clear
+    oConn.Open "Provider=Microsoft.ACE.OLEDB.12.0;Data Source=" & sMDBPath & ";Persist Security Info=False;"
+End If
 If Err.Number <> 0 Or oConn.State <> 1 Then
     Err.Clear
     oConn.Open "Provider=Microsoft.Jet.OLEDB.4.0;Data Source=" & sMDBPath & ";"
