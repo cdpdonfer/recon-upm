@@ -4253,6 +4253,220 @@ End Function`;
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+function generateAccessVBS(datos) {
+  // Escapar JSON para VBScript (reemplazar comillas)
+  const jsonStr = JSON.stringify(datos).replace(/"/g, '""');
+
+  // Template VBScript que inserta datos — SIN RUTAS HARDCODEADAS
+  const vbsTemplate = `' ========================================================
+' RECON - Exportador a Access (Agnóstico)
+' Generado automáticamente por Recon v6
+' ========================================================
+
+Option Explicit
+
+' Datos JSON embebido (será reemplazado por JavaScript)
+Dim sJsonData
+sJsonData = "${jsonStr}"
+
+' ========================================================
+' INICIO DEL SCRIPT
+' ========================================================
+
+Dim oFSO, oShell, sMDBPath, sError
+Dim oAccess, oDb
+Dim nNewSolicitudID
+
+On Error Resume Next
+
+Set oFSO = CreateObject("Scripting.FileSystemObject")
+Set oShell = CreateObject("WScript.Shell")
+
+' ========================================================
+' 1. SELECCIONAR BASE DE DATOS ACCESS (DIÁLOGO ABIERTO)
+' ========================================================
+
+sError = ""
+sMDBPath = SelectAccessDatabase()
+
+If sMDBPath = "" Then
+    MsgBox "No se seleccionó base de datos. Operación cancelada.", 48, "Recon - Access"
+    WScript.Quit
+End If
+
+If Err.Number <> 0 Then
+    MsgBox "Error seleccionando BD: " & Err.Description, 16, "Recon - Access"
+    WScript.Quit
+End If
+
+' Validar que el archivo existe y es .mdb o .accdb
+If Not oFSO.FileExists(sMDBPath) Then
+    MsgBox "El archivo no existe: " & sMDBPath, 16, "Recon - Access"
+    WScript.Quit
+End If
+
+' ========================================================
+' 2. ABRIR BASE DE DATOS
+' ========================================================
+
+Set oAccess = CreateObject("Access.Application")
+oAccess.Visible = False
+
+On Error Resume Next
+oAccess.OpenCurrentDatabase sMDBPath
+If Err.Number <> 0 Then
+    MsgBox "Error abriendo BD: " & Err.Description & vbCrLf & vbCrLf & _
+           "¿Asegúrate de que Access no tiene el archivo abierto en otra sesión?", 16, "Recon - Access"
+    oAccess.Quit
+    WScript.Quit
+End If
+On Error GoTo 0
+
+Set oDb = oAccess.CurrentDb
+
+' ========================================================
+' 3. INSERTAR DATOS
+' ========================================================
+
+nNewSolicitudID = InsertarSolicitud(oDb, sJsonData, sError)
+If nNewSolicitudID = 0 Then
+    MsgBox "Error insertando solicitud: " & sError, 16, "Recon - Access"
+    oDb.Close
+    oAccess.Quit
+    WScript.Quit
+End If
+
+InsertarAsignaturas oDb, sJsonData, nNewSolicitudID, sError
+
+' ========================================================
+' 4. CERRAR Y CONFIRMAR
+' ========================================================
+
+oDb.Close
+oAccess.Quit
+
+If sError <> "" Then
+    MsgBox "Importación completada con advertencias:" & vbCrLf & vbCrLf & sError, 48, "Recon - Access"
+Else
+    MsgBox "✓ Solicitud importada exitosamente en:" & vbCrLf & _
+           sMDBPath & vbCrLf & vbCrLf & _
+           "ID: " & nNewSolicitudID, 64, "Recon - Access"
+End If
+
+' ========================================================
+' FUNCIONES AUXILIARES
+' ========================================================
+
+Function SelectAccessDatabase()
+    ' IMPORTANTE: Abre diálogo de Windows para seleccionar CUALQUIER archivo .mdb/.accdb
+    ' Usuario puede elegir archivos en cualquier carpeta, con cualquier nombre
+    Dim oDialog, sPath
+
+    Set oDialog = oShell.Exec("powershell -NoProfile -WindowStyle Hidden -Command """ & _
+        "Add-Type -AssemblyName System.Windows.Forms;" & _
+        "$d=New-Object System.Windows.Forms.OpenFileDialog;" & _
+        "$d.Title='Selecciona la base de datos Access';" & _
+        "$d.Filter='Access Files (*.mdb;*.accdb)|*.mdb;*.accdb|All Files (*.*)|*.*';" & _
+        "$d.InitialDirectory=[Environment]::GetFolderPath('Desktop');" & _
+        "if($$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){$$d.FileName}else{''''}" & _
+        """)
+    Do While oDialog.Status = 0
+        WScript.Sleep 100
+    Loop
+    SelectAccessDatabase = Trim(oDialog.StdOut.ReadAll())
+End Function
+
+Function InsertarSolicitud(oDb, sJson, ByRef sErr)
+    Dim oRecSet, nNewID, sDNI, sNombre, sApellido1, sApellido2, sEmail, sTelefono
+    Dim sSQL
+
+    sDNI = ExtractJsonValue(sJson, "dni")
+    sNombre = EscapeSQL(ExtractJsonValue(sJson, "nombre"))
+    sApellido1 = EscapeSQL(ExtractJsonValue(sJson, "apellido1"))
+    sApellido2 = EscapeSQL(ExtractJsonValue(sJson, "apellido2"))
+    sEmail = EscapeSQL(ExtractJsonValue(sJson, "email"))
+    sTelefono = ExtractJsonValue(sJson, "telefono")
+
+    On Error Resume Next
+
+    ' Verificar si DNI ya existe
+    sSQL = "SELECT ID FROM SOLICITUDES WHERE DNI = '" & sDNI & "'"
+    Set oRecSet = oDb.OpenRecordset(sSQL)
+
+    If Not oRecSet.EOF Then
+        ' Ya existe — actualizar
+        nNewID = oRecSet.Fields("ID").Value
+        oRecSet.Close
+
+        sSQL = "UPDATE SOLICITUDES SET NOMBRE='" & sNombre & "', APELLIDO1='" & sApellido1 & "', " & _
+               "APELLIDO2='" & sApellido2 & "', EMAIL='" & sEmail & "', TELEFONO='" & sTelefono & "', " & _
+               "FECHA_ESTADO=Date(), ESTADO='actualizado' WHERE ID=" & nNewID
+        oDb.Execute sSQL
+    Else
+        ' Nuevo registro
+        oRecSet.Close
+        sSQL = "INSERT INTO SOLICITUDES (DNI, NOMBRE, APELLIDO1, APELLIDO2, EMAIL, TELEFONO, CENTRO, PLAN, CURSO_ACADEM, ESTADO, FECHA_ESTADO) " & _
+               "VALUES ('" & sDNI & "', '" & sNombre & "', '" & sApellido1 & "', '" & sApellido2 & "', '" & sEmail & "', '" & sTelefono & "', 'ETSII', '05TI', '2026-27', 'nuevo', Date())"
+        oDb.Execute sSQL
+
+        If Err.Number <> 0 Then
+            sErr = "Error en INSERT: " & Err.Description
+            InsertarSolicitud = 0
+            Exit Function
+        End If
+
+        ' Obtener ID asignado
+        Set oRecSet = oDb.OpenRecordset("SELECT MAX(ID) AS MaxID FROM SOLICITUDES")
+        nNewID = oRecSet.Fields("MaxID").Value
+        oRecSet.Close
+    End If
+
+    InsertarSolicitud = nNewID
+End Function
+
+Sub InsertarAsignaturas(oDb, sJson, nSolicitudID, ByRef sErr)
+    ' PENDIENTE: Implementar en Task 5
+    ' Por ahora, placeholder
+End Sub
+
+Function ExtractJsonValue(sJson, sKey)
+    Dim nPos, nStart, nEnd, sValue
+    nPos = InStr(sJson, """" & sKey & """:")
+    If nPos = 0 Then
+        ExtractJsonValue = ""
+        Exit Function
+    End If
+
+    nStart = InStr(nPos, sJson, ":") + 1
+    Do While Mid(sJson, nStart, 1) = " "
+        nStart = nStart + 1
+    Loop
+
+    If Mid(sJson, nStart, 1) = """" Then
+        nStart = nStart + 1
+        nEnd = InStr(nStart, sJson, """")
+    Else
+        nEnd = InStr(nStart, sJson, ",")
+        If nEnd = 0 Then nEnd = InStr(nStart, sJson, "}")
+    End If
+
+    sValue = Mid(sJson, nStart, nEnd - nStart)
+    sValue = Replace(sValue, """""", """")
+    sValue = Replace(sValue, "\""", """")
+
+    ExtractJsonValue = sValue
+End Function
+
+Function EscapeSQL(sInput)
+    EscapeSQL = Replace(sInput, "'", "''")
+End Function
+
+' FIN DEL SCRIPT
+`;
+
+  return vbsTemplate;
+}
+
 async function exportarParaAccess(id) {
   const ESTADOS_VALIDOS = new Set(['favorable','desfavorable','automatico','correo_enviado']);
 
