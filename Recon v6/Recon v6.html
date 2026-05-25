@@ -4425,8 +4425,81 @@ Function InsertarSolicitud(oDb, sJson, ByRef sErr)
 End Function
 
 Sub InsertarAsignaturas(oDb, sJson, nSolicitudID, ByRef sErr)
-    ' PENDIENTE: Implementar en Task 5
-    ' Por ahora, placeholder
+    Dim sAsigArray, nAsigCount, i, j, sAsig, sOrigen
+    Dim sCod, sNom, sEsp, sCurso, sSem, sTipo, sCreditos
+    Dim sNotaD, sNotaAlfaD, sEsOpt
+    Dim sUnivOrig, sCentroOrig, sAsigOrig, sNotaOrig, sCreditosOrig, sTipoRecon
+    Dim sSQL, nOrigenCount
+    Dim nAsigCount_Check
+    Dim sOrigenArray
+
+    On Error Resume Next
+
+    ' Extraer array de asignaturas
+    sAsigArray = ParseJsonArray(sJson, "asignaturas")
+    nAsigCount = GetJsonObjectCount(sAsigArray)
+
+    If nAsigCount = 0 Then Exit Sub
+
+    ' Para cada asignatura
+    For i = 0 To nAsigCount - 1
+        sAsig = ExtractJsonObjectAt(sAsigArray, i)
+        If sAsig = "" Then Exit For
+
+        ' Extraer campos de asignatura
+        sCod = ExtractJsonValue(sAsig, "cod_asig")
+        sNom = EscapeSQL(ExtractJsonValue(sAsig, "asignatura"))
+        sEsp = EscapeSQL(ExtractJsonValue(sAsig, "especialidad"))
+        sCurso = ExtractJsonValue(sAsig, "curso")
+        sSem = ExtractJsonValue(sAsig, "semestre")
+        sTipo = ExtractJsonValue(sAsig, "tipo")
+        sCreditos = ExtractJsonValue(sAsig, "creditos")
+        sNotaD = ExtractJsonValue(sAsig, "nota_destino")
+        sNotaAlfaD = ExtractJsonValue(sAsig, "nota_alfa_destino")
+        sEsOpt = ExtractJsonValue(sAsig, "es_optativa")
+
+        ' Insertar asignatura de destino
+        If LCase(sEsOpt) = "true" Then
+            sSQL = "INSERT INTO ASIG_DESTINO_OPT " & _
+                   "(ID_SOLICITUD, COD_ASIG, ASIGNATURA, ESPECIALIDAD, CURSO, SEMESTRE, TIPO, CREDITOS, NOTA, NOTA_ALFA) " & _
+                   "VALUES (" & nSolicitudID & ", " & sCod & ", '" & sNom & "', '" & sEsp & "', '" & sCurso & "', '" & sSem & "', " & _
+                   "'" & sTipo & "', " & sCreditos & ", '" & sNotaD & "', '" & sNotaAlfaD & "')"
+        Else
+            sSQL = "INSERT INTO ASIG_DESTINO " & _
+                   "(ID_SOLICITUD, COD_ASIG, ASIGNATURA, ESPECIALIDAD, CURSO, SEMESTRE, TIPO, CREDITOS, NOTA, NOTA_ALFA) " & _
+                   "VALUES (" & nSolicitudID & ", " & sCod & ", '" & sNom & "', '" & sEsp & "', '" & sCurso & "', '" & sSem & "', " & _
+                   "'" & sTipo & "', " & sCreditos & ", '" & sNotaD & "', '" & sNotaAlfaD & "')"
+        End If
+
+        oDb.Execute sSQL
+
+        ' Insertar asignaturas de origen
+        sOrigenArray = ExtractJsonValue(sAsig, "origenes")
+        nOrigenCount = GetJsonObjectCount(sOrigenArray)
+
+        For j = 0 To nOrigenCount - 1
+            sOrigen = ExtractJsonObjectAt(sOrigenArray, j)
+            If sOrigen = "" Then Exit For
+
+            sUnivOrig = EscapeSQL(ExtractJsonValue(sOrigen, "univ_origen"))
+            sCentroOrig = EscapeSQL(ExtractJsonValue(sOrigen, "centro_origen"))
+            sAsigOrig = EscapeSQL(ExtractJsonValue(sOrigen, "asignatura_orig"))
+            sNotaOrig = ExtractJsonValue(sOrigen, "nota_orig")
+            sCreditosOrig = ExtractJsonValue(sOrigen, "creditos_orig")
+            sTipoRecon = ExtractJsonValue(sOrigen, "tipo_recon")
+
+            sSQL = "INSERT INTO ASIG_ORIGEN " & _
+                   "(ID_SOLICITUD, UNIV_ORIGEN, CENTRO_ORIGEN, TITUL_ORIGEN, ASIGNATURA, TIPO_RECON, CREDITOS, NOTA) " & _
+                   "VALUES (" & nSolicitudID & ", '" & sUnivOrig & "', '" & sCentroOrig & "', '" & sCentroOrig & "', " & _
+                   "'" & sAsigOrig & "', '" & sTipoRecon & "', " & sCreditosOrig & ", '" & sNotaOrig & "')"
+
+            oDb.Execute sSQL
+        Next
+    Next
+
+    If Err.Number <> 0 Then
+        sErr = sErr & vbCrLf & "Error en asignaturas: " & Err.Description
+    End If
 End Sub
 
 Function ExtractJsonValue(sJson, sKey)
@@ -4490,6 +4563,63 @@ End Function
 
 Function EscapeSQL(sInput)
     EscapeSQL = Replace(sInput, "'", "''")
+End Function
+
+Function ParseJsonArray(sJson, sKey)
+    Dim nStart, nEnd, nBrace
+    nStart = InStr(sJson, """" & sKey & """:[")
+    If nStart = 0 Then ParseJsonArray = "": Exit Function
+
+    nStart = InStr(nStart, sJson, "[") + 1
+    nEnd = nStart
+    nBrace = 1
+
+    Do While nBrace > 0 And nEnd <= Len(sJson)
+        If Mid(sJson, nEnd, 1) = "{" Then nBrace = nBrace + 1
+        If Mid(sJson, nEnd, 1) = "}" Then nBrace = nBrace - 1
+        If nBrace > 0 Then nEnd = nEnd + 1
+    Loop
+
+    ParseJsonArray = Mid(sJson, nStart, nEnd - nStart)
+End Function
+
+Function GetJsonObjectCount(sJsonArray)
+    Dim nCount, i
+    nCount = 0
+    For i = 1 To Len(sJsonArray)
+        If Mid(sJsonArray, i, 1) = "{" Then nCount = nCount + 1
+    Next
+    GetJsonObjectCount = nCount
+End Function
+
+Function ExtractJsonObjectAt(sJsonArray, nIndex)
+    Dim nCount, i, nStart, nEnd, nBrace
+    nCount = -1
+    nStart = 0
+    nEnd = 0
+
+    For i = 1 To Len(sJsonArray)
+        If Mid(sJsonArray, i, 1) = "{" Then
+            nCount = nCount + 1
+            If nCount = nIndex Then
+                nStart = i
+                nBrace = 1
+                Do While nBrace > 0 And i < Len(sJsonArray)
+                    i = i + 1
+                    If Mid(sJsonArray, i, 1) = "{" Then nBrace = nBrace + 1
+                    If Mid(sJsonArray, i, 1) = "}" Then nBrace = nBrace - 1
+                End Do
+                nEnd = i
+                Exit For
+            End If
+        End If
+    Next
+
+    If nStart > 0 And nEnd > 0 Then
+        ExtractJsonObjectAt = Mid(sJsonArray, nStart, nEnd - nStart + 1)
+    Else
+        ExtractJsonObjectAt = ""
+    End If
 End Function
 
 ' FIN DEL SCRIPT
