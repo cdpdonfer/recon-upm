@@ -4331,38 +4331,46 @@ sJsonData = "${jsonStr}"
 ' INICIO DEL SCRIPT
 ' ========================================================
 
-Dim oFSO, oShell, sMDBPath, sError
-Dim oAccApp, oDb
+Dim sMDBPath, sError
+Dim oAccApp, oDb, oFD
 Dim nNewSolicitudID
 
-On Error Resume Next
-
-Set oFSO = CreateObject("Scripting.FileSystemObject")
-Set oShell = CreateObject("WScript.Shell")
-
-' ========================================================
-' 1. SELECCIONAR BASE DE DATOS ACCESS (DIALOGO ABIERTO)
-' ========================================================
-
 sError = ""
-sMDBPath = SelectAccessDatabase()
 
-If sMDBPath = "" Then
+' ========================================================
+' 1. ABRIR ACCESS Y SELECCIONAR BASE DE DATOS
+' ========================================================
+
+On Error Resume Next
+Set oAccApp = CreateObject("Access.Application")
+If Err.Number <> 0 Then
+    MsgBox "No se pudo iniciar Microsoft Access: " & Err.Description, 16, "Recon - Access"
+    WScript.Quit
+End If
+Err.Clear
+
+' Visible = True requerido para que FileDialog aparezca
+oAccApp.Visible = True
+
+' Usar FileDialog del propio Access: soporta rutas Unicode y OneDrive sin corrupcion
+Set oFD = oAccApp.FileDialog(3)
+oFD.Title = "Recon - Selecciona la base de datos Access"
+oFD.Filters.Clear
+oFD.Filters.Add "Base de datos Access", "*.mdb;*.accdb"
+oFD.AllowMultiSelect = False
+On Error GoTo 0
+
+If oFD.Show() Then
+    sMDBPath = oFD.SelectedItems(1)
+Else
+    oAccApp.Quit
     MsgBox "No se selecciono base de datos. Operacion cancelada.", 48, "Recon - Access"
     WScript.Quit
 End If
 
-If Err.Number <> 0 Then
-    MsgBox "Error seleccionando BD: " & Err.Description, 16, "Recon - Access"
-    WScript.Quit
-End If
-
 ' ========================================================
-' 2. ABRIR BASE DE DATOS (Access.Application + DAO)
+' 2. ABRIR BASE DE DATOS (DAO)
 ' ========================================================
-
-Set oAccApp = CreateObject("Access.Application")
-oAccApp.Visible = False
 
 On Error Resume Next
 oAccApp.OpenCurrentDatabase sMDBPath, False
@@ -4403,7 +4411,7 @@ oAccApp.Quit
 If sError <> "" Then
     MsgBox "Importación completada con advertencias:" & vbCrLf & vbCrLf & sError, 48, "Recon - Access"
 Else
-    MsgBox "✓ Solicitud importada exitosamente en:" & vbCrLf & _
+    MsgBox "OK - Solicitud importada exitosamente en:" & vbCrLf & _
            sMDBPath & vbCrLf & vbCrLf & _
            "ID: " & nNewSolicitudID, 64, "Recon - Access"
 End If
@@ -4412,24 +4420,7 @@ End If
 ' FUNCIONES AUXILIARES
 ' ========================================================
 
-Function SelectAccessDatabase()
-    ' IMPORTANTE: Abre diálogo de Windows para seleccionar CUALQUIER archivo .mdb/.accdb
-    ' Usuario puede elegir archivos en cualquier carpeta, con cualquier nombre
-    Dim oDialog, sPath
-
-    Set oDialog = oShell.Exec("powershell -NoProfile -WindowStyle Hidden -Command """ & _
-        "Add-Type -AssemblyName System.Windows.Forms;" & _
-        "$d=New-Object System.Windows.Forms.OpenFileDialog;" & _
-        "$d.Title='Selecciona la base de datos Access';" & _
-        "$d.Filter='Access Files (*.mdb;*.accdb)|*.mdb;*.accdb|All Files (*.*)|*.*';" & _
-        "$d.InitialDirectory=[Environment]::GetFolderPath('Desktop');" & _
-        "if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){$d.FileName}else{''''}" & _
-        """")
-    Do While oDialog.Status = 0
-        WScript.Sleep 100
-    Loop
-    SelectAccessDatabase = Trim(oDialog.StdOut.ReadAll())
-End Function
+' (SelectAccessDatabase eliminado: ahora se usa oAccApp.FileDialog directamente)
 
 Function InsertarSolicitud(oDb, sJson, ByRef sErr)
     Dim oRS, nNewID, sDNI, sNombre, sApellido1, sApellido2, sEmail, sTelefono
