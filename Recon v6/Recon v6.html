@@ -4374,18 +4374,19 @@ End If
 
 On Error Resume Next
 oAccApp.OpenCurrentDatabase sMDBPath, False
-If Err.Number <> 0 Then
-    Dim sErrOpen
-    sErrOpen = Err.Description
-    Err.Clear
+Dim sErrOpen
+sErrOpen = Err.Description
+Err.Clear
+Set oDb = oAccApp.CurrentDb()
+On Error GoTo 0
+
+If oDb Is Nothing Then
     oAccApp.Quit
     MsgBox "No se pudo abrir la base de datos:" & vbCrLf & sMDBPath & vbCrLf & vbCrLf & _
            sErrOpen & vbCrLf & vbCrLf & _
-           "Si el archivo esta abierto en Access, cierralo e intentalo de nuevo.", 16, "Recon - Access"
+           "CIERRA el archivo en Access y vuelve a ejecutar el script.", 16, "Recon - Access"
     WScript.Quit
 End If
-Set oDb = oAccApp.CurrentDb()
-On Error GoTo 0
 
 ' ========================================================
 ' 3. INSERTAR DATOS
@@ -4474,7 +4475,7 @@ Sub InsertarAsignaturas(oDb, sJson, nSolicitudID, ByRef sErr)
     Dim sAsigArray, nAsigCount, i, j, sAsig, sOrigen
     Dim sCod, sNom, sEsp, sCurso, sSem, sTipo, sCreditos
     Dim sNotaD, sNotaAlfaD, sEsOpt
-    Dim sUnivOrig, sCentroOrig, sAsigOrig, sNotaOrig, sCreditosOrig, sTipoRecon
+    Dim sUnivOrig, sCentroOrig, sTitulOrig, sAsigOrig, sNotaOrig, sCreditosOrig, sTipoRecon
     Dim sSQL, nOrigenCount
     Dim nAsigCount_Check
     Dim sOrigenArray
@@ -4513,16 +4514,20 @@ Sub InsertarAsignaturas(oDb, sJson, nSolicitudID, ByRef sErr)
         If LCase(sEsOpt) = "true" Then
             sSQL = "INSERT INTO ASIG_DESTINO_OPT " & _
                    "(ID_SOLICITUD, COD_ASIG, ASIGNATURA, ESPECIALIDAD, CURSO, SEMESTRE, TIPO, CREDITOS, NOTA, NOTA_ALFA) " & _
-                   "VALUES (" & nSolicitudID & ", " & sCod & ", '" & sNom & "', '" & sEsp & "', '" & sCurso & "', '" & sSem & "', " & _
+                   "VALUES (" & nSolicitudID & ", '" & sCod & "', '" & sNom & "', '" & sEsp & "', '" & sCurso & "', '" & sSem & "', " & _
                    "'" & sTipo & "', " & sCreditos & ", '" & sNotaD & "', '" & sNotaAlfaD & "')"
         Else
             sSQL = "INSERT INTO ASIG_DESTINO " & _
                    "(ID_SOLICITUD, COD_ASIG, ASIGNATURA, ESPECIALIDAD, CURSO, SEMESTRE, TIPO, CREDITOS, NOTA, NOTA_ALFA) " & _
-                   "VALUES (" & nSolicitudID & ", " & sCod & ", '" & sNom & "', '" & sEsp & "', '" & sCurso & "', '" & sSem & "', " & _
+                   "VALUES (" & nSolicitudID & ", '" & sCod & "', '" & sNom & "', '" & sEsp & "', '" & sCurso & "', '" & sSem & "', " & _
                    "'" & sTipo & "', " & sCreditos & ", '" & sNotaD & "', '" & sNotaAlfaD & "')"
         End If
 
         oDb.Execute sSQL
+        If Err.Number <> 0 Then
+            If sErr = "" Then sErr = "INSERT ASIG_DESTINO: " & Err.Description & vbCrLf & Left(sSQL, 500)
+            Err.Clear
+        End If
 
         ' Insertar asignaturas de origen
         sOrigenArray = ParseJsonArray(sAsig, "origenes")
@@ -4551,12 +4556,12 @@ Sub InsertarAsignaturas(oDb, sJson, nSolicitudID, ByRef sErr)
                    "'" & sAsigOrig & "', '" & sTipoRecon & "', " & sCreditosOrig & ", '" & sNotaOrig & "')"
 
             oDb.Execute sSQL
+            If Err.Number <> 0 Then
+                If sErr = "" Then sErr = "INSERT ASIG_ORIGEN: " & Err.Description & vbCrLf & Left(sSQL, 500)
+                Err.Clear
+            End If
         Next
     Next
-
-    If Err.Number <> 0 Then
-        sErr = sErr & vbCrLf & "Error en asignaturas: " & Err.Description
-    End If
 End Sub
 
 Function ExtractJsonValue(sJson, sKey)
