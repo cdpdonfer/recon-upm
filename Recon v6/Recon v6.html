@@ -4317,12 +4317,6 @@ If Err.Number <> 0 Then
     WScript.Quit
 End If
 
-' Validar que el archivo existe y es .mdb o .accdb
-If Not oFSO.FileExists(sMDBPath) Then
-    MsgBox "El archivo no existe: " & sMDBPath, 16, "Recon - Access"
-    WScript.Quit
-End If
-
 ' ========================================================
 ' 2. ABRIR BASE DE DATOS
 ' ========================================================
