@@ -2910,7 +2910,7 @@ async function openSolicitudDetail(id) {
         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         Exportar Excel
       </button>
-      <button class="btn btn-primary btn-sm" onclick="exportarParaAccess(${id})">
+      <button class="btn btn-primary btn-sm" onclick="exportarParaAccessV2(${id})">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         Exportar Access
       </button>
@@ -4465,6 +4465,38 @@ End Function
 `;
 
   return vbsTemplate;
+}
+
+async function exportarParaAccessV2(id) {
+  const ESTADOS_VALIDOS = new Set(['favorable','desfavorable','automatico','correo_enviado']);
+
+  try {
+    const solicitud = await DB.solicitudes.get(id);
+    if (!solicitud) {
+      alert('Solicitud no encontrada');
+      return;
+    }
+
+    const datos = await generateAccessVBSData(id);
+    const vbsContent = generateAccessVBS(datos);
+
+    const blob = new Blob([vbsContent], { type: 'application/x-vbscript' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const date = new Date().toISOString().split('T')[0];
+    const dni = solicitud.personalData?.dni || 'sin-dni';
+    a.href = url;
+    a.download = `recon-volcado-${dni}-${date}.vbs`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    alert('Archivo VBS generado exitosamente. Ejecuta el archivo descargado en el ordenador destino para cargar los datos en Access.');
+  } catch (error) {
+    console.error('Error en exportarParaAccessV2:', error);
+    alert(`Error al generar el archivo VBS: ${error.message}`);
+  }
 }
 
 async function exportarParaAccess(id) {
