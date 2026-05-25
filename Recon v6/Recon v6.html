@@ -4254,6 +4254,23 @@ End Function`;
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+/**
+ * Genera script VBScript autónomo para volcar solicitud en Access
+ *
+ * IMPORTANTE: No requiere rutas hardcodeadas
+ * - Usuario selecciona CUALQUIER archivo .mdb/.accdb
+ * - Puede estar en Desktop, Documentos, carpeta personalizada, etc.
+ * - Script se adapta automáticamente al archivo seleccionado
+ *
+ * @param {Object} datos - Resultado de generateAccessVBSData()
+ * @returns {string} Contenido del archivo .vbs listo para ejecutar
+ *
+ * Flujo:
+ * 1. Usuario ejecuta el .vbs descargado
+ * 2. Se abre diálogo Windows → selecciona su .mdb (cualquier ubicación)
+ * 3. Script se conecta, inserta SOLICITUD + ASIGNATURAS
+ * 4. Cierra Access con confirmación
+ */
 function generateAccessVBS(datos) {
   // Escapar JSON para VBScript (reemplazar comillas)
   const jsonStr = JSON.stringify(datos).replace(/"/g, '""');
@@ -4369,7 +4386,7 @@ Function SelectAccessDatabase()
         "$d.Title='Selecciona la base de datos Access';" & _
         "$d.Filter='Access Files (*.mdb;*.accdb)|*.mdb;*.accdb|All Files (*.*)|*.*';" & _
         "$d.InitialDirectory=[Environment]::GetFolderPath('Desktop');" & _
-        "if($$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){$$d.FileName}else{''''}" & _
+        "if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){$d.FileName}else{''''}" & _
         """)
     Do While oDialog.Status = 0
         WScript.Sleep 100
