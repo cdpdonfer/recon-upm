@@ -4418,13 +4418,8 @@ InsertarAsignaturas oDb, sJsonData, nNewSolicitudID, sError
 
 oDb.Close
 
-If sError <> "" Then
-    MsgBox "Importación completada con advertencias:" & vbCrLf & vbCrLf & sError, 48, "Recon - Access"
-Else
-    MsgBox "OK - Solicitud importada exitosamente en:" & vbCrLf & _
-           sMDBPath & vbCrLf & vbCrLf & _
-           "ID: " & nNewSolicitudID, 64, "Recon - Access"
-End If
+MsgBox "Resultado:" & vbCrLf & sError & vbCrLf & vbCrLf & _
+       "Archivo: " & sMDBPath, 64, "Recon - Access"
 
 ' ========================================================
 ' FUNCIONES AUXILIARES
@@ -4449,38 +4444,63 @@ Function InsertarSolicitud(oDb, sJson, ByRef sErr)
     sSQL = "SELECT ID FROM SOLICITUDES WHERE DNI = '" & sDNI & "'"
     Set oRS = oDb.OpenRecordset(sSQL)
 
+    Dim sRuta
     If Not oRS.EOF Then
         ' Ya existe — actualizar
         nNewID = oRS.Fields("ID").Value
         oRS.Close
+        sRuta = "UPDATE (DNI ya existia)"
 
         sSQL = "UPDATE SOLICITUDES SET NOMBRE='" & sNombre & "', APELLIDO1='" & sApellido1 & "', " & _
                "APELLIDO2='" & sApellido2 & "', EMAIL='" & sEmail & "', TELEFONO='" & sTelefono & "', " & _
                "FECHA_ESTADO=Date(), ESTADO='actualizado' WHERE ID=" & nNewID
         oDb.Execute sSQL, 64
+        If Err.Number <> 0 Then
+            sErr = "Error en UPDATE: " & Err.Description
+            InsertarSolicitud = 0
+            Exit Function
+        End If
     Else
         ' Nuevo registro
         oRS.Close
+        sRuta = "INSERT nuevo"
         sSQL = "INSERT INTO SOLICITUDES (DNI, NOMBRE, APELLIDO1, APELLIDO2, EMAIL, TELEFONO, CENTRO, PLAN, CURSO_ACADEM, ESTADO, FECHA_ESTADO) " & _
                "VALUES ('" & sDNI & "', '" & sNombre & "', '" & sApellido1 & "', '" & sApellido2 & "', '" & sEmail & "', '" & sTelefono & "', 'ETSII', '05TI', '2026-27', 'nuevo', Date())"
         oDb.Execute sSQL, 64
 
         If Err.Number <> 0 Then
-            sErr = "Error en INSERT: " & Err.Description
+            sErr = "Error en INSERT: " & Err.Description & vbCrLf & Left(sSQL, 400)
             InsertarSolicitud = 0
             Exit Function
         End If
 
-        ' Obtener ID asignado por este INSERT (@@IDENTITY es el autonumero de esta conexion)
+        ' Obtener ID asignado por este INSERT
         Set oRS = oDb.OpenRecordset("SELECT @@IDENTITY")
         nNewID = oRS.Fields(0).Value
         oRS.Close
         If IsNull(nNewID) Or nNewID = 0 Then
-            sErr = "INSERT ejecutado pero no se pudo obtener el ID asignado"
+            sErr = "INSERT ejecutado pero @@IDENTITY devolvio vacio"
             InsertarSolicitud = 0
             Exit Function
         End If
     End If
+
+    ' Verificar que el registro existe en BD ahora mismo
+    Dim oRSV
+    Set oRSV = oDb.OpenRecordset("SELECT DNI, NOMBRE FROM SOLICITUDES WHERE ID=" & nNewID)
+    If Err.Number <> 0 Or oRSV.EOF Then
+        sErr = "AVISO: " & sRuta & " - ID=" & nNewID & " pero SELECT de verificacion no lo encuentra. Err=" & Err.Number
+        If Not oRSV Is Nothing Then oRSV.Close
+        InsertarSolicitud = 0
+        Exit Function
+    End If
+    Dim sVerDNI, sVerNom
+    sVerDNI = oRSV.Fields("DNI").Value
+    sVerNom = oRSV.Fields("NOMBRE").Value
+    oRSV.Close
+
+    ' Pasar info de verificacion para el mensaje final
+    sErr = "[" & sRuta & "] ID=" & nNewID & " DNI=" & sVerDNI & " NOMBRE=" & sVerNom
 
     InsertarSolicitud = nNewID
 End Function
