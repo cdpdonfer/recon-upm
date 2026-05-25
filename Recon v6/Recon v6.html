@@ -4332,7 +4332,7 @@ sJsonData = "${jsonStr}"
 ' ========================================================
 
 Dim oFSO, oShell, sMDBPath, sError
-Dim oConn
+Dim oAccApp, oDb
 Dim nNewSolicitudID
 
 On Error Resume Next
@@ -4341,14 +4341,14 @@ Set oFSO = CreateObject("Scripting.FileSystemObject")
 Set oShell = CreateObject("WScript.Shell")
 
 ' ========================================================
-' 1. SELECCIONAR BASE DE DATOS ACCESS (DIÁLOGO ABIERTO)
+' 1. SELECCIONAR BASE DE DATOS ACCESS (DIALOGO ABIERTO)
 ' ========================================================
 
 sError = ""
 sMDBPath = SelectAccessDatabase()
 
 If sMDBPath = "" Then
-    MsgBox "No se seleccionó base de datos. Operación cancelada.", 48, "Recon - Access"
+    MsgBox "No se selecciono base de datos. Operacion cancelada.", 48, "Recon - Access"
     WScript.Quit
 End If
 
@@ -4358,47 +4358,47 @@ If Err.Number <> 0 Then
 End If
 
 ' ========================================================
-' 2. ABRIR BASE DE DATOS (ADODB — funciona aunque Access esté abierto)
+' 2. ABRIR BASE DE DATOS (Access.Application + DAO)
 ' ========================================================
 
-Set oConn = CreateObject("ADODB.Connection")
+Set oAccApp = CreateObject("Access.Application")
+oAccApp.Visible = False
 
 On Error Resume Next
-' Probar ACE 16 (Office 2016/365), luego ACE 12, luego Jet 4
-oConn.Open "Provider=Microsoft.ACE.OLEDB.16.0;Data Source=" & sMDBPath & ";Persist Security Info=False;"
-If Err.Number <> 0 Or oConn.State <> 1 Then
+oAccApp.OpenCurrentDatabase sMDBPath, False
+If Err.Number <> 0 Then
+    Dim sErrOpen
+    sErrOpen = Err.Description
     Err.Clear
-    oConn.Open "Provider=Microsoft.ACE.OLEDB.12.0;Data Source=" & sMDBPath & ";Persist Security Info=False;"
-End If
-If Err.Number <> 0 Or oConn.State <> 1 Then
-    Err.Clear
-    oConn.Open "Provider=Microsoft.Jet.OLEDB.4.0;Data Source=" & sMDBPath & ";"
-End If
-If Err.Number <> 0 Or oConn.State <> 1 Then
+    oAccApp.Quit
     MsgBox "No se pudo abrir la base de datos:" & vbCrLf & sMDBPath & vbCrLf & vbCrLf & _
-           "Verifica que tienes Microsoft Access o Access Database Engine instalado.", 16, "Recon - Access"
+           sErrOpen & vbCrLf & vbCrLf & _
+           "Si el archivo esta abierto en Access, cierralo e intentalo de nuevo.", 16, "Recon - Access"
     WScript.Quit
 End If
+Set oDb = oAccApp.CurrentDb()
 On Error GoTo 0
 
 ' ========================================================
 ' 3. INSERTAR DATOS
 ' ========================================================
 
-nNewSolicitudID = InsertarSolicitud(oConn, sJsonData, sError)
+nNewSolicitudID = InsertarSolicitud(oDb, sJsonData, sError)
 If nNewSolicitudID = 0 Then
     MsgBox "Error insertando solicitud: " & sError, 16, "Recon - Access"
-    oConn.Close
+    oAccApp.CloseCurrentDatabase
+    oAccApp.Quit
     WScript.Quit
 End If
 
-InsertarAsignaturas oConn, sJsonData, nNewSolicitudID, sError
+InsertarAsignaturas oDb, sJsonData, nNewSolicitudID, sError
 
 ' ========================================================
 ' 4. CERRAR Y CONFIRMAR
 ' ========================================================
 
-oConn.Close
+oAccApp.CloseCurrentDatabase
+oAccApp.Quit
 
 If sError <> "" Then
     MsgBox "Importación completada con advertencias:" & vbCrLf & vbCrLf & sError, 48, "Recon - Access"
@@ -4431,7 +4431,7 @@ Function SelectAccessDatabase()
     SelectAccessDatabase = Trim(oDialog.StdOut.ReadAll())
 End Function
 
-Function InsertarSolicitud(oConn, sJson, ByRef sErr)
+Function InsertarSolicitud(oDb, sJson, ByRef sErr)
     Dim oRS, nNewID, sDNI, sNombre, sApellido1, sApellido2, sEmail, sTelefono
     Dim sSQL
 
@@ -4446,7 +4446,7 @@ Function InsertarSolicitud(oConn, sJson, ByRef sErr)
 
     ' Verificar si DNI ya existe
     sSQL = "SELECT ID FROM SOLICITUDES WHERE DNI = '" & sDNI & "'"
-    Set oRS = oConn.Execute(sSQL)
+    Set oRS = oDb.OpenRecordset(sSQL)
 
     If Not oRS.EOF Then
         ' Ya existe — actualizar
@@ -4456,13 +4456,13 @@ Function InsertarSolicitud(oConn, sJson, ByRef sErr)
         sSQL = "UPDATE SOLICITUDES SET NOMBRE='" & sNombre & "', APELLIDO1='" & sApellido1 & "', " & _
                "APELLIDO2='" & sApellido2 & "', EMAIL='" & sEmail & "', TELEFONO='" & sTelefono & "', " & _
                "FECHA_ESTADO=Date(), ESTADO='actualizado' WHERE ID=" & nNewID
-        oConn.Execute sSQL
+        oDb.Execute sSQL
     Else
         ' Nuevo registro
         oRS.Close
         sSQL = "INSERT INTO SOLICITUDES (DNI, NOMBRE, APELLIDO1, APELLIDO2, EMAIL, TELEFONO, CENTRO, PLAN, CURSO_ACADEM, ESTADO, FECHA_ESTADO) " & _
                "VALUES ('" & sDNI & "', '" & sNombre & "', '" & sApellido1 & "', '" & sApellido2 & "', '" & sEmail & "', '" & sTelefono & "', 'ETSII', '05TI', '2026-27', 'nuevo', Date())"
-        oConn.Execute sSQL
+        oDb.Execute sSQL
 
         If Err.Number <> 0 Then
             sErr = "Error en INSERT: " & Err.Description
@@ -4471,7 +4471,7 @@ Function InsertarSolicitud(oConn, sJson, ByRef sErr)
         End If
 
         ' Obtener ID asignado
-        Set oRS = oConn.Execute("SELECT MAX(ID) AS MaxID FROM SOLICITUDES")
+        Set oRS = oDb.OpenRecordset("SELECT MAX(ID) AS MaxID FROM SOLICITUDES")
         nNewID = oRS.Fields("MaxID").Value
         oRS.Close
     End If
@@ -4479,7 +4479,7 @@ Function InsertarSolicitud(oConn, sJson, ByRef sErr)
     InsertarSolicitud = nNewID
 End Function
 
-Sub InsertarAsignaturas(oConn, sJson, nSolicitudID, ByRef sErr)
+Sub InsertarAsignaturas(oDb, sJson, nSolicitudID, ByRef sErr)
     Dim sAsigArray, nAsigCount, i, j, sAsig, sOrigen
     Dim sCod, sNom, sEsp, sCurso, sSem, sTipo, sCreditos
     Dim sNotaD, sNotaAlfaD, sEsOpt
@@ -4531,7 +4531,7 @@ Sub InsertarAsignaturas(oConn, sJson, nSolicitudID, ByRef sErr)
                    "'" & sTipo & "', " & sCreditos & ", '" & sNotaD & "', '" & sNotaAlfaD & "')"
         End If
 
-        oConn.Execute sSQL
+        oDb.Execute sSQL
 
         ' Insertar asignaturas de origen
         sOrigenArray = ParseJsonArray(sAsig, "origenes")
@@ -4559,7 +4559,7 @@ Sub InsertarAsignaturas(oConn, sJson, nSolicitudID, ByRef sErr)
                    "VALUES (" & nSolicitudID & ", '" & sUnivOrig & "', '" & sCentroOrig & "', '" & sTitulOrig & "', " & _
                    "'" & sAsigOrig & "', '" & sTipoRecon & "', " & sCreditosOrig & ", '" & sNotaOrig & "')"
 
-            oConn.Execute sSQL
+            oDb.Execute sSQL
         Next
     Next
 
