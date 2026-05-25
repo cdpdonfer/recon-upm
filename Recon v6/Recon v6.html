@@ -3880,19 +3880,14 @@ async function generateAccessVBSData(id) {
   const convocatorias = await getAllConvocatorias();
 
   // Estructura de datos para VBS
+  const apellidoParts = (solicitud.personalData?.apellidos || '').split(' ');
   const datos = {
     solicitud: {
       id: solicitud.id,
       dni: solicitud.personalData?.pasaporte_nie_dni || '',
       nombre: solicitud.personalData?.nombre || '',
-      apellido1: (() => {
-        const parts = (solicitud.personalData?.apellidos || '').split(' ');
-        return parts[0] || '';
-      })(),
-      apellido2: (() => {
-        const parts = (solicitud.personalData?.apellidos || '').split(' ');
-        return parts.slice(1).join(' ') || '';
-      })(),
+      apellido1: apellidoParts[0] || '',
+      apellido2: apellidoParts.slice(1).join(' ') || '',
       email: solicitud.personalData?.email || '',
       telefono: solicitud.personalData?.telefono || '',
       centro: 'ETSII',
