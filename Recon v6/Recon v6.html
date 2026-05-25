@@ -4332,13 +4332,14 @@ sJsonData = "${jsonStr}"
 ' ========================================================
 
 Dim sMDBPath, sError
-Dim oAccApp, oDb, oFD
+Dim oAccApp, oFD
+Dim oEngine, oDb
 Dim nNewSolicitudID
 
 sError = ""
 
 ' ========================================================
-' 1. ABRIR ACCESS Y SELECCIONAR BASE DE DATOS
+' 1. SELECCIONAR BASE DE DATOS (solo el dialogo, via Access)
 ' ========================================================
 
 On Error Resume Next
@@ -4348,11 +4349,8 @@ If Err.Number <> 0 Then
     WScript.Quit
 End If
 Err.Clear
-
-' Visible = True requerido para que FileDialog aparezca
 oAccApp.Visible = True
 
-' Usar FileDialog del propio Access: soporta rutas Unicode y OneDrive sin corrupcion
 Set oFD = oAccApp.FileDialog(3)
 oFD.Title = "Recon - Selecciona la base de datos Access"
 oFD.Filters.Clear
@@ -4368,25 +4366,38 @@ Else
     WScript.Quit
 End If
 
+' Cerrar Access - ya solo lo usabamos para el dialogo
+oAccApp.Quit
+Set oAccApp = Nothing
+Set oFD = Nothing
+
 ' ========================================================
-' 2. ABRIR BASE DE DATOS (DAO)
+' 2. ABRIR BASE DE DATOS CON DAO.DBEngine (acceso compartido)
+'    Funciona aunque Access tenga el archivo abierto
 ' ========================================================
 
 On Error Resume Next
-oAccApp.OpenCurrentDatabase sMDBPath, False
-Dim sErrOpen
-sErrOpen = Err.Description
-Err.Clear
-Set oDb = oAccApp.CurrentDb()
-On Error GoTo 0
-
-If oDb Is Nothing Then
-    oAccApp.Quit
-    MsgBox "No se pudo abrir la base de datos:" & vbCrLf & sMDBPath & vbCrLf & vbCrLf & _
-           sErrOpen & vbCrLf & vbCrLf & _
-           "CIERRA el archivo en Access y vuelve a ejecutar el script.", 16, "Recon - Access"
+Set oEngine = CreateObject("DAO.DBEngine.120")
+If Err.Number <> 0 Then
+    Err.Clear
+    Set oEngine = CreateObject("DAO.DBEngine.36")
+End If
+If Err.Number <> 0 Or oEngine Is Nothing Then
+    MsgBox "No se pudo inicializar el motor DAO." & vbCrLf & _
+           "Asegurate de tener Microsoft Access instalado.", 16, "Recon - Access"
     WScript.Quit
 End If
+Err.Clear
+
+Set oDb = oEngine.OpenDatabase(sMDBPath, False, False)
+If Err.Number <> 0 Then
+    Dim sErrDB
+    sErrDB = Err.Description
+    Err.Clear
+    MsgBox "No se pudo abrir la base de datos:" & vbCrLf & sMDBPath & vbCrLf & vbCrLf & sErrDB, 16, "Recon - Access"
+    WScript.Quit
+End If
+On Error GoTo 0
 
 ' ========================================================
 ' 3. INSERTAR DATOS
@@ -4395,8 +4406,7 @@ End If
 nNewSolicitudID = InsertarSolicitud(oDb, sJsonData, sError)
 If nNewSolicitudID = 0 Then
     MsgBox "Error insertando solicitud: " & sError, 16, "Recon - Access"
-    oAccApp.CloseCurrentDatabase
-    oAccApp.Quit
+    oDb.Close
     WScript.Quit
 End If
 
@@ -4406,8 +4416,7 @@ InsertarAsignaturas oDb, sJsonData, nNewSolicitudID, sError
 ' 4. CERRAR Y CONFIRMAR
 ' ========================================================
 
-oAccApp.CloseCurrentDatabase
-oAccApp.Quit
+oDb.Close
 
 If sError <> "" Then
     MsgBox "Importación completada con advertencias:" & vbCrLf & vbCrLf & sError, 48, "Recon - Access"
@@ -4448,13 +4457,13 @@ Function InsertarSolicitud(oDb, sJson, ByRef sErr)
         sSQL = "UPDATE SOLICITUDES SET NOMBRE='" & sNombre & "', APELLIDO1='" & sApellido1 & "', " & _
                "APELLIDO2='" & sApellido2 & "', EMAIL='" & sEmail & "', TELEFONO='" & sTelefono & "', " & _
                "FECHA_ESTADO=Date(), ESTADO='actualizado' WHERE ID=" & nNewID
-        oDb.Execute sSQL
+        oDb.Execute sSQL, 64
     Else
         ' Nuevo registro
         oRS.Close
         sSQL = "INSERT INTO SOLICITUDES (DNI, NOMBRE, APELLIDO1, APELLIDO2, EMAIL, TELEFONO, CENTRO, PLAN, CURSO_ACADEM, ESTADO, FECHA_ESTADO) " & _
                "VALUES ('" & sDNI & "', '" & sNombre & "', '" & sApellido1 & "', '" & sApellido2 & "', '" & sEmail & "', '" & sTelefono & "', 'ETSII', '05TI', '2026-27', 'nuevo', Date())"
-        oDb.Execute sSQL
+        oDb.Execute sSQL, 64
 
         If Err.Number <> 0 Then
             sErr = "Error en INSERT: " & Err.Description
@@ -4523,7 +4532,7 @@ Sub InsertarAsignaturas(oDb, sJson, nSolicitudID, ByRef sErr)
                    "'" & sTipo & "', " & sCreditos & ", '" & sNotaD & "', '" & sNotaAlfaD & "')"
         End If
 
-        oDb.Execute sSQL
+        oDb.Execute sSQL, 64
         If Err.Number <> 0 Then
             If sErr = "" Then sErr = "INSERT ASIG_DESTINO: " & Err.Description & vbCrLf & Left(sSQL, 500)
             Err.Clear
@@ -4555,7 +4564,7 @@ Sub InsertarAsignaturas(oDb, sJson, nSolicitudID, ByRef sErr)
                    "VALUES (" & nSolicitudID & ", '" & sUnivOrig & "', '" & sCentroOrig & "', '" & sTitulOrig & "', " & _
                    "'" & sAsigOrig & "', '" & sTipoRecon & "', " & sCreditosOrig & ", '" & sNotaOrig & "')"
 
-            oDb.Execute sSQL
+            oDb.Execute sSQL, 64
             If Err.Number <> 0 Then
                 If sErr = "" Then sErr = "INSERT ASIG_ORIGEN: " & Err.Description & vbCrLf & Left(sSQL, 500)
                 Err.Clear
