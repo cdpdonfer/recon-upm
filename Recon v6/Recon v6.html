@@ -719,17 +719,30 @@ async function importDecryptedBackup(backup) {
     }
   }
 
-  // Restaurar caches de precedentes y planes
-  for (const item of (backup.precedentes_cache || [])) {
-    await dbPut('precedentes_cache', item);
-  }
-  for (const item of (backup.planes_cache || [])) {
-    await dbPut('planes_cache', item);
-  }
+  // NO restaurar precedentes_cache ni planes_cache desde el archivo:
+  // los datos embebidos en el HTML (PREC_PDF_IQ / EXCEL_*_B64) son siempre
+  // la fuente autoritativa. Si el archivo venía de una migración o versión
+  // anterior, su cache podría tener datos distintos/incompletos que
+  // sobreescribirían los correctos. El usuario puede subir datos personalizados
+  // manualmente desde Administración si los necesita.
+  // Limpiar también los flags de override por si quedaron del archivo anterior.
+  await Promise.allSettled([
+    dbDelete('precedentes_cache', '05IQ'),
+    dbDelete('precedentes_cache', '05IR'),
+    dbDelete('precedentes_cache', '05TI'),
+    dbDelete('planes_cache', '05IQ'),
+    dbDelete('planes_cache', '05IR'),
+    dbDelete('planes_cache', '05TI'),
+  ]);
 
-  // Restaurar config (sin API key ni handle FSA)
+  // Restaurar config (sin API key, handle FSA ni flags de override de precedentes)
+  const SKIP_CONFIG = new Set([
+    'apikey', FSA_HANDLE_KEY,
+    'prec_05IQ_meta', 'prec_05IR_meta', 'prec_05TI_meta',
+    'excel_05IQ_meta', 'excel_05IR_meta', 'excel_05TI_meta',
+  ]);
   for (const c of (backup.config || [])) {
-    if (c.key !== 'apikey' && c.key !== FSA_HANDLE_KEY) {
+    if (!SKIP_CONFIG.has(c.key)) {
       await dbPut('config', c);
     }
   }
