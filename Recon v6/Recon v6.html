@@ -4471,10 +4471,15 @@ Function InsertarSolicitud(oDb, sJson, ByRef sErr)
             Exit Function
         End If
 
-        ' Obtener ID asignado
-        Set oRS = oDb.OpenRecordset("SELECT MAX(ID) AS MaxID FROM SOLICITUDES")
-        nNewID = oRS.Fields("MaxID").Value
+        ' Obtener ID asignado por este INSERT (@@IDENTITY es el autonumero de esta conexion)
+        Set oRS = oDb.OpenRecordset("SELECT @@IDENTITY")
+        nNewID = oRS.Fields(0).Value
         oRS.Close
+        If IsNull(nNewID) Or nNewID = 0 Then
+            sErr = "INSERT ejecutado pero no se pudo obtener el ID asignado"
+            InsertarSolicitud = 0
+            Exit Function
+        End If
     End If
 
     InsertarSolicitud = nNewID
