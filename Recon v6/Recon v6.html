@@ -3885,15 +3885,21 @@ async function generateAccessVBSData(id) {
       id: solicitud.id,
       dni: solicitud.personalData?.pasaporte_nie_dni || '',
       nombre: solicitud.personalData?.nombre || '',
-      apellido1: (solicitud.personalData?.apellidos || '').split(' ')[0] || '',
-      apellido2: (solicitud.personalData?.apellidos || '').split(' ').slice(1).join(' ') || '',
+      apellido1: (() => {
+        const parts = (solicitud.personalData?.apellidos || '').split(' ');
+        return parts[0] || '';
+      })(),
+      apellido2: (() => {
+        const parts = (solicitud.personalData?.apellidos || '').split(' ');
+        return parts.slice(1).join(' ') || '';
+      })(),
       email: solicitud.personalData?.email || '',
       telefono: solicitud.personalData?.telefono || '',
       centro: 'ETSII',
       plan: '05TI',
       curso_academ: (() => {
         const conv = convocatorias.find(c => c.id === solicitud.convocatoria_id);
-        return conv?.curso_academ || '2026-27';
+        return conv?.curso_academico || '2026-27';
       })(),
       estado: solicitud.estado || 'nuevo',
       fecha_estado: new Date().toISOString().split('T')[0],
