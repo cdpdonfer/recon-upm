@@ -1271,6 +1271,17 @@ function buildPrecIdx() {
   console.log(`[precIdx] ${counts}`);
 }
 
+// Colores y etiquetas para tipo R/T/P
+const TIPO_PREC = {
+  'Reconocimiento': { color: 'var(--green)',  label: 'R' },
+  'Transferencia':  { color: 'var(--red)',    label: 'T' },
+  'Pendiente':      { color: 'var(--amber)',  label: 'P' },
+};
+function tipoBadge(tipo) {
+  const t = TIPO_PREC[tipo] || { color: 'var(--tx3)', label: '?' };
+  return `<span style="display:inline-block;min-width:16px;text-align:center;font-size:9px;font-weight:700;color:#fff;background:${t.color};border-radius:3px;padding:0 3px;margin-right:4px">${t.label}</span>`;
+}
+
 // Consulta un precedente por grado+número y muestra el resultado en el panel
 function lookupPrec() {
   const grado = document.getElementById('prec-grado-sel')?.value;
@@ -1279,7 +1290,6 @@ function lookupPrec() {
   if (!out) return;
   if (!num) { out.innerHTML = '<span style="color:var(--amber)">Introduce un número de precedente.</span>'; return; }
   if (!S.seedLoaded) { out.innerHTML = '<span style="color:var(--amber)">Datos aún no cargados.</span>'; return; }
-  // Scan S.precedentes directly — S.precIdx can be stale if data was reloaded after indexing
   const forGrado = S.precedentes.filter(p => p._grado === grado);
   const p = forGrado.find(p => String(p.numero) === num);
   if (!p) {
@@ -1289,22 +1299,42 @@ function lookupPrec() {
     out.innerHTML = `<span style="color:var(--red)">Precedente Nº${num} no encontrado en ${grado} (${available} disponibles).${rangeStr}</span>`;
     return;
   }
-  const tits = (p.titulaciones || []).map(t =>
-    `<div style="margin:2px 0 2px 8px;color:var(--tx2)">
-      <b>${t.universidad||'—'}</b> · <em>${t.titulacion||'—'}</em>
-      ${t.asigs_reconocimiento?.length ? `<div style="margin-left:10px;color:var(--tx3)">${t.asigs_reconocimiento.slice(0,5).map(a=>`• ${a}`).join('<br>')}</div>` : ''}
-    </div>`
-  ).join('');
+
+  const tits = (p.titulaciones || []).map(t => {
+    // Preferir asigs_origen (nuevo formato con tipo); fallback a asigs_reconocimiento (viejo)
+    const asigs = Array.isArray(t.asigs_origen) && t.asigs_origen.length
+      ? t.asigs_origen
+      : (t.asigs_reconocimiento || []).map(n => ({ nombre: n, tipo: 'Reconocimiento' }));
+
+    const asigRows = asigs.map(a =>
+      `<div style="padding:1px 0">${tipoBadge(a.tipo)}<span style="font-size:11px">${a.nombre}</span></div>`
+    ).join('');
+
+    return `<div style="margin:6px 0 6px 8px">
+      <div style="font-weight:600;color:var(--tx1);font-size:12px">${t.universidad||'—'}</div>
+      <div style="color:var(--tx2);font-size:11px;font-style:italic;margin-bottom:4px">${t.titulacion||'—'}</div>
+      ${asigRows || '<span style="color:var(--tx3);font-size:11px">Sin asignaturas</span>'}
+    </div>`;
+  }).join('<hr style="border:none;border-top:1px solid var(--border);margin:4px 0">');
+
   const recs = (p.reconocidas || []).map(r =>
-    `<span class="code" style="font-size:10px;margin-right:4px">${r.codigo}</span>${r.nombre}`
-  ).join('<br>');
+    `<div style="padding:1px 0">${r.codigo ? `<span class="code" style="font-size:10px;margin-right:4px">${r.codigo}</span>` : ''}${r.nombre||''}</div>`
+  ).join('');
+
+  // Leyenda
+  const leyenda = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:10px">
+    ${Object.entries(TIPO_PREC).map(([k,v])=>`<span>${tipoBadge(k)} ${k}</span>`).join('')}
+  </div>`;
+
   out.innerHTML = `
     <div style="background:var(--surface2);border-radius:6px;padding:8px">
-      <div style="font-weight:700;color:var(--tx1);margin-bottom:4px">Precedente ${p.numero} · ${grado} · ${p.curso||'—'}</div>
-      <div style="color:var(--tx3);font-size:10px;margin-bottom:4px">Instituciones de origen:</div>
+      <div style="font-weight:700;color:var(--tx1);margin-bottom:6px">Precedente Nº${p.numero} · ${grado} · ${p.curso||'—'}</div>
+      ${leyenda}
+      <div style="color:var(--tx3);font-size:10px;margin-bottom:4px;font-weight:600">ASIGNATURAS DE ORIGEN</div>
       ${tits || '<span style="color:var(--tx3)">—</span>'}
-      <div style="color:var(--tx3);font-size:10px;margin:6px 0 2px">Asignaturas reconocidas en ${grado}:</div>
-      ${recs ? `<div style="line-height:1.8">${recs}</div>` : '<span style="color:var(--amber)">NO PROCEDE / Sin reconocidas</span>'}
+      <hr style="border:none;border-top:1px solid var(--border);margin:8px 0">
+      <div style="color:var(--tx3);font-size:10px;margin-bottom:4px;font-weight:600">RECONOCIDAS EN ${grado}</div>
+      ${recs || '<span style="color:var(--amber)">Sin asignaturas reconocidas UPM</span>'}
     </div>`;
 }
 
@@ -2097,19 +2127,38 @@ function enrichPrec(rows) {
     // Todos los orígenes del alumno (incluida Transferencia y otras universidades)
     const allOrigins = (row.origen || []).filter(o => o.nombre_orig);
 
-    // Filtrar orígenes a los que aparecen en la lista de la titulación confirmada.
-    // Esto descarta orígenes de otras universidades (ej: QUÍMICA de UNED cuando el alumno es de UEM).
-    const relevantOrigins = (matchingTit && (matchingTit.asigs_reconocimiento || []).length > 0)
+    // Lista completa de asig origen del precedente para esta titulación (R+T+P).
+    // Con nuevo formato: asigs_origen[{nombre,tipo}]. Viejo: asigs_reconocimiento[string].
+    // Se usa para el filtro de relevantOrigins (queremos saber si Transferencias también aplican).
+    const todasAsigsPrecedente = matchingTit
+      ? ((matchingTit.asigs_origen || []).length > 0
+          ? matchingTit.asigs_origen.map(a => a.nombre)
+          : (matchingTit.asigs_reconocimiento || []))
+      : [];
+
+    // Filtrar orígenes del alumno a los que pertenecen a esta titulación (R+T+P).
+    const relevantOrigins = (matchingTit && todasAsigsPrecedente.length > 0)
       ? allOrigins.filter(o =>
-          matchingTit.asigs_reconocimiento.some(pa =>
+          todasAsigsPrecedente.some(pa =>
             similarity(pa, norm(o.nombre_orig)) >= ASIG_CONFIRM
           )
         )
-      : allOrigins; // asigs_reconocimiento vacío → cubre todas → usar todas
+      : allOrigins;
 
-    // Asignaturas origen RELEVANTES sin Transferencia — para scope institucional
+    // Asignaturas origen RELEVANTES que NO son Transferencia (ni por certificado ni por precedente).
     const solOrigenNames = relevantOrigins
-      .filter(o => !(o.tipo_orig || '').toLowerCase().includes('transfer'))
+      .filter(o => {
+        // Excluir si el certificado del alumno dice Transferencia
+        if ((o.tipo_orig || '').toLowerCase().includes('transfer')) return false;
+        // Excluir si el precedente marca esta asignatura como Transferencia
+        if ((matchingTit?.asigs_origen || []).length > 0) {
+          const precAsig = matchingTit.asigs_origen.find(a =>
+            asigSimilarity(a.nombre, o.nombre_orig || '') >= ASIG_CONFIRM
+          );
+          if (precAsig?.tipo === 'Transferencia') return false;
+        }
+        return true;
+      })
       .map(o => norm(o.nombre_orig));
 
     // Encontrar la asig origen RELEVANTE más parecida en nombre a esta asig UPM concreta.
@@ -2155,9 +2204,24 @@ function enrichPrec(rows) {
     // Determinar estado según match y nivel de confianza institucional
     let estadoAsig, resolucion, precsRelevantes = [];
     if (matches.length > 0) {
-      // NUEVO: distinguir automático vs transferida según tipo_orig del origen más parecido
-      const isTransfer = bestOrigMatch &&
-        (bestOrigMatch.tipo_orig || '').toLowerCase().includes('transfer');
+      // Detectar Transferencia: primero desde el precedente (más fiable), luego del certificado.
+      let isTransfer = false;
+      if (bestOrigMatch) {
+        if ((matchingTit?.asigs_origen || []).length > 0) {
+          // Nuevo formato: buscar el tipo R/T en el precedente para esta asig origen
+          const precAsig = matchingTit.asigs_origen.find(a =>
+            asigSimilarity(a.nombre, bestOrigMatch.nombre_orig || '') >= ASIG_CONFIRM
+          );
+          isTransfer = precAsig ? precAsig.tipo === 'Transferencia' : false;
+          // Solo si el precedente no tiene info, usar el tipo_orig del certificado
+          if (!precAsig) {
+            isTransfer = (bestOrigMatch.tipo_orig || '').toLowerCase().includes('transfer');
+          }
+        } else {
+          // Viejo formato: usar tipo_orig del certificado
+          isTransfer = (bestOrigMatch.tipo_orig || '').toLowerCase().includes('transfer');
+        }
+      }
       if (isTransfer) {
         estadoAsig = 'transferida';
         resolucion = '';
@@ -9616,6 +9680,31 @@ async function handleExcelUpload(grado) {
 }
 
 function mapPrecRecords(flat) {
+  // Formato nuevo: array de precedentes con numero, titulaciones[].asigs_origen[{nombre,tipo}]
+  // Detectado si los elementos tienen campo "numero" (precedente nativo)
+  if (flat.length > 0 && flat[0].numero !== undefined) {
+    return flat.map(p => ({
+      numero:      p.numero,
+      curso:       p.curso       || '',
+      titulaciones: (p.titulaciones || []).map(t => ({
+        universidad:          t.universidad          || '',
+        titulacion:           t.titulacion           || '',
+        // Nuevo: asigs_origen con tipo. Backward-compat con asigs_reconocimiento (strings)
+        asigs_origen:         Array.isArray(t.asigs_origen)
+          ? t.asigs_origen
+          : (t.asigs_reconocimiento || []).map(n => ({ nombre: n, tipo: 'Reconocimiento' })),
+        // Mantener asigs_reconocimiento derivado para que enrichPrec siga funcionando
+        asigs_reconocimiento: Array.isArray(t.asigs_origen)
+          ? t.asigs_origen.filter(a => a.tipo === 'Reconocimiento').map(a => a.nombre)
+          : (t.asigs_reconocimiento || []),
+      })),
+      reconocidas: (p.reconocidas || []).map(r =>
+        typeof r === 'string' ? { codigo: '', nombre: r } : r
+      ),
+    }));
+  }
+
+  // Formato antiguo (flat): agrupar por codigo_upm, solo favorables
   const byCode = {};
   flat.filter(r => (r.resultado || '').toLowerCase().startsWith('fav')).forEach(r => {
     const c = String(r.codigo_upm || '').trim();
@@ -9628,10 +9717,12 @@ function mapPrecRecords(flat) {
         reconocidas: [{ codigo: c }],
       };
     }
+    const asigs = Array.isArray(r.asignaturas_origen) ? r.asignaturas_origen : [];
     byCode[c].titulaciones.push({
-      universidad: r.universidad_origen || '',
-      titulacion:  r.titulacion_origen  || '',
-      asigs_reconocimiento: Array.isArray(r.asignaturas_origen) ? r.asignaturas_origen : [],
+      universidad:          r.universidad_origen || '',
+      titulacion:           r.titulacion_origen  || '',
+      asigs_origen:         asigs.map(n => ({ nombre: n, tipo: 'Reconocimiento' })),
+      asigs_reconocimiento: asigs,
     });
   });
   return Object.values(byCode);
@@ -9717,7 +9808,19 @@ async function handlePrecUpload(grado) {
       return [];
     }
 
-    const SYSTEM_INST = `Eres gestor académico UPM. Extrae reconocimientos del grado ${grado}. Devuelve SOLO un array JSON válido sin markdown:\n[{"codigo_upm":"","nombre_upm":"","universidad_origen":"","titulacion_origen":"","asignaturas_origen":["nombre1"],"resultado":"favorable"}]\n"resultado":"favorable" o "desfavorable". Si no hay registros devuelve [].`;
+    const SYSTEM_INST = `Eres gestor académico UPM. Extrae TODOS los precedentes del grado ${grado} de este documento de resoluciones de reconocimiento de créditos.
+Devuelve SOLO un array JSON válido sin markdown, con TODOS los precedentes encontrados:
+[{"numero":5,"curso":"2020-21","titulaciones":[{"universidad":"nombre universidad y escuela","titulacion":"nombre titulacion origen","asigs_origen":[{"nombre":"ALGEBRA","tipo":"Reconocimiento"},{"nombre":"BIOLOGIA","tipo":"Transferencia"},{"nombre":"DISEÑO","tipo":"Pendiente"}]}],"reconocidas":[{"codigo":"559882","nombre":"ALGEBRA"},{"codigo":"559881","nombre":"CALCULO I"}]}]
+
+REGLAS IMPORTANTES:
+- "numero": campo "Reconocimiento Número" del PDF
+- "curso": campo "Curso Académico"
+- "titulaciones": una entrada por cada universidad de origen del precedente
+- "asigs_origen": TODAS las asignaturas listadas para esa universidad con su tipo EXACTO entre paréntesis: "Reconocimiento", "Transferencia" o "Pendiente"
+- "reconocidas": asignaturas UPM destino de la sección "Asignaturas reconocidas en ${grado}", con su código numérico si aparece (si no, "codigo":"")
+- NO omitas ningún precedente ni asignatura, incluidas las Transferencias y Pendientes
+- Si un precedente no tiene reconocidas UPM, pon "reconocidas":[]
+- Si no hay precedentes en el texto devuelve []`;
 
     const allFlat = [];
 
