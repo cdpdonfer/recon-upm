@@ -1196,10 +1196,11 @@ function bigramSim(a, b) {
   return c / Math.max(ba.size, bb.size);
 }
 
-// Stop words para nombre de universidad
+// Stop words para nombre de universidad — palabras tan genéricas que no distinguen nada.
+// NOTA: 'POLITECNICA', 'AUTONOMA' etc. NO están aquí — sí son distintivas en el sistema español.
 const UNIV_STOP = new Set([
   'UNIVERSIDAD','UNIVERSITAT','UNIVERSITY','UNIVERSITARIA',
-  'POLITECNICA','POLITECNICO','NACIONAL','AUTONOMA','AUTONOMO','PUBLICA','PRIVADA',
+  'NACIONAL','PUBLICA','PRIVADA',
   'TECNICA','TECNICO','DEL','LAS','LOS','THE','OF','DE','EN','LA','EL','Y','A','E',
   'GRADO','INGENIERIA','INDUSTRIAL','INGENIERO','CIENCIAS','SUPERIOR','ESCUELA',
   'INSTITUTO','FACULTAD','CENTRO','COLLEGE','ESTADO','ESTADOS','SAN','SUR','NORTE',
@@ -1207,19 +1208,19 @@ const UNIV_STOP = new Set([
 
 // Expansión de abreviaturas universitarias comunes
 const UNIV_ABBR = {
-  'UPM':   'UNIVERSIDAD POLITECNICA MADRID',
-  'UCM':   'UNIVERSIDAD COMPLUTENSE MADRID',
-  'UAM':   'UNIVERSIDAD AUTONOMA MADRID',
-  'UC3M':  'UNIVERSIDAD CARLOS III MADRID',
-  'URJC':  'UNIVERSIDAD REY JUAN CARLOS MADRID',
-  'UPC':   'UNIVERSITAT POLITECNICA CATALUNYA BARCELONA',
-  'UPV':   'UNIVERSIDAD POLITECNICA VALENCIA',
-  'UPF':   'UNIVERSITAT POMPEU FABRA BARCELONA',
-  'UGR':   'UNIVERSIDAD GRANADA',
-  'USE':   'UNIVERSIDAD SEVILLA',
-  'USC':   'UNIVERSIDAD SANTIAGO COMPOSTELA',
-  'UVA':   'UNIVERSIDAD VALLADOLID',
-  'UNAV':  'UNIVERSIDAD NAVARRA',
+  'UPM':   'POLITECNICA MADRID',
+  'UCM':   'COMPLUTENSE MADRID',
+  'UAM':   'AUTONOMA MADRID',
+  'UC3M':  'CARLOS III MADRID',
+  'URJC':  'REY JUAN CARLOS MADRID',
+  'UPC':   'POLITECNICA CATALUNYA BARCELONA',
+  'UPV':   'POLITECNICA VALENCIA',
+  'UPF':   'POMPEU FABRA BARCELONA',
+  'UGR':   'GRANADA',
+  'USE':   'SEVILLA',
+  'USC':   'SANTIAGO COMPOSTELA',
+  'UVA':   'VALLADOLID',
+  'UNAV':  'NAVARRA',
 };
 
 function expandUnivAbbr(s) {
@@ -1239,12 +1240,18 @@ function univWords(s) {
   }));
 }
 
-// Similitud de universidad por palabras clave (descarta stop words)
+// Similitud de universidad por palabras clave (descarta stop words).
+// Usa denominador mínimo cuando todos los tokens del nombre más corto están en el más largo
+// (containment): "UPM" ⊆ "UPM - ETSI Industriales" → 1.0
+// En casos de solapamiento parcial usa max (más estricto).
 function univSimilarity(a, b) {
   const wa = univWords(a), wb = univWords(b);
   if (!wa.size || !wb.size) return norm(expandUnivAbbr(a)) === norm(expandUnivAbbr(b)) ? 1 : 0;
   let common = 0;
   wa.forEach(w => { if (wb.has(w)) common++; });
+  const minSize = Math.min(wa.size, wb.size);
+  // Containment: todos los tokens del lado más corto están en el más largo
+  if (common >= minSize) return common / minSize;
   return common / Math.max(wa.size, wb.size);
 }
 
