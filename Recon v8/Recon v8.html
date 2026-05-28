@@ -2173,16 +2173,26 @@ function enrichPrec(rows) {
       })
       .map(o => norm(o.nombre_orig));
 
-    // Encontrar la asig origen RELEVANTE más parecida en nombre a esta asig UPM concreta.
-    // Solo busca entre relevantOrigins (ya filtrados a la universidad del alumno).
+    // Encontrar el origen más parecido en nombre a esta asig UPM concreta.
+    // Busca primero en relevantOrigins (filtrados a la universidad del alumno);
+    // si no hay match suficiente, amplía a allOrigins para no bloquear por datos incompletos
+    // de asigs_origen en el precedente (un precedente puede tener reconocidas más amplias que su asigs_origen).
     let bestOrigMatch = null;
     let bestOrigSim   = 0;
+    // Pool 1: relevantOrigins (preferido — ya filtrado por titulación)
     for (const o of relevantOrigins) {
       const sim = asigSimilarity(row.nombre_upm || '', o.nombre_orig || '');
       if (sim > bestOrigSim) { bestOrigSim = sim; bestOrigMatch = o; }
     }
+    // Pool 2: allOrigins — si relevantOrigins no tiene match suficiente (asigs_origen incompletas)
+    if (bestOrigSim < 0.55) {
+      for (const o of allOrigins) {
+        const sim = asigSimilarity(row.nombre_upm || '', o.nombre_orig || '');
+        if (sim > bestOrigSim) { bestOrigSim = sim; bestOrigMatch = o; }
+      }
+    }
     // Umbral: la asig origen debe ser suficientemente parecida a la UPM para justificar el match
-    const ASIG_ORIG_THRESH = 0.55;
+    const ASIG_ORIG_THRESH = 0.45; // Ligeramente más permisivo que antes (0.55) para cubrir variantes de nombre
 
     const matches = porTit.filter(p => {
       const cm = codigoMatch(p, codigoUPM, row.nombre_upm);
@@ -2197,8 +2207,9 @@ function enrichPrec(rows) {
       // Caso A: el alumno tiene orígenes pero NINGUNO pertenece a la titulación del precedente
       //         → los orígenes son de otra universidad (ej: QUÍMICA de Agroambiental) → pendiente
       if (allOrigins.length > 0 && relevantOrigins.length === 0) return false;
-      // Caso B: tiene orígenes relevantes pero ninguno es suficientemente parecido a esta asig UPM
-      if (relevantOrigins.length > 0 && bestOrigSim < ASIG_ORIG_THRESH) return false;
+      // Caso B: tiene orígenes pero ninguno es suficientemente parecido a esta asig UPM
+      // (ahora busca en allOrigins como fallback, umbral ligeramente más permisivo)
+      if (allOrigins.length > 0 && bestOrigSim < ASIG_ORIG_THRESH) return false;
 
       if (solOrigenNames.length === 0) return true;
       return (p.titulaciones || []).some(t =>
