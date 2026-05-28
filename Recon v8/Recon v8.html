@@ -1291,10 +1291,15 @@ function lookupPrec() {
   if (!num) { out.innerHTML = '<span style="color:var(--amber)">Introduce un número de precedente.</span>'; return; }
   if (!S.seedLoaded) { out.innerHTML = '<span style="color:var(--amber)">Datos aún no cargados.</span>'; return; }
   const forGrado = S.precedentes.filter(p => p._grado === grado);
+  // Verificar si los datos cargados tienen número de precedente (solo los extraídos con nuevo prompt)
+  const nums = forGrado.map(x => parseInt(x.numero)).filter(n => !isNaN(n) && n > 0).sort((a,b)=>a-b);
+  if (!nums.length && forGrado.length > 0) {
+    out.innerHTML = `<span style="color:var(--amber)">⚠ Los datos de ${grado} no tienen número de precedente (formato antiguo). Re-extrae el PDF con el botón "Actualizar Precedentes" en Configuración.</span>`;
+    return;
+  }
   const p = forGrado.find(p => String(p.numero) === num);
   if (!p) {
     const available = forGrado.length;
-    const nums = forGrado.map(x => parseInt(x.numero)).filter(n => !isNaN(n)).sort((a,b)=>a-b);
     const rangeStr = nums.length ? ` Rango disponible: Nº${nums[0]}–${nums[nums.length-1]}.` : '';
     out.innerHTML = `<span style="color:var(--red)">Precedente Nº${num} no encontrado en ${grado} (${available} disponibles).${rangeStr}</span>`;
     return;
@@ -9681,10 +9686,15 @@ async function handleExcelUpload(grado) {
 
 function mapPrecRecords(flat) {
   // Formato nuevo: array de precedentes con numero, titulaciones[].asigs_origen[{nombre,tipo}]
-  // Detectado si los elementos tienen campo "numero" (precedente nativo)
-  if (flat.length > 0 && flat[0].numero !== undefined) {
+  // Detectado si los elementos tienen campo "numero" O tienen "reconocidas" y "titulaciones"
+  // (el segundo caso cubre precedentes extraídos por IA que siguen el nuevo esquema sin número aún)
+  const isNuevoFormato = flat.length > 0 && (
+    flat[0].numero !== undefined ||
+    (Array.isArray(flat[0].reconocidas) && Array.isArray(flat[0].titulaciones))
+  );
+  if (isNuevoFormato) {
     return flat.map(p => ({
-      numero:      p.numero,
+      numero:      p.numero !== undefined ? p.numero : null,
       curso:       p.curso       || '',
       titulaciones: (p.titulaciones || []).map(t => ({
         universidad:          t.universidad          || '',
@@ -9808,25 +9818,58 @@ async function handlePrecUpload(grado) {
       return [];
     }
 
-    const SYSTEM_INST = `Eres gestor académico UPM. Extrae TODOS los precedentes del grado ${grado} de este documento de resoluciones de reconocimiento de créditos.
-Devuelve SOLO un array JSON válido sin markdown, con TODOS los precedentes encontrados:
-[{"numero":5,"curso":"2020-21","titulaciones":[{"universidad":"nombre universidad y escuela","titulacion":"nombre titulacion origen","asigs_origen":[{"nombre":"ALGEBRA","tipo":"Reconocimiento"},{"nombre":"BIOLOGIA","tipo":"Transferencia"},{"nombre":"DISEÑO","tipo":"Pendiente"}]}],"reconocidas":[{"codigo":"559882","nombre":"ALGEBRA"},{"codigo":"559881","nombre":"CALCULO I"}]}]
+    // Instrucciones de extracción — versión robusta para documentos UPM de reconocimiento
+    // Formato de texto típico en estos PDFs:
+    //   "Reconocimiento Número   123   Curso Académico  2023-24"
+    //   Bloque por universidad: nombre, titulación, lista de asigs con "(Reconocimiento)" o "(Transferencia)" al final
+    //   Sección final por precedente: "Asignaturas reconocidas en [grado]" con código y nombre UPM
+    const SYSTEM_INST = `Eres extractor de datos académicos UPM. Analiza el texto de resoluciones de reconocimiento de créditos del grado ${grado}.
+Devuelve SOLO un array JSON sin markdown. Extrae TODOS los precedentes encontrados en el texto.
 
-REGLAS IMPORTANTES:
-- "numero": campo "Reconocimiento Número" del PDF
-- "curso": campo "Curso Académico"
-- "titulaciones": una entrada por cada universidad de origen del precedente
-- "asigs_origen": TODAS las asignaturas listadas para esa universidad con su tipo EXACTO entre paréntesis: "Reconocimiento", "Transferencia" o "Pendiente"
-- "reconocidas": asignaturas UPM destino de la sección "Asignaturas reconocidas en ${grado}", con su código numérico si aparece (si no, "codigo":"")
-- NO omitas ningún precedente ni asignatura, incluidas las Transferencias y Pendientes
-- Si un precedente no tiene reconocidas UPM, pon "reconocidas":[]
-- Si no hay precedentes en el texto devuelve []`;
+FORMATO DE SALIDA (ejemplo):
+[
+  {
+    "numero": 123,
+    "curso": "2023-24",
+    "titulaciones": [
+      {
+        "universidad": "UNIVERSIDAD COMPLUTENSE DE MADRID - FACULTAD DE CIENCIAS QUIMICAS",
+        "titulacion": "GRADO EN QUIMICA",
+        "asigs_origen": [
+          {"nombre": "ALGEBRA LINEAL", "tipo": "Reconocimiento"},
+          {"nombre": "CALCULO DIFERENCIAL E INTEGRAL", "tipo": "Reconocimiento"},
+          {"nombre": "FISICA I", "tipo": "Transferencia"},
+          {"nombre": "ESTADISTICA", "tipo": "Pendiente"}
+        ]
+      }
+    ],
+    "reconocidas": [
+      {"codigo": "550001002", "nombre": "ALGEBRA"},
+      {"codigo": "550001003", "nombre": "CALCULO I"}
+    ]
+  }
+]
+
+CÓMO LEER EL TEXTO:
+- "numero" = número que aparece tras "Reconocimiento Número" o "Nº" al inicio del bloque
+- "curso" = año tras "Curso Académico" (formato "AAAA-AA")
+- "universidad" = nombre completo de la institución de origen (incluye escuela/facultad si aparece)
+- "titulacion" = nombre de la titulación de origen
+- "asigs_origen" = TODAS las asignaturas listadas para esa titulación. El tipo aparece entre paréntesis al final del nombre: "(Reconocimiento)", "(Transferencia)" o "(Pendiente)". Si no hay paréntesis, usa "Reconocimiento".
+- "reconocidas" = asignaturas UPM de la sección "Asignaturas reconocidas en ${grado}" (o similar). El código es el número de 9 dígitos que precede al nombre.
+
+REGLAS:
+- Incluye TODAS las asignaturas: Reconocimiento, Transferencia Y Pendiente
+- Si hay varias universidades en un precedente, cada una va en una entrada separada de "titulaciones"
+- Si no hay asignaturas reconocidas UPM para un precedente, pon "reconocidas": []
+- Si no hay precedentes en el texto, devuelve []
+- NO inventes datos — extrae solo lo que está en el texto`;
 
     const allFlat = [];
 
     if (useText) {
-      // ── Modo texto: lotes de 10 páginas ─────────────────────────
-      const LOTE = 20;
+      // ── Modo texto: lotes de 10 páginas (Sonnet para mayor fiabilidad) ──
+      const LOTE = 10;
       const numLotes = Math.ceil(totalPages / LOTE);
       for (let b = 0; b < numLotes; b++) {
         const ini = b * LOTE;
@@ -9836,7 +9879,7 @@ REGLAS IMPORTANTES:
         const texto = pageTexts.slice(ini, fin).join('\n— NUEVA PÁGINA —\n');
         const raw = await callClaude(
           [{ type: 'text', text: `${SYSTEM_INST}\n\nTEXTO:\n${texto}` }],
-          { model: 'claude-haiku-4-5-20251001', maxTokens: 6000 }
+          { model: 'claude-sonnet-4-5', maxTokens: 8000 }
         );
         const lote = parseBatch(raw);
         if (Array.isArray(lote)) allFlat.push(...lote);
@@ -9862,7 +9905,7 @@ REGLAS IMPORTANTES:
           content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: cv.toDataURL('image/jpeg', 0.82).split(',')[1] } });
         }
         content.push({ type: 'text', text: SYSTEM_INST });
-        const raw = await callClaude(content, { model: 'claude-haiku-4-5-20251001', maxTokens: 6000 });
+        const raw = await callClaude(content, { model: 'claude-sonnet-4-5', maxTokens: 8000 });
         const lote = parseBatch(raw);
         if (Array.isArray(lote)) allFlat.push(...lote);
       }
@@ -9871,7 +9914,7 @@ REGLAS IMPORTANTES:
     if (!allFlat.length) throw new Error('No se encontraron reconocimientos en el documento.');
 
     const records = mapPrecRecords(allFlat);
-    if (!records.length) throw new Error('No se encontraron reconocimientos favorables.');
+    if (!records.length) throw new Error('No se encontraron precedentes en el documento. Verifica que el PDF corresponde al grado seleccionado.');
 
     await dbPut('precedentes_cache', { key: grado, data: records });
     const meta = { fecha: Date.now(), estado: 'ok', n_prec: records.length };
