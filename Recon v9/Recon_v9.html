@@ -1839,6 +1839,15 @@ async function callGemini(content, {model='gemini-3.5-flash'} = {}) {
   return d.candidates?.[0]?.content?.parts?.[0]?.text || '';
 }
 
+async function callProvider(content) {
+  const scanned = !isTextLegible(S.pdfText);
+  if (S.aiProvider === 'claude') {
+    return callClaude(content, { model: scanned ? 'claude-sonnet-4-5' : 'claude-haiku-4-5-20251001' });
+  }
+  // 'gemini' o 'auto'
+  return callGemini(content, { model: scanned ? 'gemini-3.5-flash' : 'gemini-3.1-flash-lite' });
+}
+
 function isTextLegible(text) {
   if (!text || text.trim().length < 100) return false;
   const hasPersonalData = /[A-ZÁÉÍÓÚ]{3,}[\s,]+[A-ZÁÉÍÓÚ]{3,}|DNI|NIE|PASAPORTE/i.test(text);
