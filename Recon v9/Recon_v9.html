@@ -3286,16 +3286,14 @@ async function startProcessing() {
     setPS('Buscando precedentes…', `Comparando contra ${S.precedentes.length} registros`);
     rows = enrichPrec(rows);
     rows = rows.map(r => ({ ...r, _extractedBy: _modelUsed }));
-    // Merge DR: la clave es que DR y solicitud hablan de las MISMAS asignaturas de
-    // origen (mismo nombre_orig). Cruzamos por nombre_orig fuzzy primero, y como
-    // fallback usamos matchDRToUPM sobre el nombre_orig del DR.
+    // DR: marcar en azul filas existentes si el nombre_orig coincide.
+    // Si no hay match en la solicitud → añadir fila nueva DR.
+    //   · Si matchDRToUPM puede deducir la asignatura UPM → se rellena automáticamente
+    //   · Si no → fila sin destino para que el gestor decida
     for (const dr of drSubjectsBefore) {
       const drOrigNorm = norm(dr.origen?.[0]?.nombre_orig || '');
-      let matchIdx = -1;
-
-      // Estrategia 1: fuzzy match nombre_orig DR ↔ nombre_orig de filas de la solicitud
+      let bestSim = 0.6, matchIdx = -1;
       if (drOrigNorm) {
-        let bestSim = 0.6;
         rows.forEach((row, idx) => {
           if (row.declaracion_responsable) return;
           (row.origen || []).forEach(o => {
@@ -3304,23 +3302,21 @@ async function startProcessing() {
           });
         });
       }
-
-      // Estrategia 2 (fallback): matchDRToUPM → codigo_upm
-      if (matchIdx === -1) {
-        const nombreMatch = dr.origen?.[0]?.nombre_orig || dr.nombre_upm || '';
-        if (nombreMatch) {
-          const planMatch = matchDRToUPM(nombreMatch);
-          if (planMatch) {
-            const cod = String(planMatch['CÓDIGO'] || planMatch['CODIGO'] || '').trim();
-            if (cod) matchIdx = rows.findIndex(r => r.codigo_upm === cod && !r.declaracion_responsable);
-          }
-        }
-      }
-
       if (matchIdx !== -1) {
+        // Existe en la solicitud → solo marcar como DR
         rows[matchIdx] = { ...rows[matchIdx], declaracion_responsable: true };
       } else {
-        rows.push({ ...dr, declaracion_responsable: true });
+        // No existe → añadir fila nueva DR con UPM deducida si es posible
+        const nombreMatch = dr.origen?.[0]?.nombre_orig || dr.nombre_upm || '';
+        let drFila = { ...dr };
+        if (nombreMatch && !drFila.codigo_upm) {
+          const planMatch = matchDRToUPM(nombreMatch);
+          if (planMatch) {
+            const pf = planRowToAsigFields(planMatch);
+            drFila = { ...drFila, ...pf };
+          }
+        }
+        rows.push({ ...drFila, declaracion_responsable: true });
       }
     }
     S.asignaturas    = rows;
@@ -3411,14 +3407,12 @@ async function reanalyzeSolicitud(id) {
       };
     });
 
-    // Mismo merge DR que en startProcessing: nombre_orig primero, fallback codigo_upm
+    // Mismo merge DR que en startProcessing
     const drAsigs = [];
     for (const dr of (s.asignaturas || []).filter(a => a.declaracion_responsable)) {
       const drOrigNorm = norm(dr.origen?.[0]?.nombre_orig || '');
-      let matchIdx = -1;
-
+      let bestSim = 0.6, matchIdx = -1;
       if (drOrigNorm) {
-        let bestSim = 0.6;
         merged.forEach((row, idx) => {
           if (row.declaracion_responsable) return;
           (row.origen || []).forEach(o => {
@@ -3427,22 +3421,16 @@ async function reanalyzeSolicitud(id) {
           });
         });
       }
-
-      if (matchIdx === -1) {
-        const nombreMatch = dr.origen?.[0]?.nombre_orig || dr.nombre_upm || '';
-        if (nombreMatch) {
-          const planMatch = matchDRToUPM(nombreMatch);
-          if (planMatch) {
-            const cod = String(planMatch['CÓDIGO'] || planMatch['CODIGO'] || '').trim();
-            if (cod) matchIdx = merged.findIndex(r => r.codigo_upm === cod && !r.declaracion_responsable);
-          }
-        }
-      }
-
       if (matchIdx !== -1) {
         merged[matchIdx] = { ...merged[matchIdx], declaracion_responsable: true };
       } else {
-        drAsigs.push(dr);
+        const nombreMatch = dr.origen?.[0]?.nombre_orig || dr.nombre_upm || '';
+        let drFila = { ...dr };
+        if (nombreMatch && !drFila.codigo_upm) {
+          const planMatch = matchDRToUPM(nombreMatch);
+          if (planMatch) { const pf = planRowToAsigFields(planMatch); drFila = { ...drFila, ...pf }; }
+        }
+        drAsigs.push({ ...drFila, declaracion_responsable: true });
       }
     }
     const finalAsigs = [...merged, ...drAsigs];
