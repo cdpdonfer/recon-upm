@@ -759,6 +759,30 @@ async function parseBackupAny(text) {
   let solicitudes = raw.solicitudes || raw.solicituds || [];
   if (!Array.isArray(solicitudes)) solicitudes = Object.values(solicitudes);
 
+  // 5. Sanear cada solicitud individualmente para absorber cualquier formato antiguo (v1–v7)
+  solicitudes = solicitudes.map(sol => {
+    if (!sol || typeof sol !== 'object') return null;
+    return {
+      ...sol,
+      // v1–v3 usaban datos_personales; v4+ usa personalData
+      personalData: sol.personalData || sol.datos_personales || {},
+      // Asegurar que asignaturas es array y cada una tiene los campos mínimos
+      asignaturas: Array.isArray(sol.asignaturas) ? sol.asignaturas.map(a => {
+        if (!a || typeof a !== 'object') return null;
+        return {
+          ...a,
+          origen:       Array.isArray(a.origen)       ? a.origen       : [],
+          _precMatches: Array.isArray(a._precMatches)  ? a._precMatches : [],
+          _precCount:   typeof a._precCount === 'number' ? a._precCount : 0,
+          estado_asig:  a.estado_asig  || 'pendiente',
+          resolucion:   a.resolucion   ?? '',
+        };
+      }).filter(Boolean) : [],
+      // v1–v2 usaban "estado" en lugar de "clasificacion"
+      clasificacion: sol.clasificacion || sol.estado || 'nuevo',
+    };
+  }).filter(Boolean);
+
   return {
     version:           raw.version           ?? 0,
     fecha:             raw.fecha              ?? null,
@@ -1248,7 +1272,13 @@ function univSimilarity(a, b) {
   const wa = univWords(a), wb = univWords(b);
   if (!wa.size || !wb.size) return norm(expandUnivAbbr(a)) === norm(expandUnivAbbr(b)) ? 1 : 0;
   let common = 0;
-  wa.forEach(w => { if (wb.has(w)) common++; });
+  wa.forEach(w => {
+    if (wb.has(w)) { common++; return; }
+    // Fuzzy: variantes regionales/idiomáticas (CATALUNA↔CATALUNYA, COMPLUTENSE, etc.)
+    for (const v of wb) {
+      if (Math.abs(w.length - v.length) <= 3 && bigramSim(w, v) >= 0.75) { common += 0.9; break; }
+    }
+  });
   const minSize = Math.min(wa.size, wb.size);
   // Containment: todos los tokens del lado más corto están en el más largo
   if (common >= minSize) return common / minSize;
@@ -1975,12 +2005,12 @@ function codigoMatch(p, codigoUPM, nombreUPM) {
       return rc === codigoUPM || '5'+rc === codigoUPM || rc === '5'+codigoUPM ||
              rc.replace(/^5/, '55') === codigoUPM || codigoUPM.replace(/^5/, '55') === rc;
     });
-    if (byCode) return true;
+    if (byCode) return 'code';
   }
   // Fallback por nombre cuando no hay código o el código no coincidió
   if (nombreUPM) {
     const nn = norm(nombreUPM);
-    return recList.some(r => similarity(nn, norm(r.nombre || '')) >= 0.7);
+    if (recList.some(r => similarity(nn, norm(r.nombre || '')) >= 0.7)) return 'name';
   }
   return false;
 }
@@ -2107,6 +2137,37 @@ function enrichPrec(rows) {
   const hayDuda = univDuda || titDuda;
   console.log(`[enrichPrec] hayDuda: ${hayDuda} — procesando ${rows.length} asignaturas`);
 
+  // Diagnóstico para UI "¿Por qué en duda?" — guarda en window para que la vista lo consuma
+  if (hayDuda) {
+    // Calcular el mejor match de universidad y titulación encontrados
+    const bestUnivMatch = (() => {
+      let best = null, bestScore = 0;
+      porGrado.forEach(p => (p.titulaciones||[]).forEach(t => {
+        const s = univSimilarity(t.universidad, univOrigen);
+        if (s > bestScore) { bestScore = s; best = t.universidad; }
+      }));
+      return { text: best || '—', score: bestScore };
+    })();
+    const bestTitMatch = (() => {
+      let best = null, bestScore = 0;
+      porUniv.forEach(p => (p.titulaciones||[]).forEach(t => {
+        const s = titSimilarity(t.titulacion, titOrigen);
+        if (s > bestScore) { bestScore = s; best = t.titulacion; }
+      }));
+      return { text: best || '—', score: bestScore };
+    })();
+    window._lastEnrichDiag = {
+      univQuery: univOrigen, titQuery: titOrigen, grado,
+      univDuda, titDuda,
+      bestUnivMatch, bestTitMatch,
+      porTitCount: porTit.length,
+      matchingTitLabel: matchingTit ? `${matchingTit.universidad} — ${matchingTit.titulacion}` : null,
+      numPrecs: porTit.map(p => p.numero).slice(0, 5),
+    };
+  } else {
+    window._lastEnrichDiag = null;
+  }
+
   // Paso 4: cruce asignatura a asignatura
   // DEBUG: mostrar qué hay en los precedentes filtrados (solo primera vez)
   if (porTit.length > 0 && porTit.length <= 10) {
@@ -2121,20 +2182,86 @@ function enrichPrec(rows) {
   // Se calcula UNA VEZ fuera del map: es igual para todas las asignaturas del mismo alumno.
   // Clave para alumnos con varios estudios (ej: UEM + UNED + Agroambiental): el precedente
   // puede tener secciones de múltiples universidades; solo nos interesa la del alumno.
+  // IMPORTANTE: elegir la que tenga MAYOR score combinado (univ×tit), no la primera que
+  // supere el umbral — un precedente puede tener varias titulaciones de la misma universidad
+  // (ej: "Ingeniería Industrial" y "Grado en Ing. Tecnologías Industriales") y hay que coger
+  // la que mejor encaje con la titulación concreta del alumno.
   const matchingTit = (() => {
+    let best = null, bestScore = -1;
     for (const p of porTit) {
-      const found = (p.titulaciones || []).find(t =>
-        univSimilarity(t.universidad, univOrigen) >= UNIV_DOUBT &&
-        titSimilarity(t.titulacion, titOrigen) >= TIT_DOUBT
-      );
-      if (found) return found;
+      for (const t of (p.titulaciones || [])) {
+        const us = univSimilarity(t.universidad, univOrigen);
+        const ts = titSimilarity(t.titulacion, titOrigen);
+        if (us >= UNIV_DOUBT && ts >= TIT_DOUBT) {
+          const score = us * ts;
+          if (score > bestScore) { bestScore = score; best = t; }
+        }
+      }
     }
-    return null;
+    return best;
   })();
   console.log(`[enrichPrec] matchingTit: ${matchingTit ? matchingTit.universidad + ' · asigs=[' + (matchingTit.asigs_reconocimiento||[]).slice(0,4).join(', ') + ']' : 'null'}`);
 
   return rows.map(row => {
-    const codigoUPM      = String(row.codigo_upm || '').trim();
+    try {
+    const codigoUPM = String(row.codigo_upm || '').trim();
+
+    // ── PRECEDENTE FORZADO manualmente por el usuario ─────────────────────────
+    if (row._forcedPrec) {
+      const fp = porGrado.find(p => String(p.numero) === String(row._forcedPrec));
+      if (!fp) {
+        return { ...row, _precMatches: [], _precCount: 0,
+          estado_asig: 'pendiente', resolucion: '',
+          _forcedPrecError: `Nº${row._forcedPrec} no encontrado` };
+      }
+
+      // ¿La asignatura figura en las reconocidas de este precedente?
+      const cm = codigoMatch(fp, codigoUPM, row.nombre_upm);
+      if (!cm) {
+        // Precedente existe pero no reconoce esta asignatura → Desfavorable
+        return {
+          ...row,
+          _precMatches: [fp],
+          _precCount: 1,
+          estado_asig: 'desfavorable',
+          resolucion:  'No procede',
+          _forcedPrecError: null,
+        };
+      }
+
+      // Asig está en reconocidas → determinar R/T
+      const fpTit = (fp.titulaciones || []).find(t =>
+        univSimilarity(t.universidad, univOrigen) >= UNIV_DOUBT &&
+        titSimilarity(t.titulacion, titOrigen) >= TIT_DOUBT
+      ) || fp.titulaciones?.[0];
+      const fpOrigins = (row.origen || []).filter(o => o.nombre_orig);
+      let isTransfer = false;
+      if (fpOrigins.length > 0) {
+        let bestOrig = null, bestSim = 0;
+        for (const o of fpOrigins) {
+          const sim = asigSimilarity(row.nombre_upm || '', o.nombre_orig || '');
+          if (sim > bestSim) { bestSim = sim; bestOrig = o; }
+        }
+        if (bestOrig && (fpTit?.asigs_origen || []).length > 0) {
+          const precAsig = fpTit.asigs_origen.find(a =>
+            asigSimilarity(a.nombre, bestOrig.nombre_orig || '') >= ASIG_CONFIRM
+          );
+          isTransfer = precAsig ? precAsig.tipo === 'Transferencia'
+                                 : (bestOrig.tipo_orig || '').toLowerCase().includes('transfer');
+        } else if (bestOrig) {
+          isTransfer = (bestOrig.tipo_orig || '').toLowerCase().includes('transfer');
+        }
+      }
+      return {
+        ...row,
+        _precMatches: [fp],
+        _precCount: 1,
+        estado_asig: isTransfer ? 'transferida' : 'automatico',
+        resolucion:  isTransfer ? '' : 'Favorable',
+        _forcedPrecError: null,
+      };
+    }
+    // ── fin PRECEDENTE FORZADO ─────────────────────────────────────────────────
 
     // Todos los orígenes del alumno (incluida Transferencia y otras universidades)
     const allOrigins = (row.origen || []).filter(o => o.nombre_orig);
@@ -2203,12 +2330,14 @@ function enrichPrec(rows) {
         }
         return false;
       }
-      // CLAVE: filtro por orígenes relevantes (universidad del alumno).
+      // Match exacto por código → confiamos plenamente: el código es inequívoco
+      if (cm === 'code') return true;
+      // Match por nombre → aplicar filtros de orígenes:
       // Caso A: el alumno tiene orígenes pero NINGUNO pertenece a la titulación del precedente
       //         → los orígenes son de otra universidad (ej: QUÍMICA de Agroambiental) → pendiente
       if (allOrigins.length > 0 && relevantOrigins.length === 0) return false;
       // Caso B: tiene orígenes pero ninguno es suficientemente parecido a esta asig UPM
-      // (ahora busca en allOrigins como fallback, umbral ligeramente más permisivo)
+      // (busca en allOrigins como fallback, umbral ligeramente más permisivo)
       if (allOrigins.length > 0 && bestOrigSim < ASIG_ORIG_THRESH) return false;
 
       if (solOrigenNames.length === 0) return true;
@@ -2260,7 +2389,8 @@ function enrichPrec(rows) {
       // Si no hay origen similar, la asig no fue evaluada para este alumno → pendiente.
       // Solo evalúa desfavorable si había origen relevante Y con nombre similar
       // (significa que el caso fue evaluado concretamente y denegado)
-      const tieneOrigenSimilar = relevantOrigins.length > 0 && bestOrigSim >= ASIG_ORIG_THRESH;
+      // bestOrigSim ya incluye fallback a allOrigins; si allOrigins está vacío queda en 0
+      const tieneOrigenSimilar = bestOrigSim >= ASIG_ORIG_THRESH;
       if (tieneOrigenSimilar) {
         precsRelevantes = solOrigenNames.length === 0
           ? porTit
@@ -2306,6 +2436,10 @@ function enrichPrec(rows) {
       estado_asig:  estadoAsig,
       resolucion,
     };
+    } catch (err) {
+      console.error(`[enrichPrec] Error inesperado procesando "${row.nombre_upm || '?'}":`, err);
+      return { ...row, _precMatches: [], _precCount: 0, estado_asig: 'pendiente', resolucion: '' };
+    }
   });
 }
 
@@ -3532,7 +3666,7 @@ async function openSolicitudDetail(id) {
                    value="${String(a.resolucion||'').replace(/"/g,'&quot;')}" style="font-size:11px;padding:3px 6px;min-width:90px"></td>
         <td style="font-size:11px;color:var(--tx2)">${a.creditos_upm||'—'}</td>
         <td style="font-size:11px;color:var(--tx3)">${normalizeTipo(a.tipo)||'—'}</td>
-        <td style="font-size:11px;color:var(--tx3)">${(a._precMatches||[]).map(p=>`Nº${p.numero}`).slice(0,3).join(', ')||'—'}</td>
+        <td style="font-size:11px">${buildPrecCell(a,id,i)}</td>
         <td style="text-align:center;white-space:nowrap"><button onclick="editAsignaturaInline(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px" title="Editar esta asignatura">✏️</button><button onclick="deleteAsignaturaFromSolicitud(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px" title="Borrar esta asignatura">❌</button><button onclick="toggleDeclResp(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${isDR ? 'color:#38bdf8;font-weight:700' : 'opacity:0.4'}" title="${isDR ? 'Quitar declaración responsable' : 'Marcar como declaración responsable'}">🔵</button></td>
       </tr>
       ${origDetalles}${origAddRow}`;
@@ -3541,6 +3675,41 @@ async function openSolicitudDetail(id) {
 
   // Estado inicial de ordenación
   const asigRows = renderAsigRows(s.asignaturas||[], '', 'asc');
+
+  // ── Vista "Origen": tabla plana de todas las asignaturas de origen del alumno ──
+  const origenRows = (() => {
+    const ROW_BG = { automatico:'rgba(74,222,128,.07)', favorable:'rgba(74,222,128,.07)',
+      normativa:'rgba(74,222,128,.07)', transferida:'rgba(167,139,250,.08)',
+      desfavorable:'rgba(248,113,113,.08)', no_equivalente:'rgba(248,113,113,.08)',
+      en_duda:'rgba(251,191,36,.08)', manual:'rgba(56,189,248,.07)' };
+    const flat = [];
+    (s.asignaturas||[]).forEach(a => {
+      (a.origen||[]).filter(o => o.nombre_orig).forEach(o => {
+        flat.push({ ...o, codigo_upm: a.codigo_upm||'', nombre_upm: a.nombre_upm||'—',
+                    estado_asig: a.estado_asig||'pendiente' });
+      });
+    });
+    if (!flat.length) return '<p style="color:var(--tx3);font-size:13px;padding:8px 2px">Sin asignaturas de origen registradas.</p>';
+    flat.sort((a,b) => (a.nombre_orig||'').localeCompare(b.nombre_orig||'','es'));
+    const trs = flat.map(r => {
+      const nota = parseFloat(r.nota||'');
+      const notaCol = isNaN(nota) ? 'var(--tx3)' : nota >= 5 ? 'var(--green)' : 'var(--red)';
+      return `<tr style="background:${ROW_BG[r.estado_asig]||''}">
+        <td><span class="code" style="font-size:10px">${r.codigo_orig||'—'}</span></td>
+        <td style="font-size:12px">${r.nombre_orig}</td>
+        <td style="text-align:center;color:${notaCol}">${r.nota||'—'}</td>
+        <td style="text-align:center;color:var(--tx2)">${r.creditos||'—'}</td>
+        <td style="font-size:11px;color:var(--tx3)">${r.tipo_orig||'—'}</td>
+        <td style="font-size:11px;color:var(--tx3)">${r.anio||'—'}</td>
+        <td style="font-size:11px"><span class="code" style="font-size:10px">${r.codigo_upm}</span> ${r.nombre_upm}</td>
+      </tr>`;
+    }).join('');
+    return `<div class="table-wrap"><table style="font-size:12px"><thead><tr>
+      <th>Código orig.</th><th>Asignatura origen</th>
+      <th style="text-align:center">Nota</th><th style="text-align:center">Cr.</th>
+      <th>Tipo</th><th>Año</th><th>→ Asig. UPM</th>
+    </tr></thead><tbody>${trs}</tbody></table></div>`;
+  })();
 
   // Guardar asignaturas en window para el ordenador
   window[`_asigs_${id}`] = s.asignaturas || [];
@@ -3568,6 +3737,54 @@ async function openSolicitudDetail(id) {
       </div>`
     : '';
 
+  // ── Panel diagnóstico en_duda ─────────────────────────────────────────────
+  const diagCard = (() => {
+    if (s.clasificacion !== 'en_duda') return '';
+    const diag = window[`_enrichDiag_${id}`];
+    if (!diag) return `
+      <div class="card" style="border-left:4px solid var(--amber);margin-bottom:12px">
+        <div class="card-header" style="padding:8px 12px">
+          <svg viewBox="0 0 24 24" width="16" height="16" style="color:var(--amber)"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <h2>Revisión humana requerida</h2>
+          <span style="font-size:12px;color:var(--tx3)">Pulsa ↺ Recalcular para ver el diagnóstico detallado.</span>
+        </div>
+      </div>`;
+    const pct = n => `${Math.round(n*100)}%`;
+    const motivos = [];
+    if (diag.univDuda) motivos.push(
+      `<li><b>Universidad en duda</b> — Se buscó "<em>${diag.univQuery}</em>" y la mejor coincidencia fue
+       "<em>${diag.bestUnivMatch.text}</em>" con similitud <b>${pct(diag.bestUnivMatch.score)}</b>
+       (rango duda: 40–59%). La app necesita que confirmes que es la misma institución.</li>`
+    );
+    if (diag.titDuda) motivos.push(
+      `<li><b>Titulación en duda</b> — Se buscó "<em>${diag.titQuery}</em>" y la mejor coincidencia fue
+       "<em>${diag.bestTitMatch.text}</em>" con similitud <b>${pct(diag.bestTitMatch.score)}</b>
+       (rango duda: 50–64%). Verifica que la titulación de origen es equivalente a la del precedente.</li>`
+    );
+    const numStr = diag.numPrecs.length
+      ? `Nº${diag.numPrecs.join(', Nº')}${diag.porTitCount > diag.numPrecs.length ? ` … (${diag.porTitCount} total)`:''}`
+      : '—';
+    return `
+      <div class="card" style="border-left:4px solid var(--amber);margin-bottom:12px">
+        <div class="card-header" style="padding:8px 12px;cursor:pointer" onclick="this.nextElementSibling.style.display=this.nextElementSibling.style.display==='none'?'':'none'">
+          <svg viewBox="0 0 24 24" width="16" height="16" style="color:var(--amber)"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <h2 style="color:var(--amber)">Revisión humana requerida</h2>
+          <span style="font-size:11px;color:var(--tx3);margin-left:8px">▼ clic para ver diagnóstico</span>
+        </div>
+        <div style="padding:10px 14px;font-size:12px;line-height:1.6">
+          <ul style="margin:0 0 8px 16px;padding:0">${motivos.join('')}</ul>
+          <div style="color:var(--tx3);font-size:11px">
+            <b>Precedentes usados:</b> ${numStr}
+            ${diag.matchingTitLabel ? `<br><b>Titulación de referencia:</b> ${diag.matchingTitLabel}` : ''}
+          </div>
+          <div style="margin-top:8px;color:var(--tx2);font-size:11px">
+            💡 Si la institución es correcta, puedes usar <b>🔍 Prec.</b> para forzar un precedente concreto,
+            o ajustar el <b>Estado</b> de cada asignatura manualmente.
+          </div>
+        </div>
+      </div>`;
+  })();
+
   let html = `
     ${validationWarning}
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap">
@@ -3582,6 +3799,10 @@ async function openSolicitudDetail(id) {
       <button class="btn btn-success btn-sm" onclick="exportarExcelSolicitud(${id})">
         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         Exportar Excel
+      </button>
+      <button class="btn btn-secondary btn-sm" onclick="exportarWordSolicitud(${id})">
+        <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+        Exportar Word
       </button>
       <button class="btn btn-primary btn-sm" onclick="exportarParaAccessV2(${id})">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -3608,11 +3829,8 @@ async function openSolicitudDetail(id) {
         Cargar informe
       </button>
       <button class="btn btn-danger btn-sm" onclick="confirmarBorrarSolicitud(${id})">🗑 Eliminar</button>
-      ${s.clasificacion==='en_duda'?`<div class="alert-banner" style="flex:1;margin:0">
-        <svg viewBox="0 0 24 24" width="16" height="16"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/></svg>
-        <div class="alert-banner-text">Revisión humana requerida</div>
-      </div>`:''}
     </div>
+    ${diagCard}
     <div class="card" id="sol-detail-card-${id}">
       <div class="card-header">
         <h2>Datos personales</h2>
@@ -3628,26 +3846,51 @@ async function openSolicitudDetail(id) {
         <span class="badge b-blue">${s.asignaturas?.length||0} total</span>
         <button class="btn btn-secondary btn-sm" onclick="addAsignaturaToSolicitud(${id})">＋ Añadir asignatura</button>
         <button class="btn btn-secondary btn-sm" onclick="recalcularSolicitud(${id})" title="Vuelve a cruzar todas las asignaturas con el plan y los precedentes">↺ Recalcular</button>
+        <button class="btn btn-secondary btn-sm" id="ap-toggle-${id}" onclick="toggleApplyPrecPanel(${id})" title="Buscar y aplicar un precedente concreto a las asignaturas">🔍 Prec.</button>
         <button class="btn btn-primary btn-sm" onclick="saveSolicitudDetail(${id})" style="margin-left:auto">Guardar cambios</button>
       </div>
-      <div style="font-size:11px;color:var(--tx3);margin-bottom:6px">
-        Haz clic en el encabezado para ordenar · ▶ para ver asignaturas de origen
-        ${esEspanola ? '· <span style="color:var(--green)">∑nota</span> = media ponderada por créditos ECTS' : ''}
+      <div id="apply-prec-panel-${id}" style="display:none;background:var(--surface2);border-radius:6px;padding:8px 10px;margin-bottom:8px;border:1px solid var(--border)">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span style="font-size:11px;color:var(--tx2);font-weight:600">Aplicar precedente:</span>
+          <input type="number" id="ap-num-${id}" placeholder="Nº" min="1"
+            style="width:80px;font-size:11px;padding:3px 6px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--tx1)"
+            oninput="previewApplyPrec(${id})" onkeydown="if(event.key==='Enter')previewApplyPrec(${id})">
+          <button class="btn btn-secondary btn-sm" onclick="applyPrecToSolicitud(${id},'pending')" title="Fuerza este precedente solo en asignaturas pendientes (sin match automático)">→ Pendientes</button>
+          <button class="btn btn-secondary btn-sm" onclick="applyPrecToSolicitud(${id},'all')" title="Fuerza este precedente en TODAS las asignaturas">→ Todas</button>
+          <button class="btn btn-secondary btn-sm" onclick="clearAllForcedPrecs(${id})" title="Quita el precedente forzado de todas las asignaturas" style="color:var(--red)">✕ Limpiar forzados</button>
+        </div>
+        <div id="ap-preview-${id}" style="margin-top:5px;font-size:11px;color:var(--tx3);min-height:16px"></div>
       </div>
-      <div class="table-wrap">
-        <table id="asig-table-${id}" style="font-size:12px"><thead><tr>
-          <th style="width:32px">#</th>
-          <th style="cursor:pointer" onclick="sortAsigTable(${id},'codigo')">Código UPM ↕</th>
-          <th style="cursor:pointer" onclick="sortAsigTable(${id},'nombre')">Asignatura UPM ↕</th>
-          <th style="cursor:pointer" onclick="sortAsigTable(${id},'estado')">Estado ↕</th>
-          <th>Resolución</th>
-          <th>Cr.UPM</th>
-          <th>Tipo</th>
-          <th style="cursor:pointer" onclick="sortAsigTable(${id},'ponente')">Precedentes / Ponente ↕</th>
-          <th style="width:40px;text-align:center">Acción</th>
-        </tr></thead><tbody id="asig-tbody-${id}">
-          ${asigRows}
-        </tbody></table>
+      <div style="display:flex;gap:4px;margin-bottom:8px">
+        <button id="tab-dest-${id}" class="btn btn-primary btn-sm" onclick="showAsigTab(${id},'destino')">📋 Destino (UPM)</button>
+        <button id="tab-orig-${id}" class="btn btn-secondary btn-sm" onclick="showAsigTab(${id},'origen')">🎓 Origen (alumno)</button>
+      </div>
+      <div id="asig-destino-view-${id}">
+        <div style="font-size:11px;color:var(--tx3);margin-bottom:6px">
+          Haz clic en el encabezado para ordenar · ▶ para ver asignaturas de origen
+          ${esEspanola ? '· <span style="color:var(--green)">∑nota</span> = media ponderada por créditos ECTS' : ''}
+        </div>
+        <div class="table-wrap">
+          <table id="asig-table-${id}" style="font-size:12px"><thead><tr>
+            <th style="width:32px">#</th>
+            <th style="cursor:pointer" onclick="sortAsigTable(${id},'codigo')">Código UPM ↕</th>
+            <th style="cursor:pointer" onclick="sortAsigTable(${id},'nombre')">Asignatura UPM ↕</th>
+            <th style="cursor:pointer" onclick="sortAsigTable(${id},'estado')">Estado ↕</th>
+            <th>Resolución</th>
+            <th>Cr.UPM</th>
+            <th>Tipo</th>
+            <th style="cursor:pointer" onclick="sortAsigTable(${id},'ponente')">Precedentes / Ponente ↕</th>
+            <th style="width:40px;text-align:center">Acción</th>
+          </tr></thead><tbody id="asig-tbody-${id}">
+            ${asigRows}
+          </tbody></table>
+        </div>
+      </div>
+      <div id="asig-origen-view-${id}" style="display:none">
+        <div style="font-size:11px;color:var(--tx3);margin-bottom:6px">
+          Vista de las asignaturas de origen del alumno · fondo coloreado = resultado de la asig. UPM asociada
+        </div>
+        ${origenRows}
       </div>
     </div>`;
 
@@ -3771,7 +4014,7 @@ function sortAsigTable(id, key) {
       <td><input class="form-input" data-asig="${i}" data-field="resolucion" value="${String(a.resolucion||'').replace(/"/g,'&quot;')}" style="font-size:11px;padding:3px 6px;min-width:90px"></td>
       <td style="font-size:11px;color:var(--tx2)">${a.creditos_upm||'—'}</td>
       <td style="font-size:11px;color:var(--tx3)">${a.tipo||'—'}</td>
-      <td style="font-size:11px;color:var(--tx3)">${(a._precMatches||[]).map(p=>`Nº${p.numero}`).slice(0,3).join(', ')||'—'}</td>
+      <td style="font-size:11px">${buildPrecCell(a,id,i)}</td>
       <td style="text-align:center;white-space:nowrap"><button onclick="editAsignaturaInline(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px" title="Editar esta asignatura">✏️</button><button onclick="deleteAsignaturaFromSolicitud(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px" title="Borrar esta asignatura">❌</button><button onclick="toggleDeclResp(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${isDR?'color:#38bdf8;font-weight:700':'opacity:0.4'}" title="${isDR?'Quitar declaración responsable':'Marcar como declaración responsable'}">🔵</button></td>
     </tr>${origDetalles}${origAddRowS}`;
   }).join('');
@@ -3852,6 +4095,138 @@ function _planAutoFill(inp, id, i) {
   set(`ei-dep-${id}-${i}`,  String(match['NOMBRE DEPARTAMENTO'] || '').trim());
 }
 
+// ── Precedente forzado ──────────────────────────────────────────────────────
+
+function buildPrecCell(a, id, i) {
+  if (a._forcedPrec) {
+    const err = a._forcedPrecError;
+    const label = err
+      ? `<span style="color:var(--red)" title="${err}">🔒 Nº${a._forcedPrec} ⚠</span>`
+      : `<span style="color:var(--amber)" title="Precedente forzado manualmente">🔒 Nº${a._forcedPrec}</span>`;
+    return `${label}<button onclick="clearForcedPrec(${id},${i})" title="Quitar precedente forzado"
+      style="background:none;border:none;cursor:pointer;font-size:11px;color:var(--tx3);padding:0 2px;margin-left:4px;vertical-align:middle">✕</button>`;
+  }
+  const autoText = (a._precMatches||[]).map(p=>`Nº${p.numero}`).slice(0,3).join(', ') || '—';
+  return `<span style="color:var(--tx3)">${autoText}</span><button onclick="openForcedPrecEditor(${id},${i})"
+    title="Fijar precedente manualmente" style="background:none;border:none;cursor:pointer;font-size:12px;
+    color:var(--tx3);opacity:0.45;padding:0 2px;margin-left:4px;vertical-align:middle">✎</button>`;
+}
+
+function openForcedPrecEditor(solId, asigIdx) {
+  const row = document.getElementById(`asig-row-${solId}-${asigIdx}`);
+  if (!row) return;
+  const td = row.querySelectorAll(':scope > td')[7];
+  if (!td) return;
+  const current = (window[`_asigs_${solId}`] || [])[asigIdx]?._forcedPrec || '';
+  td.innerHTML = `<input type="number" id="fp-in-${solId}-${asigIdx}" value="${current}"
+    placeholder="Nº" min="1" style="width:58px;font-size:11px;padding:2px 5px;
+    border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--tx1)"
+    onkeydown="if(event.key==='Enter')setForcedPrec(${solId},${asigIdx},this.value);if(event.key==='Escape')openSolicitudDetail(${solId})">
+  <button onclick="setForcedPrec(${solId},${asigIdx},document.getElementById('fp-in-${solId}-${asigIdx}').value)"
+    title="Aplicar" style="background:none;border:none;cursor:pointer;font-size:13px;color:var(--green);padding:1px 3px">✔</button>
+  <button onclick="openSolicitudDetail(${solId})"
+    title="Cancelar" style="background:none;border:none;cursor:pointer;font-size:13px;color:var(--tx3);padding:1px 3px">✕</button>`;
+  const inp = document.getElementById(`fp-in-${solId}-${asigIdx}`);
+  inp?.focus(); inp?.select();
+}
+
+async function setForcedPrec(solId, asigIdx, value) {
+  const num = parseInt(value);
+  if (isNaN(num) || num <= 0) { openSolicitudDetail(solId); return; }
+  const s = await dbGet('solicitudes', solId);
+  if (!s?.asignaturas) return;
+  const newAsig = s.asignaturas.map((a, i) => i !== asigIdx ? a : { ...a, _forcedPrec: num });
+  const enriched = await reEnrichSolicitudAsigs(s, newAsig);
+  const newClasif = autoClassify(enriched);
+  await updateSolicitud(solId, { asignaturas: enriched, clasificacion: newClasif, estado: newClasif });
+  openSolicitudDetail(solId);
+}
+
+async function clearForcedPrec(solId, asigIdx) {
+  const s = await dbGet('solicitudes', solId);
+  if (!s?.asignaturas) return;
+  const newAsig = s.asignaturas.map((a, i) =>
+    i !== asigIdx ? a : { ...a, _forcedPrec: null, _forcedPrecError: null }
+  );
+  const enriched = await reEnrichSolicitudAsigs(s, newAsig);
+  const newClasif = autoClassify(enriched);
+  await updateSolicitud(solId, { asignaturas: enriched, clasificacion: newClasif, estado: newClasif });
+  openSolicitudDetail(solId);
+}
+
+// ── Panel "Aplicar precedente a solicitud" ───────────────────────────────────
+
+function showAsigTab(id, tab) {
+  const destView = document.getElementById(`asig-destino-view-${id}`);
+  const origView = document.getElementById(`asig-origen-view-${id}`);
+  const destBtn  = document.getElementById(`tab-dest-${id}`);
+  const origBtn  = document.getElementById(`tab-orig-${id}`);
+  if (destView) destView.style.display = tab === 'destino' ? '' : 'none';
+  if (origView) origView.style.display = tab === 'origen'  ? '' : 'none';
+  if (destBtn)  destBtn.className  = `btn btn-sm ${tab === 'destino' ? 'btn-primary' : 'btn-secondary'}`;
+  if (origBtn)  origBtn.className  = `btn btn-sm ${tab === 'origen'  ? 'btn-primary' : 'btn-secondary'}`;
+}
+
+function toggleApplyPrecPanel(solId) {
+  const panel = document.getElementById(`apply-prec-panel-${solId}`);
+  const btn   = document.getElementById(`ap-toggle-${solId}`);
+  if (!panel) return;
+  const open = panel.style.display === 'none';
+  panel.style.display = open ? '' : 'none';
+  if (btn) btn.style.background = open ? 'var(--blue)' : '';
+  if (open) document.getElementById(`ap-num-${solId}`)?.focus();
+}
+
+function previewApplyPrec(solId) {
+  const preview = document.getElementById(`ap-preview-${solId}`);
+  if (!preview) return;
+  const num = String(document.getElementById(`ap-num-${solId}`)?.value || '').trim();
+  if (!num) { preview.innerHTML = ''; return; }
+  const sol = window[`_sol_${solId}`];
+  const grado = detectGradoFromSol(sol);
+  const p = S.precedentes.find(pr => pr._grado === grado && String(pr.numero) === num);
+  if (!p) {
+    preview.innerHTML = `<span style="color:var(--red)">Nº${num} no encontrado en ${grado||'?'}</span>`;
+    return;
+  }
+  const t0 = p.titulaciones?.[0];
+  const nRec = (p.reconocidas||[]).length;
+  const nTit = (p.titulaciones||[]).length;
+  preview.innerHTML = `<span style="color:var(--green)">✔</span> <b>Nº${p.numero}</b> · ${p.curso||'—'} · `
+    + `${t0?.universidad||'—'} — ${t0?.titulacion||'—'}`
+    + (nTit > 1 ? ` <span style="color:var(--tx3)">(+${nTit-1} más)</span>` : '')
+    + ` · <span style="color:var(--blue)">${nRec} reconocidas UPM</span>`;
+}
+
+async function applyPrecToSolicitud(solId, mode) {
+  const num = parseInt(document.getElementById(`ap-num-${solId}`)?.value || '');
+  if (isNaN(num) || num <= 0) {
+    document.getElementById(`ap-preview-${solId}`).innerHTML =
+      '<span style="color:var(--amber)">Introduce un número de precedente.</span>';
+    return;
+  }
+  const s = await dbGet('solicitudes', solId);
+  if (!s?.asignaturas) return;
+  const newAsig = s.asignaturas.map(a => {
+    if (mode === 'pending' && a.estado_asig !== 'pendiente') return a;
+    return { ...a, _forcedPrec: num };
+  });
+  const enriched = await reEnrichSolicitudAsigs(s, newAsig);
+  const newClasif = autoClassify(enriched);
+  await updateSolicitud(solId, { asignaturas: enriched, clasificacion: newClasif, estado: newClasif });
+  openSolicitudDetail(solId);
+}
+
+async function clearAllForcedPrecs(solId) {
+  const s = await dbGet('solicitudes', solId);
+  if (!s?.asignaturas) return;
+  const newAsig = s.asignaturas.map(a => ({ ...a, _forcedPrec: null, _forcedPrecError: null }));
+  const enriched = await reEnrichSolicitudAsigs(s, newAsig);
+  const newClasif = autoClassify(enriched);
+  await updateSolicitud(solId, { asignaturas: enriched, clasificacion: newClasif, estado: newClasif });
+  openSolicitudDetail(solId);
+}
+
 // Re-enriquece las asignaturas de una solicitud (plan + precedentes)
 async function reEnrichSolicitudAsigs(sol, rows) {
   if (!S.seedLoaded) return rows;
@@ -3861,6 +4236,8 @@ async function reEnrichSolicitudAsigs(sol, rows) {
   const out = enrichPrec(enrichExcel(rows));
   S.personalData = prevPD;
   S.asignaturas  = prevA;
+  // Capturar diagnóstico de duda asociado a esta solicitud
+  if (sol.id) window[`_enrichDiag_${sol.id}`] = window._lastEnrichDiag || null;
   return out;
 }
 
@@ -5559,10 +5936,12 @@ async function generateSQLForAccess(id) {
 async function generatePowerShellForAccess(id) {
   const ESTADOS_VALIDOS = new Set(['favorable','desfavorable','automatico','correo_enviado']);
 
-  function esc(v)   { return String(v ?? '').replace(/'/g, "''"); }
-  function u(v)     { return esc(String(v ?? '').toUpperCase()); }
-  function notaS(v) { return esc(String(v ?? '').trim().replace('.', ',')); }
-  function numS(v)  { const n = parseFloat(String(v || 0).replace(',','.')); return isNaN(n) ? 0 : n; }
+  function esc(v)       { return String(v ?? '').replace(/'/g, "''"); }
+  function u(v)         { return esc(String(v ?? '').toUpperCase()); }
+  // ut: uppercase + truncar a n caracteres (evita error "campo demasiado pequeño" en Access)
+  function ut(v, n)     { return u(v).substring(0, n); }
+  function notaS(v)     { return esc(String(v ?? '').trim().replace('.', ',')); }
+  function numS(v)      { const n = parseFloat(String(v || 0).replace(',','.')); return isNaN(n) ? 0 : n; }
 
   try {
     const [s, convocatorias] = await Promise.all([dbGet('solicitudes', id), getAllConvocatorias()]);
@@ -5603,6 +5982,14 @@ async function generatePowerShellForAccess(id) {
     sqls.push({ label: 'DELETE ASIG_DESTINO_OPT previas', sql: `DELETE FROM ASIG_DESTINO_OPT WHERE ID_SOLICITUD IN (SELECT ID FROM SOLICITUDES WHERE ${W})` });
 
     // PASO 3: ASIG_ORIGEN (una por fila de origen)
+    // Valores constantes para todas las filas de este alumno (truncados a 100 chars
+    // para evitar "campo demasiado pequeño" si el campo Access tiene límite estricto)
+    const origUniv   = ut(d.universidad_origen  || '', 50);
+    const origCentro = ut(d.centro_origen        || '', 50);
+    const origTitul  = ut(d.titulacion_origen    || '', 50);
+
+    // (diagnóstico integrado en el bucle de generación ps, no necesita entrada en sqls)
+
     for (const asig of asigsFiltradas) {
       const recontrans = ['desfavorable','transferida'].includes(asig.estado_asig) ? 'TRANSFERENCIA' : 'RECONOCIMIENTO';
       const origenVisto = new Set();
@@ -5610,15 +5997,13 @@ async function generatePowerShellForAccess(id) {
         const key = (o.nombre_orig || '').trim().toLowerCase();
         if (!key || origenVisto.has(key)) continue;
         origenVisto.add(key);
-        const nO = String(o.nota ?? '').trim().replace('.', ',');
-        // FIX: Usar centro_origen real, no usar titulacion_origen como fallback
-        // Si no hay centro_origen explícito, dejar vacío (el usuario debe rellenarlo)
-        const centroOrigen = u(d.centro_origen || '');
-        const cursoAsig    = esc(o.anio || '');
-        const tipoOrig     = esc(normTipoText(o.tipo_orig || ''));   // "Básica", "Obligatoria"…
-        const tipoRecon    = esc(normTipo(asig.tipo) || '');         // tipo asig UPM destino
-        sqls.push({ label: `INSERT ASIG_ORIGEN: ${u(o.nombre_orig || '').substring(0, 35)}`,
-          sql: `INSERT INTO ASIG_ORIGEN (ID_SOLICITUD,UNIV_ORIGEN,CENTRO_ORIGEN,TITUL_ORIGEN,ASIGNATURA,TIPO_ORIGEN,TIPO_RECON,CURSO_ASIG,CREDITOS,NOTA,NOTA_ALFA,RECONTRANS,UNIV_EXTRANJERA)\nSELECT ID,'${u(d.universidad_origen||'')}','${centroOrigen}','${u(d.titulacion_origen||'')}','${u(o.nombre_orig||'')}','${tipoOrig}','${tipoRecon}','${cursoAsig}','${esc(o.creditos||'')}','${notaS(nO)}','${u(notaAlfa(nO))}','${recontrans}',False FROM SOLICITUDES WHERE ${W}`
+        const nO        = String(o.nota ?? '').trim().replace('.', ',');
+        const origAsig  = ut(o.nombre_orig || '', 100);  // nombre asig origen (truncado)
+        const cursoAsig = esc(o.anio || '');
+        const tipoOrig  = ut(normTipoText(o.tipo_orig || ''), 50);  // "Básica", "Obligatoria"…
+        const tipoRecon = ut(normTipo(asig.tipo) || '', 50);        // tipo asig UPM destino
+        sqls.push({ label: `INSERT ASIG_ORIGEN: ${origAsig.substring(0, 35)}`,
+          sql: `INSERT INTO ASIG_ORIGEN (ID_SOLICITUD,UNIV_ORIGEN,CENTRO_ORIGEN,TITUL_ORIGEN,ASIGNATURA,TIPO_ORIGEN,TIPO_RECON,CURSO_ASIG,CREDITOS,NOTA,NOTA_ALFA,RECONTRANS,UNIV_EXTRANJERA)\nSELECT ID,'${origUniv}','${origCentro}','${origTitul}','${origAsig}','${tipoOrig}','${tipoRecon}','${cursoAsig}','${esc(o.creditos||'')}','${notaS(nO)}','${ut(notaAlfa(nO), 20)}','${recontrans}',False FROM SOLICITUDES WHERE ${W}`
         });
       }
     }
@@ -5644,7 +6029,7 @@ async function generatePowerShellForAccess(id) {
     // Encapsula un bloque SQL como here-string PowerShell literal (@'...'@)
     // El cierre '@ DEBE estar en columna 0, sin espacios anteriores
     const hereStr = (varName, sql) =>
-      `  ${varName} = @'${NL}${sql}${NL}'@`;
+      `${varName} = @'${NL}${sql}${NL}'@`;
 
     const ps = [];
     ps.push(`# ================================================================`);
@@ -5678,29 +6063,81 @@ async function generatePowerShellForAccess(id) {
     ps.push(``);
     ps.push(`$cmd = New-Object -ComObject ADODB.Command`);
     ps.push(`$cmd.ActiveConnection = $conn`);
-    ps.push(`$conn.BeginTrans() | Out-Null`);
     ps.push(``);
+    ps.push(`# === Diagnostico de tamanos reales de campos en ASIG_ORIGEN ===`);
     ps.push(`try {`);
+    ps.push(`  $rsSchm = New-Object -ComObject ADODB.Recordset`);
+    ps.push(`  $rsSchm.Open("SELECT TOP 1 UNIV_ORIGEN,CENTRO_ORIGEN,TITUL_ORIGEN,ASIGNATURA,TIPO_ORIGEN,TIPO_RECON FROM ASIG_ORIGEN", $conn, 3, 1)`);
+    ps.push(`  Write-Host "TAMANOS DE CAMPO en ASIG_ORIGEN:"`);
+    ps.push(`  for ($fi = 0; $fi -lt $rsSchm.Fields.Count; $fi++) {`);
+    ps.push(`    $f = $rsSchm.Fields.Item($fi)`);
+    ps.push(`    Write-Host "  $($f.Name) = Text($($f.DefinedSize))" `);
+    ps.push(`  }`);
+    ps.push(`  $rsSchm.Close()`);
+    ps.push(`} catch {`);
+    ps.push(`  Write-Host "  (schema no disponible: tabla ASIG_ORIGEN vacia o sin acceso)"`);
+    ps.push(`}`);
+    ps.push(``);
+    ps.push(`$nOK = 0; $nWarn = 0; $warns = @()`);
+    ps.push(``);
+
+    // Valores en crudo para diagnóstico (antes de truncar)
+    const _rawUnivLen  = u(d.universidad_origen||'').length;
+    const _rawTitulLen = u(d.titulacion_origen ||'').length;
+    const _rawUnivPrev = u(d.universidad_origen||'').substring(0, 50);
+    const _rawTitulPrev= u(d.titulacion_origen ||'').substring(0, 50);
+    let   _diagShown   = false;
 
     for (let i = 0; i < sqls.length; i++) {
       const { label, sql } = sqls[i];
+      const isSolicitudes = (i === 0); // SOLICITUDES es siempre el primero
       const safeLabel = label.replace(/'/g, "''");
-      ps.push(`  # [${i+1}/${sqls.length}] ${label}`);
+      const step = `${i+1}/${sqls.length}`;
+
+      // Antes de la primera ASIG_ORIGEN: mostrar diagnóstico de longitudes
+      if (!_diagShown && label.startsWith('INSERT ASIG_ORIGEN')) {
+        _diagShown = true;
+        ps.push(`# --- DIAGNOSTICO ASIG_ORIGEN (truncado aplicado a 50 chars) ---`);
+        ps.push(`Write-Host "  [DBG] UNIV_ORIGEN   (${_rawUnivLen} chars raw -> ${origUniv.length} usados): ${_rawUnivPrev}${_rawUnivLen > 50 ? '...' : ''}"`);
+        ps.push(`Write-Host "  [DBG] TITUL_ORIGEN  (${_rawTitulLen} chars raw -> ${origTitul.length} usados): ${_rawTitulPrev}${_rawTitulLen > 50 ? '...' : ''}"`);
+        ps.push(``);
+      }
+      ps.push(`# [${step}] ${label}`);
       ps.push(hereStr('$cmd.CommandText', sql));
+      ps.push(`try {`);
       ps.push(`  $cmd.Execute() | Out-Null`);
-      ps.push(`  Write-Host '  OK [${i+1}/${sqls.length}] ${safeLabel}'`);
+      ps.push(`  Write-Host '  OK [${step}] ${safeLabel}'`);
+      ps.push(`  $nOK++`);
+      ps.push(`} catch {`);
+      ps.push(`  $emsg = $_.Exception.Message`);
+      if (isSolicitudes) {
+        // Clave duplicada = solicitud ya existia → no es un error real, continuar
+        ps.push(`  if (($emsg -like '*duplicate*') -or ($emsg -like '*duplicad*') -or ($emsg -like '*ndex*') -or ($emsg -like '*clave*')) {`);
+        ps.push(`    Write-Host '  INFO [${step}] Solicitud ya existia (se actualizaran las asignaturas)'`);
+        ps.push(`    $nOK++`);
+        ps.push(`  } else {`);
+        ps.push(`    Write-Host "  WARN [${step}] ${safeLabel}: $emsg"`);
+        ps.push(`    $nWarn++`);
+        ps.push(`    $warns += '[${step}] ${safeLabel}: ' + $emsg`);
+        ps.push(`  }`);
+      } else {
+        ps.push(`  Write-Host "  WARN [${step}] ${safeLabel}: $emsg"`);
+        ps.push(`  $nWarn++`);
+        ps.push(`  $warns += '[${step}] ${safeLabel}: ' + $emsg`);
+      }
+      ps.push(`}`);
       ps.push(``);
     }
 
     const nombreCompleto = `${u(d.nombre||'')} ${u(ap1)} ${u(ap2)}`.trim().replace(/'/g, "''");
-    ps.push(`  $conn.CommitTrans()`);
+    ps.push(`Write-Host ''`);
+    ps.push(`if ($nWarn -eq 0) {`);
+    ps.push(`  Write-Host "LISTO: ${nombreCompleto} - $nOK operaciones completadas."`);
+    ps.push(`} else {`);
+    ps.push(`  Write-Host "COMPLETADO CON ADVERTENCIAS: $nOK OK  $nWarn FALLO(S)"`);
     ps.push(`  Write-Host ''`);
-    ps.push(`  Write-Host 'LISTO: ${nombreCompleto} migrado a Access (${sqls.length} consultas).'`);
-    ps.push(`} catch {`);
-    ps.push(`  $conn.RollbackTrans()`);
-    ps.push(`  Write-Host ''`);
-    ps.push(`  Write-Host "ERROR: $($_.Exception.Message)"`);
-    ps.push(`  Write-Host 'Se ha deshecho la transaccion. No se inserto ningun dato.'`);
+    ps.push(`  Write-Host 'DETALLE DE FALLOS:'`);
+    ps.push(`  $warns | ForEach-Object { Write-Host "  $_" }`);
     ps.push(`}`);
     ps.push(``);
     ps.push(`$conn.Close()`);
@@ -6705,6 +7142,104 @@ async function exportarExcelSolicitud(id) {
   XLSX.writeFile(wb, `reconocimiento_${apellidos}.xlsx`);
 }
 
+async function exportarWordSolicitud(id) {
+  const s = await dbGet('solicitudes', id);
+  if (!s) return;
+  const d = s.personalData || {};
+
+  const { Document, Paragraph, TextRun, Table, TableRow, TableCell,
+          AlignmentType, WidthType } = docx;
+  const { r, p, blank, logoPara, hCell, dCell, bAll } = _docxHelpers();
+
+  // Título de sección con línea inferior
+  const secTitle = text => new Paragraph({
+    alignment: AlignmentType.LEFT,
+    spacing: { before: 320, after: 140, line: 276 },
+    border: { bottom: { style: 'single', size: 6, color: '1A3A6B' } },
+    children: [r(text, { bold: true, sz: 24, color: '1A3A6B' })],
+  });
+
+  // ── Tabla de datos personales ──────────────────────────────
+  const pdCampos = [
+    ['Apellidos y nombre', `${d.apellidos||''}, ${d.nombre||''}`.replace(/^,\s*/, '')],
+    ['DNI / NIE / Pasaporte', d.pasaporte_nie_dni || ''],
+    ['Universidad de origen',  d.universidad_origen || ''],
+    ['Titulación de origen',   d.titulacion_origen  || ''],
+    ['País de origen',         d.pais_origen        || ''],
+    ['Titulación destino UPM', d.titulacion_destino || ''],
+    ['Fecha de solicitud',     d.fecha_solicitud    || ''],
+    ['Clasificación',          s.clasificacion      || ''],
+  ];
+  const pdTable = new Table({
+    width: { size: 9100, type: WidthType.DXA },
+    rows: [
+      new TableRow({ children: [hCell('Campo', 2800), hCell('Valor', 6300)] }),
+      ...pdCampos.map(([campo, valor]) =>
+        new TableRow({ children: [dCell(campo, 2800), dCell(valor||'—', 6300)] })
+      ),
+    ],
+  });
+
+  // ── Tabla de asignaturas ───────────────────────────────────
+  // Anchos (total = 9100 DXA):  #400 + cod900 + nom2800 + cr400 + tipo600 + orig2500 + nota500 + estado1000
+  const asigTable = new Table({
+    width: { size: 9100, type: WidthType.DXA },
+    rows: [
+      new TableRow({ children: [
+        hCell('#', 400), hCell('Código', 900), hCell('Asignatura UPM', 2800),
+        hCell('Cr.', 400), hCell('Tipo', 600),
+        hCell('Asig. Origen', 2500), hCell('Nota', 500), hCell('Estado', 1000),
+      ]}),
+      ...(s.asignaturas||[]).map((a, i) => {
+        const origs = (a.origen||[]).filter(o => o.nombre_orig);
+        const origText = origs.map(o => o.nombre_orig).join(' / ') || '—';
+        const notaText = origs.map(o => o.nota).filter(Boolean).join(' / ') || '—';
+        return new TableRow({ children: [
+          dCell(String(i+1), 400, true),
+          dCell(a.codigo_upm||'—', 900, true),
+          dCell(a.nombre_upm||'—', 2800),
+          dCell(String(a.creditos_upm||'—'), 400, true),
+          dCell(a.tipo||'—', 600, true),
+          dCell(origText, 2500),
+          dCell(notaText, 500, true),
+          dCell(a.estado_asig||'pendiente', 1000),
+        ]});
+      }),
+    ],
+  });
+
+  // ── Resumen por estado ────────────────────────────────────
+  const stats = {};
+  (s.asignaturas||[]).forEach(a => { const e = a.estado_asig||'pendiente'; stats[e]=(stats[e]||0)+1; });
+  const resumenText = Object.entries(stats).map(([e,n]) => `${e}: ${n}`).join('  ·  ');
+
+  // ── Documento ─────────────────────────────────────────────
+  const apellidos = (d.apellidos||'alumno').replace(/\s+/g,'_');
+  const docObj = new Document({
+    sections: [{
+      properties: { page: { margin: { top: 720, right: 720, bottom: 720, left: 720 } } },
+      children: [
+        logoPara,
+        blank(160),
+        p([r('SOLICITUD DE RECONOCIMIENTO DE CRÉDITOS', { bold: true, sz: 30 })], { center: true }),
+        p([r(`${d.apellidos||''}, ${d.nombre||''}  ·  ${d.pasaporte_nie_dni||''}`, { sz: 22, color:'444444' })], { center: true }),
+        blank(80),
+        secTitle('DATOS DEL SOLICITANTE'),
+        pdTable,
+        blank(200),
+        secTitle(`ASIGNATURAS SOLICITADAS (${(s.asignaturas||[]).length})`),
+        asigTable,
+        blank(120),
+        p([r(`Resumen: ${resumenText}`, { sz: 20, italic: true, color: '555555' })]),
+        blank(200),
+        p([r(`Generado el ${new Date().toLocaleDateString('es-ES')}`, { sz: 18, color: '888888' })], { right: true }),
+      ],
+    }],
+  });
+
+  await _packerSave(docObj, `reconocimiento_${apellidos}.docx`);
+}
+
 
 /* ============================================================
    // ── RENDER — stubs Plan 2+  ──────────────────────────────
@@ -7038,6 +7573,32 @@ function _b64ToBytes(b64) {
   const u = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
   return u;
+}
+
+// ── ESTILO DE DOCUMENTOS ─────────────────────────────────────────────────
+const DEFAULT_DOC_STYLE = {
+  fontFamily:           'Calibri',
+  bodySize:             24,
+  alignment:            'left',
+  cartaFirmanteTitulo1: 'EL JEFE DE SECCIÓN',
+  cartaFirmanteTitulo2: 'DE GESTIÓN ADMINISTRATIVA,',
+};
+
+async function loadDocStyle() {
+  const [fontFamily, bodySize, alignment, t1, t2] = await Promise.all([
+    getConfig('doc_font_family'),
+    getConfig('doc_body_size'),
+    getConfig('doc_alignment'),
+    getConfig('carta_firmante_titulo_1'),
+    getConfig('carta_firmante_titulo_2'),
+  ]);
+  S.docStyle = {
+    fontFamily:           fontFamily || DEFAULT_DOC_STYLE.fontFamily,
+    bodySize:             bodySize   || DEFAULT_DOC_STYLE.bodySize,
+    alignment:            alignment  || DEFAULT_DOC_STYLE.alignment,
+    cartaFirmanteTitulo1: t1        || DEFAULT_DOC_STYLE.cartaFirmanteTitulo1,
+    cartaFirmanteTitulo2: t2        || DEFAULT_DOC_STYLE.cartaFirmanteTitulo2,
+  };
 }
 
 function _docxHelpers() {
@@ -10068,6 +10629,27 @@ async function syncDatabase() {
 
 async function initApp() {
   if (!_appUnlocked) return;
+
+  // ── Verificar librerías CDN ──────────────────────────────────────────────
+  const CDN_LIBS = {
+    'xlsx (Excel)':          typeof XLSX      !== 'undefined',
+    'pako (backups cifrados)': typeof pako    !== 'undefined',
+    'pdf.js (extracción PDF)': typeof pdfjsLib !== 'undefined',
+    'docx (Word)':           typeof docx      !== 'undefined',
+  };
+  const missingLibs = Object.entries(CDN_LIBS).filter(([,ok]) => !ok).map(([n]) => n);
+  if (missingLibs.length) {
+    const bar = document.createElement('div');
+    bar.style.cssText = 'position:fixed;bottom:0;left:0;right:0;z-index:9999;background:rgba(251,191,36,.95);' +
+      'color:#7c5400;padding:6px 16px;font-size:12px;display:flex;align-items:center;gap:8px;border-top:2px solid #d97706';
+    bar.innerHTML = `<b>⚠ Sin acceso a CDN</b> — funciones no disponibles: ${missingLibs.join(', ')}.
+      Las funciones afectadas son: exportar Excel/Word, importar/extraer PDF, backups cifrados.
+      <button onclick="this.parentElement.remove()" style="margin-left:auto;background:none;border:none;cursor:pointer;font-size:16px">✕</button>`;
+    document.body.appendChild(bar);
+    console.warn('[Recon] CDN libraries missing:', missingLibs);
+  }
+
+  // ── IndexedDB ────────────────────────────────────────────────────────────
   try {
     await openDB();
     document.getElementById('dbStatus').className = 'topbar-db-status ok';
