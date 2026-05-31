@@ -3250,8 +3250,9 @@ async function startProcessing() {
   document.getElementById('procbtn').disabled = true;
 
   try {
-    setPS('Claude analizando la solicitud…', 'Extrayendo datos personales y asignaturas');
-    const raw   = await callClaude(buildPrompt());
+    const _provName = S.aiProvider === 'claude' ? 'Claude' : 'Gemini';
+    setPS(`${_provName} analizando la solicitud…`, 'Extrayendo datos personales y asignaturas');
+    const raw   = await callProvider(buildPrompt());
     const clean = raw.replace(/```json\n?|```/g, '').trim();
     let parsed;
     try { parsed = JSON.parse(clean); }
