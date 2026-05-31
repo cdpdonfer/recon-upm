@@ -2983,7 +2983,32 @@ function renderNueva() {
     <p style="font-size:11px;color:var(--tx3);margin-top:6px">La clave se guarda localmente en IndexedDB.</p>
   </div>
 
+  <div class="card">
+    <div class="card-header">
+      <svg viewBox="0 0 24 24" stroke="var(--blue)"><circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/></svg>
+      <h2>API Gemini</h2>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input type="password" id="geminikey-input" class="form-input"
+             placeholder="AIzaSy…"
+             style="flex:1;font-family:'JetBrains Mono',monospace;font-size:11px"
+             onchange="S.geminiApiKey=this.value;setConfig('gemini_apikey',this.value)">
+      <button class="btn btn-secondary btn-sm" onclick="toggleGeminiKeyVis()">👁</button>
+    </div>
+    <p style="font-size:11px;color:var(--tx3);margin-top:6px">La clave se guarda localmente en IndexedDB.</p>
+  </div>
+
   <div id="errbox" class="err-box"></div>
+  <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+    <span style="font-size:12px;color:var(--tx2);font-weight:500">Proveedor IA:</span>
+    <select id="ai-provider-select" class="form-input"
+      style="font-size:11px;padding:3px 8px;width:auto;cursor:pointer"
+      onchange="S.aiProvider=this.value;setConfig('ai_provider',this.value)">
+      <option value="auto">Auto (Gemini)</option>
+      <option value="claude">Claude</option>
+      <option value="gemini">Gemini</option>
+    </select>
+  </div>
   <div style="display:flex;gap:9px;flex-wrap:wrap;margin-top:4px">
     <button class="btn btn-primary" id="procbtn" onclick="startProcessing()">
       <svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
@@ -3004,6 +3029,14 @@ function renderNueva() {
   getConfig('apikey').then(k => {
     const el = document.getElementById('apikey-input');
     if (el && k) el.value = k;
+  });
+  getConfig('gemini_apikey').then(k => {
+    const el = document.getElementById('geminikey-input');
+    if (el && k) el.value = k;
+  });
+  getConfig('ai_provider').then(p => {
+    const sel = document.getElementById('ai-provider-select');
+    if (sel) sel.value = p || 'auto';
   });
   if (S.seedLoaded) updateSeedUI();
 }
@@ -3163,6 +3196,10 @@ No incluyas explicaciones ni texto fuera del JSON.` });
 function toggleApiVis() {
   const inp = document.getElementById('apikey-input');
   inp.type = inp.type === 'password' ? 'text' : 'password';
+}
+function toggleGeminiKeyVis() {
+  const inp = document.getElementById('geminikey-input');
+  if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
 }
 
 function resetNueva() {
