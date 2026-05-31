@@ -10672,6 +10672,7 @@ async function initApp() {
   });
 
   S.apiKey = (await getConfig('apikey')) || '';
+  await loadDocStyle();
   await loadSeedIfNeeded();
 
   const convs = await getAllConvocatorias();
