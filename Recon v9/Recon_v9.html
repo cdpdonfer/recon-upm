@@ -3288,21 +3288,30 @@ async function startProcessing() {
     rows = rows.map(r => ({ ...r, _extractedBy: _modelUsed }));
     // Merge inteligente DR: si el DR coincide con una asig. de la solicitud → marcar esa
     // como DR (badge azul) sin duplicar. Si no existe → añadir fila nueva DR.
+    // IMPORTANTE: S.personalData ya está listo aquí, por lo que detectGrado() funciona
+    // correctamente y matchDRToUPM() puede encontrar el código UPM real.
     const _existCodes = new Set(rows.filter(r => r.codigo_upm).map(r => r.codigo_upm));
     for (const dr of drSubjectsBefore) {
-      let drComp = dr;
-      if (!dr.codigo_upm) {
-        // Sin código UPM — intentar enriquecer para obtenerlo
-        const [enriched] = enrichExcel([{ ...dr, declaracion_responsable: undefined }]);
-        drComp = enriched;
+      let codigoUPM = dr.codigo_upm || '';
+
+      if (!codigoUPM) {
+        // matchDRToUPM ahora funciona: S.personalData tiene titulacion_destino → detectGrado ok
+        const nombreParaMatch = dr.origen?.[0]?.nombre_orig || dr.nombre_upm || '';
+        if (nombreParaMatch) {
+          const planMatch = matchDRToUPM(nombreParaMatch);
+          if (planMatch) {
+            codigoUPM = String(planMatch['CÓDIGO'] || planMatch['CODIGO'] || '').trim();
+          }
+        }
       }
-      if (drComp.codigo_upm && _existCodes.has(drComp.codigo_upm)) {
+
+      if (codigoUPM && _existCodes.has(codigoUPM)) {
         // Ya existe en la solicitud — solo marcar como DR, sin duplicar
-        const _idx = rows.findIndex(r => r.codigo_upm === drComp.codigo_upm);
+        const _idx = rows.findIndex(r => r.codigo_upm === codigoUPM);
         if (_idx !== -1) rows[_idx] = { ...rows[_idx], declaracion_responsable: true };
       } else {
-        // No existe en la solicitud — añadir fila nueva DR
-        rows.push({ ...drComp, declaracion_responsable: true });
+        // No existe en la solicitud — añadir fila nueva DR (el alumno la pone solo en el DR)
+        rows.push({ ...dr, codigo_upm: codigoUPM || '', declaracion_responsable: true });
       }
     }
     S.asignaturas    = rows;
@@ -3393,17 +3402,25 @@ async function reanalyzeSolicitud(id) {
       };
     });
 
-    // Mismo merge inteligente DR que en startProcessing: marcar existentes, añadir nuevas
+    // Mismo merge inteligente DR que en startProcessing (con matchDRToUPM correcto)
     const _mergedMap = new Map(
       merged.map((a, i) => [a.codigo_upm, i]).filter(([k]) => k)
     );
     const drAsigs = [];
     for (const dr of (s.asignaturas || []).filter(a => a.declaracion_responsable)) {
-      if (dr.codigo_upm && _mergedMap.has(dr.codigo_upm)) {
-        const _idx = _mergedMap.get(dr.codigo_upm);
+      let codigoUPM = dr.codigo_upm || '';
+      if (!codigoUPM) {
+        const nombreParaMatch = dr.origen?.[0]?.nombre_orig || dr.nombre_upm || '';
+        if (nombreParaMatch) {
+          const planMatch = matchDRToUPM(nombreParaMatch);
+          if (planMatch) codigoUPM = String(planMatch['CÓDIGO'] || planMatch['CODIGO'] || '').trim();
+        }
+      }
+      if (codigoUPM && _mergedMap.has(codigoUPM)) {
+        const _idx = _mergedMap.get(codigoUPM);
         merged[_idx] = { ...merged[_idx], declaracion_responsable: true };
       } else {
-        drAsigs.push(dr);
+        drAsigs.push({ ...dr, codigo_upm: codigoUPM || dr.codigo_upm || '' });
       }
     }
     const finalAsigs = [...merged, ...drAsigs];
