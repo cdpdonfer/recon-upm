@@ -3318,6 +3318,71 @@ async function startProcessing() {
   }
 }
 
+async function reanalyzeSolicitud(id) {
+  const s = await dbGet('solicitudes', id);
+  if (!s) return;
+  if (!s.pdfPages?.length) {
+    alert('PDF no disponible para esta solicitud (fue procesada con una versión anterior).');
+    return;
+  }
+
+  const btn = document.getElementById(`reanalyze-all-btn-${id}`);
+  if (btn) { btn.disabled = true; btn.textContent = '↺ Re-analizando…'; }
+
+  S.pdfPages = s.pdfPages;
+  S.pdfText  = s.pdfText || '';
+
+  try {
+    const provName = S.aiProvider === 'claude' ? 'Claude' : 'Gemini';
+    const scanned  = !isTextLegible(S.pdfText);
+    const modelUsed = S.aiProvider === 'claude'
+      ? (scanned ? 'claude-sonnet-4-5'     : 'claude-haiku-4-5-20251001')
+      : (scanned ? 'gemini-3.5-flash'       : 'gemini-3.1-flash-lite');
+
+    const raw   = await callProvider(buildPrompt());
+    const clean = raw.replace(/```json\n?|```/g, '').trim();
+    let parsed;
+    try { parsed = JSON.parse(clean); }
+    catch { throw new Error(`${provName} devolvió JSON inválido. Intenta de nuevo.`); }
+
+    const existingIdx = {};
+    (s.asignaturas || []).forEach(a => {
+      const key = a.codigo_upm || norm(a.nombre_upm || '');
+      if (key) existingIdx[key] = a;
+    });
+
+    let enriched = enrichExcel(parsed.asignaturas || []);
+    enriched     = enrichPrec(enriched);
+
+    const merged = enriched.map(a => {
+      const key      = a.codigo_upm || norm(a.nombre_upm || '');
+      const existing = existingIdx[key] || {};
+      return {
+        ...a,
+        _learnedPrec:        existing._learnedPrec        ?? null,
+        estado_prec_forzado: existing.estado_prec_forzado ?? null,
+        _extractedBy:        modelUsed,
+      };
+    });
+
+    const drAsigs    = (s.asignaturas || []).filter(a => a.declaracion_responsable);
+    const finalAsigs = [...merged, ...drAsigs];
+
+    await updateSolicitud(id, {
+      personalData:  parsed.datos_personales || s.personalData || {},
+      asignaturas:   finalAsigs,
+      clasificacion: autoClassify(finalAsigs),
+    });
+
+    openSolicitudDetail(id);
+  } catch(e) {
+    alert('Error en re-análisis: ' + e.message);
+  } finally {
+    S.pdfPages = []; S.pdfText = '';
+    if (btn) { btn.disabled = !s.pdfPages?.length; btn.textContent = '↺ Re-analizar todo'; }
+  }
+}
+
 // Texto informativo sobre duplicados para el modal de fusión
 function _mergeNote(base, incoming) {
   const nDups = incoming.filter(newA =>
@@ -4152,9 +4217,16 @@ async function openSolicitudDetail(id) {
         </div>
         <div id="ap-preview-${id}" style="margin-top:5px;font-size:11px;color:var(--tx3);min-height:16px"></div>
       </div>
-      <div style="display:flex;gap:4px;margin-bottom:8px">
+      <div style="display:flex;gap:4px;margin-bottom:8px;align-items:center">
         <button id="tab-dest-${id}" class="btn btn-primary btn-sm" onclick="showAsigTab(${id},'destino')">📋 Destino (UPM)</button>
         <button id="tab-orig-${id}" class="btn btn-secondary btn-sm" onclick="showAsigTab(${id},'origen')">🎓 Origen (alumno)</button>
+        <button id="reanalyze-all-btn-${id}"
+          class="btn btn-secondary btn-sm"
+          onclick="reanalyzeSolicitud(${id})"
+          style="margin-left:auto${!s.pdfPages?.length ? ';opacity:0.4;cursor:not-allowed' : ''}"
+          ${!s.pdfPages?.length ? 'disabled title="PDF no disponible (solicitud antigua)"' : 'title="Re-extraer todos los datos del PDF con el proveedor IA actual"'}>
+          ↺ Re-analizar todo
+        </button>
       </div>
       <div id="asig-destino-view-${id}">
         <div style="font-size:11px;color:var(--tx3);margin-bottom:6px">
