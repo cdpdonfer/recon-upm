@@ -3365,7 +3365,10 @@ async function reanalyzeSolicitud(id) {
       };
     });
 
-    const drAsigs    = (s.asignaturas || []).filter(a => a.declaracion_responsable);
+    const mergedKeys = new Set(merged.map(a => a.codigo_upm).filter(Boolean));
+    const drAsigs    = (s.asignaturas || []).filter(a =>
+      a.declaracion_responsable && !mergedKeys.has(a.codigo_upm)
+    );
     const finalAsigs = [...merged, ...drAsigs];
 
     await updateSolicitud(id, {
