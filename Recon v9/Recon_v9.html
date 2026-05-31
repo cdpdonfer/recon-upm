@@ -3386,6 +3386,61 @@ async function reanalyzeSolicitud(id) {
   }
 }
 
+async function reanalyzeSingleAsig(id, asigIdx) {
+  const s = await dbGet('solicitudes', id);
+  if (!s || !s.pdfPages?.length) {
+    alert('PDF no disponible para esta solicitud.');
+    return;
+  }
+
+  const asig = (s.asignaturas || [])[asigIdx];
+  if (!asig) return;
+
+  S.pdfPages = s.pdfPages;
+  S.pdfText  = s.pdfText || '';
+
+  const scanned   = !isTextLegible(S.pdfText);
+  const modelUsed = S.aiProvider === 'claude'
+    ? (scanned ? 'claude-sonnet-4-5'  : 'claude-haiku-4-5-20251001')
+    : (scanned ? 'gemini-3.5-flash'    : 'gemini-3.1-flash-lite');
+
+  const content = [];
+  S.pdfPages.slice(0, 6).forEach((b64, i) => {
+    content.push({ type: 'text',  text: `=== Página ${i+1} ===` });
+    content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64 } });
+  });
+  if (isTextLegible(S.pdfText)) {
+    content.push({ type: 'text', text: `\nTEXTO EXTRAÍDO:\n${S.pdfText.substring(0, 3000)}` });
+  }
+  content.push({ type: 'text', text: `
+Del documento adjunto, extrae ÚNICAMENTE los datos de origen de la asignatura cuyo nombre UPM es "${asig.nombre_upm || ''}" (código UPM: "${asig.codigo_upm || ''}").
+Devuelve SOLO JSON válido sin markdown:
+{"origen":[{"codigo_orig":"","nombre_orig":"","tipo_orig":"","nota":"","creditos":"","anio":""},{"codigo_orig":"","nombre_orig":"","tipo_orig":"","nota":"","creditos":"","anio":""},{"codigo_orig":"","nombre_orig":"","tipo_orig":"","nota":"","creditos":"","anio":""}]}
+origen siempre exactamente 3 elementos. Rellena con cadenas vacías si faltan. Nota en formato numérico (ej: "7.5"). anio en formato "AAAA-AA" (ej: "2023-24"), nunca el número de curso.` });
+
+  try {
+    const raw   = await callProvider(content);
+    const clean = raw.replace(/```json\n?|```/g, '').trim();
+    const parsed = JSON.parse(clean);
+
+    const updatedAsigs    = [...(s.asignaturas || [])];
+    updatedAsigs[asigIdx] = { ...asig, origen: parsed.origen || asig.origen, _extractedBy: modelUsed };
+
+    const [reEnriched]    = enrichPrec([updatedAsigs[asigIdx]]);
+    updatedAsigs[asigIdx] = reEnriched;
+
+    await updateSolicitud(id, {
+      asignaturas:   updatedAsigs,
+      clasificacion: autoClassify(updatedAsigs),
+    });
+    openSolicitudDetail(id);
+  } catch(e) {
+    alert('Error re-analizando asignatura: ' + e.message);
+  } finally {
+    S.pdfPages = []; S.pdfText = '';
+  }
+}
+
 // Texto informativo sobre duplicados para el modal de fusión
 function _mergeNote(base, incoming) {
   const nDups = incoming.filter(newA =>
@@ -4009,6 +4064,7 @@ async function openSolicitudDetail(id) {
                ${notaBadge}
                ${a.ponente_pie?`<div style="font-size:10px;color:var(--tx3);margin-top:2px">${a.ponente_pie}${a.nombre_depto?` · ${a.nombre_depto}`:''}</div>`:''}`
             : `<span style="font-size:12px">${a.nombre_upm||'—'}</span>
+               ${a._extractedBy ? `<span style="font-size:9px;background:var(--surface2);color:var(--tx3);padding:1px 4px;border-radius:3px;margin-left:3px;font-family:monospace;vertical-align:middle" title="Extraído por: ${a._extractedBy}">${a._extractedBy.includes('gemini') ? 'G' : 'C'}</span>` : ''}
                ${isMerge?`<span class="badge b-amber" style="font-size:9px;vertical-align:middle;margin-left:3px" title="Asignatura duplicada tras fusión — revisa y elimina la que no uses">⚠ duplicada</span>`:''}
                ${duplicateBadge}
                ${notaBadge}
@@ -4026,7 +4082,7 @@ async function openSolicitudDetail(id) {
         <td style="font-size:11px;color:var(--tx2)">${a.creditos_upm||'—'}</td>
         <td style="font-size:11px;color:var(--tx3)">${normalizeTipo(a.tipo)||'—'}</td>
         <td style="font-size:11px">${buildPrecCell(a,id,i)}</td>
-        <td style="text-align:center;white-space:nowrap"><button onclick="editAsignaturaInline(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px" title="Editar esta asignatura">✏️</button><button onclick="deleteAsignaturaFromSolicitud(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px" title="Borrar esta asignatura">❌</button><button onclick="toggleDeclResp(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${isDR ? 'color:#38bdf8;font-weight:700' : 'opacity:0.4'}" title="${isDR ? 'Quitar declaración responsable' : 'Marcar como declaración responsable'}">🔵</button></td>
+        <td style="text-align:center;white-space:nowrap"><button onclick="editAsignaturaInline(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px" title="Editar esta asignatura">✏️</button><button onclick="deleteAsignaturaFromSolicitud(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px" title="Borrar esta asignatura">❌</button><button onclick="toggleDeclResp(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${isDR ? 'color:#38bdf8;font-weight:700' : 'opacity:0.4'}" title="${isDR ? 'Quitar declaración responsable' : 'Marcar como declaración responsable'}">🔵</button><button onclick="reanalyzeSingleAsig(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${s.pdfPages?.length ? '' : 'opacity:0.3;cursor:not-allowed'}" title="${s.pdfPages?.length ? 'Re-analizar esta asignatura con IA' : 'PDF no disponible'}" ${s.pdfPages?.length ? '' : 'disabled'}>↺</button></td>
       </tr>
       ${origDetalles}${origAddRow}`;
     }).join('');
