@@ -7602,7 +7602,10 @@ async function loadDocStyle() {
   };
 }
 
-function _docxHelpers() {
+function _docxHelpers(style = {}) {
+  const fontFamily   = style.fontFamily || 'Calibri';
+  const bodySize     = style.bodySize   || 24;
+  const alignDefault = style.alignment  || 'left';
   const { Paragraph, TextRun, Table, TableRow, TableCell,
           AlignmentType, WidthType, ImageRun } = docx;
 
@@ -7615,8 +7618,8 @@ function _docxHelpers() {
 
   const r = (txt, opts = {}) => new TextRun({
     text: String(txt || ''),
-    font: 'Calibri',
-    size: opts.sz || 24,
+    font: fontFamily,
+    size: opts.sz || bodySize,
     bold: !!opts.bold,
     italics: !!opts.italic,
     color: opts.color || '000000',
@@ -7626,6 +7629,8 @@ function _docxHelpers() {
   const p = (runs, opts = {}) => new Paragraph({
     alignment: opts.center ? AlignmentType.CENTER
              : opts.right  ? AlignmentType.RIGHT
+             : alignDefault === 'justified' ? AlignmentType.JUSTIFIED
+             : alignDefault === 'centered'  ? AlignmentType.CENTER
              : AlignmentType.LEFT,
     spacing: { after: opts.after !== undefined ? opts.after : 120, line: 276 },
     children: Array.isArray(runs) ? runs : [r(runs, opts)],
