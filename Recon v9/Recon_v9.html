@@ -3316,6 +3316,7 @@ async function startProcessing() {
       dni:           S.personalData.pasaporte_nie_dni?.trim() || '',
       pdfText:       S.pdfText.substring(0, 5000),
       pdfPages:      S.pdfPages.slice(0, 6),
+      certPages:     S.certPages.slice(0, 3),
       tiene_decl_resp: S.hasDeclResp,
     });
 
@@ -3353,8 +3354,9 @@ async function reanalyzeSolicitud(id) {
   const btn = document.getElementById(`reanalyze-all-btn-${id}`);
   if (btn) { btn.disabled = true; btn.textContent = '↺ Re-analizando…'; }
 
-  S.pdfPages = s.pdfPages;
-  S.pdfText  = s.pdfText || '';
+  S.pdfPages  = s.pdfPages;
+  S.pdfText   = s.pdfText  || '';
+  S.certPages = s.certPages || [];
 
   try {
     const provName = S.aiProvider === 'claude' ? 'Claude' : 'Gemini';
@@ -3418,7 +3420,7 @@ async function reanalyzeSolicitud(id) {
   } catch(e) {
     alert('Error en re-análisis: ' + e.message);
   } finally {
-    S.pdfPages = []; S.pdfText = '';
+    S.pdfPages = []; S.pdfText = ''; S.certPages = [];
     if (btn) { btn.disabled = !s.pdfPages?.length; btn.textContent = '↺ Re-analizar todo'; }
   }
 }
