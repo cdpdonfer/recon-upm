@@ -1815,6 +1815,30 @@ async function callClaude(content, {model='claude-haiku-4-5-20251001', maxTokens
   return d.content.find(b => b.type === 'text')?.text || '';
 }
 
+async function callGemini(content, {model='gemini-3.5-flash'} = {}) {
+  const apiKey = S.geminiApiKey;
+  if (!apiKey) throw new Error('No hay clave API de Gemini. Configúrala en Ajustes → API Gemini.');
+  const parts = content.map(c => {
+    if (c.type === 'text')  return { text: c.text };
+    if (c.type === 'image') return { inline_data: { mime_type: c.source.media_type || 'image/jpeg', data: c.source.data } };
+    return null;
+  }).filter(Boolean);
+  const r = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts }] }),
+    }
+  );
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(`Gemini API ${r.status}: ${e.error?.message || r.statusText}`);
+  }
+  const d = await r.json();
+  return d.candidates?.[0]?.content?.parts?.[0]?.text || '';
+}
+
 function isTextLegible(text) {
   if (!text || text.trim().length < 100) return false;
   const hasPersonalData = /[A-ZÁÉÍÓÚ]{3,}[\s,]+[A-ZÁÉÍÓÚ]{3,}|DNI|NIE|PASAPORTE/i.test(text);
