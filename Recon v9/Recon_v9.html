@@ -3286,7 +3286,26 @@ async function startProcessing() {
     setPS('Buscando precedentes…', `Comparando contra ${S.precedentes.length} registros`);
     rows = enrichPrec(rows);
     rows = rows.map(r => ({ ...r, _extractedBy: _modelUsed }));
-    S.asignaturas    = [...rows, ...drSubjectsBefore];
+    // Merge inteligente DR: si el DR coincide con una asig. de la solicitud → marcar esa
+    // como DR (badge azul) sin duplicar. Si no existe → añadir fila nueva DR.
+    const _existCodes = new Set(rows.filter(r => r.codigo_upm).map(r => r.codigo_upm));
+    for (const dr of drSubjectsBefore) {
+      let drComp = dr;
+      if (!dr.codigo_upm) {
+        // Sin código UPM — intentar enriquecer para obtenerlo
+        const [enriched] = enrichExcel([{ ...dr, declaracion_responsable: undefined }]);
+        drComp = enriched;
+      }
+      if (drComp.codigo_upm && _existCodes.has(drComp.codigo_upm)) {
+        // Ya existe en la solicitud — solo marcar como DR, sin duplicar
+        const _idx = rows.findIndex(r => r.codigo_upm === drComp.codigo_upm);
+        if (_idx !== -1) rows[_idx] = { ...rows[_idx], declaracion_responsable: true };
+      } else {
+        // No existe en la solicitud — añadir fila nueva DR
+        rows.push({ ...drComp, declaracion_responsable: true });
+      }
+    }
+    S.asignaturas    = rows;
     S.clasificacion  = autoClassify(S.asignaturas);
 
     const result = await saveSolicitud({
@@ -3372,10 +3391,19 @@ async function reanalyzeSolicitud(id) {
       };
     });
 
-    const mergedKeys = new Set(merged.map(a => a.codigo_upm).filter(Boolean));
-    const drAsigs    = (s.asignaturas || []).filter(a =>
-      a.declaracion_responsable && !mergedKeys.has(a.codigo_upm)
+    // Mismo merge inteligente DR que en startProcessing: marcar existentes, añadir nuevas
+    const _mergedMap = new Map(
+      merged.map((a, i) => [a.codigo_upm, i]).filter(([k]) => k)
     );
+    const drAsigs = [];
+    for (const dr of (s.asignaturas || []).filter(a => a.declaracion_responsable)) {
+      if (dr.codigo_upm && _mergedMap.has(dr.codigo_upm)) {
+        const _idx = _mergedMap.get(dr.codigo_upm);
+        merged[_idx] = { ...merged[_idx], declaracion_responsable: true };
+      } else {
+        drAsigs.push(dr);
+      }
+    }
     const finalAsigs = [...merged, ...drAsigs];
 
     const _newClasif = autoClassify(finalAsigs);
