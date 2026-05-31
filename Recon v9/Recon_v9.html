@@ -6392,9 +6392,11 @@ async function generateSQLForAccess(id) {
       }
     }
 
-    // PASO 4: ASIG_DESTINO  |  PASO 5: ASIG_DESTINO_OPT — un INSERT por fila
+    // PASO 4: ASIG_DESTINO  |  PASO 5: ASIG_DESTINO_OPT — solo asigs FAVORABLES
+    // (desfavorables van en ASIG_ORIGEN pero NO en ASIG_DESTINO)
+    const ESTADOS_DESTINO = new Set(['favorable','automatico','correo_enviado','normativa','transferida']);
     const destRows = [], optRows = [];
-    for (const asig of asigsFiltradas) {
+    for (const asig of asigsFiltradas.filter(a => ESTADOS_DESTINO.has(a.estado_asig))) {
       const notaDest     = calcNotaDest(asig.origen || []);
       const notaAlfaDest = notaAlfa(notaDest);
       const cod          = parseInt(asig.codigo_upm) || 0;
@@ -6540,8 +6542,9 @@ async function generatePowerShellForAccess(id) {
       }
     }
 
-    // PASO 4+5: ASIG_DESTINO / ASIG_DESTINO_OPT
-    for (const asig of asigsFiltradas) {
+    // PASO 4+5: ASIG_DESTINO / ASIG_DESTINO_OPT — solo asigs FAVORABLES
+    const ESTADOS_DESTINO = new Set(['favorable','automatico','correo_enviado','normativa','transferida']);
+    for (const asig of asigsFiltradas.filter(a => ESTADOS_DESTINO.has(a.estado_asig))) {
       const notaDest     = calcNotaDest(asig.origen || []);
       const notaAlfaDest = notaAlfa(notaDest);
       const cod          = parseInt(asig.codigo_upm) || 0;
