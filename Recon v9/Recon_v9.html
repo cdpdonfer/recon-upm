@@ -3276,11 +3276,16 @@ async function startProcessing() {
     // Save any DR subjects added before processing began
     const drSubjectsBefore = S.asignaturas.filter(a => a.declaracion_responsable);
 
+    const _scanned = !isTextLegible(S.pdfText);
+    const _modelUsed = S.aiProvider === 'claude'
+      ? (_scanned ? 'claude-sonnet-4-5' : 'claude-haiku-4-5-20251001')
+      : (_scanned ? 'gemini-3.5-flash'  : 'gemini-3.1-flash-lite');
     let rows = parsed.asignaturas || [];
     setPS('Cruzando con planes de estudio…', `${rows.length} asignaturas encontradas`);
     rows = enrichExcel(rows);
     setPS('Buscando precedentes…', `Comparando contra ${S.precedentes.length} registros`);
     rows = enrichPrec(rows);
+    rows = rows.map(r => ({ ...r, _extractedBy: _modelUsed }));
     S.asignaturas    = [...rows, ...drSubjectsBefore];
     S.clasificacion  = autoClassify(S.asignaturas);
 
@@ -3351,6 +3356,7 @@ async function reanalyzeSolicitud(id) {
       if (key) existingIdx[key] = a;
     });
 
+    S.personalData = parsed.datos_personales || s.personalData || {};
     let enriched = enrichExcel(parsed.asignaturas || []);
     enriched     = enrichPrec(enriched);
 
@@ -3359,9 +3365,10 @@ async function reanalyzeSolicitud(id) {
       const existing = existingIdx[key] || {};
       return {
         ...a,
-        _learnedPrec:        existing._learnedPrec        ?? null,
-        estado_prec_forzado: existing.estado_prec_forzado ?? null,
-        _extractedBy:        modelUsed,
+        _learnedPrec:     existing._learnedPrec     ?? null,
+        _forcedPrec:      existing._forcedPrec      ?? null,
+        _forcedPrecError: existing._forcedPrecError ?? null,
+        _extractedBy:     modelUsed,
       };
     });
 
@@ -3371,10 +3378,12 @@ async function reanalyzeSolicitud(id) {
     );
     const finalAsigs = [...merged, ...drAsigs];
 
+    const _newClasif = autoClassify(finalAsigs);
     await updateSolicitud(id, {
       personalData:  parsed.datos_personales || s.personalData || {},
       asignaturas:   finalAsigs,
-      clasificacion: autoClassify(finalAsigs),
+      clasificacion: _newClasif,
+      estado:        _newClasif,
     });
 
     openSolicitudDetail(id);
@@ -3426,6 +3435,7 @@ origen siempre exactamente 3 elementos. Rellena con cadenas vacías si faltan. N
     const updatedAsigs    = [...(s.asignaturas || [])];
     updatedAsigs[asigIdx] = { ...asig, origen: parsed.origen || asig.origen, _extractedBy: modelUsed };
 
+    S.personalData = s.personalData || {};
     const [reEnriched]    = enrichPrec([updatedAsigs[asigIdx]]);
     updatedAsigs[asigIdx] = reEnriched;
 
@@ -3437,7 +3447,7 @@ origen siempre exactamente 3 elementos. Rellena con cadenas vacías si faltan. N
   } catch(e) {
     alert('Error re-analizando asignatura: ' + e.message);
   } finally {
-    S.pdfPages = []; S.pdfText = '';
+    S.pdfPages = []; S.pdfText = ''; S.personalData = {};
   }
 }
 
