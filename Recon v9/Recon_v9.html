@@ -4114,8 +4114,9 @@ async function openSolicitudDetail(id) {
   window[`_asigs_${id}`] = s.asignaturas || [];
   window[`_sortState_${id}`] = { key: '', dir: 'asc' };
   window[`_sol_${id}`] = s;
-  // Limpiar conflictos cacheados y recalcular para esta solicitud
+  // Limpiar caché de conflictos y decisiones al abrir un nuevo detalle
   window[`_conflictosOrig_${id}`] = null;
+  window[`_pd_${id}`] = {};
   setTimeout(() => renderConflictosPanel(id, s.asignaturas || []), 0);
 
   // VALIDACIÓN: Detectar problemas de datos (duplicateCodigos ya declarado arriba)
@@ -4533,6 +4534,8 @@ async function guardarNotasGestion(id, notas) {
 async function saveSolicitudDetail(id) {
   const s = await dbGet('solicitudes', id);
   if (!s) return;
+  // Aplicar decisiones del panel de conflictos a los selects ANTES de leerlos
+  aplicarDecisionesConflictos(id);
   // Collect personal data changes
   const newPD = { ...s.personalData };
   document.querySelectorAll('[data-pd]').forEach(el => { newPD[el.dataset.pd] = el.value; });
@@ -4756,25 +4759,26 @@ function renderConflictosPanel(id, asigs) {
     return;
   }
 
+  // Leer decisiones guardadas para esta solicitud (clave: `${origenKey}__${rowIdx}`)
+  const dec = window[`_pd_${id}`] || {};
+
   const cards = conflicts.map((c, ci) => {
     const filas = c.usos.map(u => {
-      // Leer estado ACTUAL del select (puede haber cambiado con Mantener/Descartar)
-      const selEl = document.querySelector(`[data-asig="${u.idx}"][data-field="estado_asig"]`);
-      const est = selEl ? selEl.value : (u.asig.estado_asig || 'pendiente');
-      const esMant = est === 'automatico' || est === 'favorable';
-      const esDesc = est === 'desfavorable';
-      const estColor = esMant ? 'var(--green)' : esDesc ? 'var(--red)' : 'var(--amber)';
+      const dKey = `${c.key}__${u.idx}`;
+      const decision = dec[dKey]; // 'mantener' | 'descartar' | undefined
       const credInfo = u.asig.creditos_upm ? ` · ${u.asig.creditos_upm} cr` : '';
-      // Botón activo = relleno; inactivo = solo borde — cada botón solo afecta su fila
-      const btnMant = esMant
-        ? `<button class="btn btn-sm" style="font-size:11px;padding:2px 8px;background:var(--green);color:#fff;border-color:var(--green)" onclick="resolverConflictoOrigen(${id},${u.idx},'mantener',${ci})">✓ Mantener</button>`
-        : `<button class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px;color:var(--green);border-color:var(--green)" onclick="resolverConflictoOrigen(${id},${u.idx},'mantener',${ci})">✓ Mantener</button>`;
-      const btnDesc = esDesc
-        ? `<button class="btn btn-sm" style="font-size:11px;padding:2px 8px;background:var(--red);color:#fff;border-color:var(--red)" onclick="resolverConflictoOrigen(${id},${u.idx},'descartar',${ci})">✗ Descartar</button>`
-        : `<button class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px;color:var(--red);border-color:var(--red)" onclick="resolverConflictoOrigen(${id},${u.idx},'descartar',${ci})">✗ Descartar</button>`;
+      // Label de estado original (sin cambiar por las decisiones del panel)
+      const estOrig = u.asig.estado_asig || 'pendiente';
+      const estColor = estOrig === 'automatico' ? 'var(--green)' : estOrig === 'desfavorable' ? 'var(--red)' : 'var(--amber)';
+      const btnMant = decision === 'mantener'
+        ? `<button class="btn btn-sm" style="font-size:11px;padding:2px 8px;background:var(--green);color:#fff;border-color:var(--green)" onclick="resolverConflictoOrigen(${id},${u.idx},'mantener','${c.key}')">✓ Mantener</button>`
+        : `<button class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px;color:var(--green);border-color:var(--green)" onclick="resolverConflictoOrigen(${id},${u.idx},'mantener','${c.key}')">✓ Mantener</button>`;
+      const btnDesc = decision === 'descartar'
+        ? `<button class="btn btn-sm" style="font-size:11px;padding:2px 8px;background:var(--red);color:#fff;border-color:var(--red)" onclick="resolverConflictoOrigen(${id},${u.idx},'descartar','${c.key}')">✗ Descartar</button>`
+        : `<button class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px;color:var(--red);border-color:var(--red)" onclick="resolverConflictoOrigen(${id},${u.idx},'descartar','${c.key}')">✗ Descartar</button>`;
       return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">
         <span style="font-size:12px;flex:1"><span class="code" style="font-size:10px">${u.asig.codigo_upm||'—'}</span> ${u.asig.nombre_upm||'—'}<span style="font-size:11px;color:var(--tx3)">${credInfo}</span></span>
-        <span style="font-size:11px;color:${estColor};font-weight:600;min-width:90px">${est}</span>
+        <span style="font-size:11px;color:${estColor};font-weight:600;min-width:90px">${estOrig}</span>
         ${btnMant}${btnDesc}
       </div>`;
     }).join('');
@@ -4785,10 +4789,9 @@ function renderConflictosPanel(id, asigs) {
     const distribBadge = c.esDistrib
       ? `<span style="font-size:10px;background:var(--blue);color:#fff;padding:1px 6px;border-radius:3px;margin-left:6px">créditos cuadran — posible distribución válida</span>`
       : `<span style="font-size:10px;background:var(--red);color:#fff;padding:1px 6px;border-radius:3px;margin-left:6px">origen insuficiente para ambos destinos</span>`;
-
     const distribBtn = c.esDistrib
       ? `<button class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px;color:var(--blue);border-color:var(--blue)"
-          onclick="resolverConflictoOrigen(${id},-1,'distribuir',${ci})">↔ Permitir distribución (mantener todos)</button>`
+          onclick="resolverConflictoOrigen(${id},-1,'distribuir','${c.key}')">↔ Permitir distribución (mantener todos)</button>`
       : '';
 
     return `<div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);padding:10px 12px;margin-bottom:10px">
@@ -4804,40 +4807,60 @@ function renderConflictosPanel(id, asigs) {
   panel.innerHTML = `
     <div style="font-size:12px;color:var(--tx3);margin-bottom:10px">
       <strong>${conflicts.length} conflicto${conflicts.length>1?'s':''} de origen detectado${conflicts.length>1?'s':''}.</strong>
-      Usa Mantener/Descartar para resolver cada uno, luego pulsa <strong>Guardar cambios</strong>.
+      Marca cada origen como Mantener/Descartar por destino — los estados finales se aplican al <strong>Guardar cambios</strong>.
     </div>
     ${cards}`;
 }
 
-function resolverConflictoOrigen(solId, rowIdx, accion, conflictoIdx) {
-  const asigs = window[`_asigs_${solId}`] || [];
+// Guardar decisión por par (origenKey, rowIdx) — NO toca estado_asig hasta Guardar
+function resolverConflictoOrigen(solId, rowIdx, accion, origenKey) {
+  if (!window[`_pd_${solId}`]) window[`_pd_${solId}`] = {};
+  const dec = window[`_pd_${solId}`];
 
-  if (accion === 'mantener') {
-    // Solo esta fila → automático. Las demás NO se tocan (el gestor decide cada una)
-    const sel = document.querySelector(`[data-asig="${rowIdx}"][data-field="estado_asig"]`);
-    const res = document.querySelector(`[data-asig="${rowIdx}"][data-field="resolucion"]`);
-    if (sel) { sel.value = 'automatico'; sel.dispatchEvent(new Event('change')); }
-    if (res) res.value = 'Favorable';
-  } else if (accion === 'descartar') {
-    // Solo esta fila → desfavorable
-    const sel = document.querySelector(`[data-asig="${rowIdx}"][data-field="estado_asig"]`);
-    const res = document.querySelector(`[data-asig="${rowIdx}"][data-field="resolucion"]`);
-    if (sel) { sel.value = 'desfavorable'; sel.dispatchEvent(new Event('change')); }
-    if (res) res.value = 'Origen ya utilizado';
-  } else if (accion === 'distribuir') {
-    // Caso créditos cuadran → todos automático
-    const conflicts = detectarConflictosOrigen(asigs);
-    const c = conflicts[conflictoIdx];
-    if (c) c.usos.forEach(u => {
-      const sel = document.querySelector(`[data-asig="${u.idx}"][data-field="estado_asig"]`);
-      const res = document.querySelector(`[data-asig="${u.idx}"][data-field="resolucion"]`);
-      if (sel) { sel.value = 'automatico'; sel.dispatchEvent(new Event('change')); }
-      if (res) res.value = 'Favorable';
-    });
+  if (accion === 'distribuir') {
+    // Marcar todos los usos de este origen como mantener
+    const conflicts = window[`_conflictosOrig_${solId}`] || [];
+    const c = conflicts.find(x => x.key === origenKey);
+    if (c) c.usos.forEach(u => { dec[`${origenKey}__${u.idx}`] = 'mantener'; });
+  } else {
+    const dKey = `${origenKey}__${rowIdx}`;
+    // Toggle: si ya está marcado igual, lo quita (deselecciona)
+    dec[dKey] = dec[dKey] === accion ? undefined : accion;
   }
 
-  // Re-renderizar panel sin recalcular conflictos (usa los originales guardados)
   renderConflictosPanel(solId, null);
+}
+
+// Aplica las decisiones del panel a los selects — llamado desde saveSolicitudDetail
+function aplicarDecisionesConflictos(solId) {
+  const dec = window[`_pd_${solId}`];
+  if (!dec || !Object.keys(dec).length) return;
+  const conflicts = window[`_conflictosOrig_${solId}`] || [];
+
+  // Para cada destino en conflictos, calcular si tiene al menos un origen mantenido
+  const rowsEnConflicto = new Set(conflicts.flatMap(c => c.usos.map(u => u.idx)));
+  rowsEnConflicto.forEach(rowIdx => {
+    // ¿Qué orígenes de conflicto afectan a esta fila?
+    const origenesDeEstaFila = conflicts
+      .filter(c => c.usos.some(u => u.idx === rowIdx))
+      .map(c => c.key);
+
+    const algunoMantenido = origenesDeEstaFila.some(ok => dec[`${ok}__${rowIdx}`] === 'mantener');
+    const todoDescartado  = origenesDeEstaFila.every(ok => dec[`${ok}__${rowIdx}`] === 'descartar');
+
+    const sel = document.querySelector(`[data-asig="${rowIdx}"][data-field="estado_asig"]`);
+    const res = document.querySelector(`[data-asig="${rowIdx}"][data-field="resolucion"]`);
+    if (!sel) return;
+
+    if (todoDescartado) {
+      sel.value = 'desfavorable'; sel.dispatchEvent(new Event('change'));
+      if (res) res.value = 'Origen ya utilizado';
+    } else if (algunoMantenido) {
+      sel.value = 'automatico'; sel.dispatchEvent(new Event('change'));
+      if (res) res.value = 'Favorable';
+    }
+    // Si no hay decisión (ninguno marcado) → se deja como está
+  });
 }
 
 function toggleApplyPrecPanel(solId) {
