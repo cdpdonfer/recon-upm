@@ -4114,7 +4114,8 @@ async function openSolicitudDetail(id) {
   window[`_asigs_${id}`] = s.asignaturas || [];
   window[`_sortState_${id}`] = { key: '', dir: 'asc' };
   window[`_sol_${id}`] = s;
-  // Inicializar panel de conflictos (se rellena aunque esté oculto)
+  // Limpiar conflictos cacheados y recalcular para esta solicitud
+  window[`_conflictosOrig_${id}`] = null;
   setTimeout(() => renderConflictosPanel(id, s.asignaturas || []), 0);
 
   // VALIDACIÓN: Detectar problemas de datos (duplicateCodigos ya declarado arriba)
@@ -4736,7 +4737,13 @@ function renderConflictosPanel(id, asigs) {
   const panel = document.getElementById(`asig-conflictos-view-${id}`);
   if (!panel) return;
 
-  const conflicts = detectarConflictosOrigen(asigs);
+  // Los conflictos se calculan UNA SOLA VEZ al abrir el detalle y se guardan.
+  // En re-renders posteriores (tras cada clic) se reutilizan los originales
+  // para que no desaparezcan al marcar un destino como desfavorable.
+  if (asigs !== null && !window[`_conflictosOrig_${id}`]) {
+    window[`_conflictosOrig_${id}`] = detectarConflictosOrigen(asigs);
+  }
+  const conflicts = window[`_conflictosOrig_${id}`] || [];
 
   // Actualizar badge del tab
   const badge = document.getElementById(`conf-badge-${id}`);
@@ -4751,7 +4758,9 @@ function renderConflictosPanel(id, asigs) {
 
   const cards = conflicts.map((c, ci) => {
     const filas = c.usos.map(u => {
-      const est = u.asig.estado_asig || 'pendiente';
+      // Leer estado ACTUAL del select (puede haber cambiado con Mantener/Descartar)
+      const selEl = document.querySelector(`[data-asig="${u.idx}"][data-field="estado_asig"]`);
+      const est = selEl ? selEl.value : (u.asig.estado_asig || 'pendiente');
       const esMant = est === 'automatico' || est === 'favorable';
       const esDesc = est === 'desfavorable';
       const estColor = esMant ? 'var(--green)' : esDesc ? 'var(--red)' : 'var(--amber)';
@@ -4827,13 +4836,8 @@ function resolverConflictoOrigen(solId, rowIdx, accion, conflictoIdx) {
     });
   }
 
-  // Re-leer estados actualizados desde los selects y re-renderizar el panel
-  const newAsigs = asigs.map((a, i) => {
-    const sel = document.querySelector(`[data-asig="${i}"][data-field="estado_asig"]`);
-    return sel ? { ...a, estado_asig: sel.value } : a;
-  });
-  window[`_asigs_${solId}`] = newAsigs;
-  renderConflictosPanel(solId, newAsigs);
+  // Re-renderizar panel sin recalcular conflictos (usa los originales guardados)
+  renderConflictosPanel(solId, null);
 }
 
 function toggleApplyPrecPanel(solId) {
