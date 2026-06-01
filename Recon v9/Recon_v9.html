@@ -1833,7 +1833,10 @@ async function callGemini(content, {model='gemini-3.5-flash'} = {}) {
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts }] }),
+      body: JSON.stringify({
+        contents: [{ parts }],
+        generationConfig: { maxOutputTokens: 32768, temperature: 0 },
+      }),
     }
   );
   if (!r.ok) {
@@ -1847,7 +1850,8 @@ async function callGemini(content, {model='gemini-3.5-flash'} = {}) {
 async function callProvider(content) {
   const scanned = !isTextLegible(S.pdfText);
   if (S.aiProvider === 'claude') {
-    return callClaude(content, { model: scanned ? 'claude-sonnet-4-5' : 'claude-haiku-4-5-20251001' });
+    // maxTokens alto: solicitudes con 25+ asignaturas generan JSON grande
+    return callClaude(content, { model: scanned ? 'claude-sonnet-4-5' : 'claude-haiku-4-5-20251001', maxTokens: 16000 });
   }
   // 'gemini' o 'auto'
   return callGemini(content, { model: scanned ? 'gemini-3.5-flash' : 'gemini-3.1-flash-lite' });
@@ -1864,19 +1868,17 @@ function buildPrompt() {
   const content = [];
   const textLegible = isTextLegible(S.pdfText);
 
-  if (textLegible && (!S.pdfPages || !S.pdfPages.length)) {
-    // Solo texto — modo económico para PDFs digitales
-    content.push({type:'text', text:`TEXTO DEL PDF:\n${S.pdfText}`});
+  if (textLegible) {
+    // PDF digital: el texto es la fuente MÁS fiable. Enviar COMPLETO (sin truncar)
+    // para no perder asignaturas en solicitudes largas (25+ asignaturas, 11+ páginas).
+    content.push({type:'text', text:`TEXTO COMPLETO DEL PDF DE SOLICITUD:\n${S.pdfText}`});
   } else {
-    // Modo visión — máx 6 páginas
+    // PDF escaneado: modo visión — hasta 12 páginas
     const pagesToSend = (S.pdfPages || []).slice(0, 12);
     pagesToSend.forEach((b64, i) => {
       content.push({type:'text', text:`=== Página ${i+1} ===`});
       content.push({type:'image', source:{type:'base64', media_type:'image/jpeg', data:b64}});
     });
-    if (textLegible) {
-      content.push({type:'text', text:`\nTEXTO EXTRAÍDO:\n${S.pdfText.substring(0, 3000)}`});
-    }
   }
 
   if (S.certPages && S.certPages.length) {
