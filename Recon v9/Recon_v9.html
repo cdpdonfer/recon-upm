@@ -4752,15 +4752,21 @@ function renderConflictosPanel(id, asigs) {
   const cards = conflicts.map((c, ci) => {
     const filas = c.usos.map(u => {
       const est = u.asig.estado_asig || 'pendiente';
-      const estColor = est === 'automatico' ? 'var(--green)' : est === 'desfavorable' ? 'var(--red)' : 'var(--amber)';
+      const esMant = est === 'automatico' || est === 'favorable';
+      const esDesc = est === 'desfavorable';
+      const estColor = esMant ? 'var(--green)' : esDesc ? 'var(--red)' : 'var(--amber)';
       const credInfo = u.asig.creditos_upm ? ` · ${u.asig.creditos_upm} cr` : '';
+      // Botón activo = relleno; inactivo = solo borde — cada botón solo afecta su fila
+      const btnMant = esMant
+        ? `<button class="btn btn-sm" style="font-size:11px;padding:2px 8px;background:var(--green);color:#fff;border-color:var(--green)" onclick="resolverConflictoOrigen(${id},${u.idx},'mantener',${ci})">✓ Mantener</button>`
+        : `<button class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px;color:var(--green);border-color:var(--green)" onclick="resolverConflictoOrigen(${id},${u.idx},'mantener',${ci})">✓ Mantener</button>`;
+      const btnDesc = esDesc
+        ? `<button class="btn btn-sm" style="font-size:11px;padding:2px 8px;background:var(--red);color:#fff;border-color:var(--red)" onclick="resolverConflictoOrigen(${id},${u.idx},'descartar',${ci})">✗ Descartar</button>`
+        : `<button class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px;color:var(--red);border-color:var(--red)" onclick="resolverConflictoOrigen(${id},${u.idx},'descartar',${ci})">✗ Descartar</button>`;
       return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">
         <span style="font-size:12px;flex:1"><span class="code" style="font-size:10px">${u.asig.codigo_upm||'—'}</span> ${u.asig.nombre_upm||'—'}<span style="font-size:11px;color:var(--tx3)">${credInfo}</span></span>
-        <span style="font-size:11px;color:${estColor};font-weight:600;min-width:80px">${est}</span>
-        <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px;color:var(--green);border-color:var(--green)"
-          onclick="resolverConflictoOrigen(${id},${u.idx},'mantener',${ci})">✓ Mantener</button>
-        <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px;color:var(--red);border-color:var(--red)"
-          onclick="resolverConflictoOrigen(${id},${u.idx},'descartar',${ci})">✗ Descartar</button>
+        <span style="font-size:11px;color:${estColor};font-weight:600;min-width:90px">${est}</span>
+        ${btnMant}${btnDesc}
       </div>`;
     }).join('');
 
@@ -4796,32 +4802,24 @@ function renderConflictosPanel(id, asigs) {
 
 function resolverConflictoOrigen(solId, rowIdx, accion, conflictoIdx) {
   const asigs = window[`_asigs_${solId}`] || [];
-  const conflicts = detectarConflictosOrigen(asigs);
-  const c = conflicts[conflictoIdx];
-  if (!c) return;
 
   if (accion === 'mantener') {
-    // Este destino → automático. Los demás del mismo conflicto → desfavorable
-    c.usos.forEach(u => {
-      const sel = document.querySelector(`[data-asig="${u.idx}"][data-field="estado_asig"]`);
-      const res = document.querySelector(`[data-asig="${u.idx}"][data-field="resolucion"]`);
-      if (u.idx === rowIdx) {
-        if (sel) { sel.value = 'automatico'; sel.dispatchEvent(new Event('change')); }
-        if (res) res.value = 'Favorable';
-      } else {
-        if (sel) { sel.value = 'desfavorable'; sel.dispatchEvent(new Event('change')); }
-        if (res) res.value = 'Origen ya utilizado';
-      }
-    });
+    // Solo esta fila → automático. Las demás NO se tocan (el gestor decide cada una)
+    const sel = document.querySelector(`[data-asig="${rowIdx}"][data-field="estado_asig"]`);
+    const res = document.querySelector(`[data-asig="${rowIdx}"][data-field="resolucion"]`);
+    if (sel) { sel.value = 'automatico'; sel.dispatchEvent(new Event('change')); }
+    if (res) res.value = 'Favorable';
   } else if (accion === 'descartar') {
-    // Este destino → desfavorable
+    // Solo esta fila → desfavorable
     const sel = document.querySelector(`[data-asig="${rowIdx}"][data-field="estado_asig"]`);
     const res = document.querySelector(`[data-asig="${rowIdx}"][data-field="resolucion"]`);
     if (sel) { sel.value = 'desfavorable'; sel.dispatchEvent(new Event('change')); }
     if (res) res.value = 'Origen ya utilizado';
   } else if (accion === 'distribuir') {
-    // Permitir distribución → todos automático
-    c.usos.forEach(u => {
+    // Caso créditos cuadran → todos automático
+    const conflicts = detectarConflictosOrigen(asigs);
+    const c = conflicts[conflictoIdx];
+    if (c) c.usos.forEach(u => {
       const sel = document.querySelector(`[data-asig="${u.idx}"][data-field="estado_asig"]`);
       const res = document.querySelector(`[data-asig="${u.idx}"][data-field="resolucion"]`);
       if (sel) { sel.value = 'automatico'; sel.dispatchEvent(new Event('change')); }
