@@ -4124,10 +4124,12 @@ async function openSolicitudDetail(id) {
     </tr></thead><tbody>${trs}</tbody></table></div>`;
   })();
 
-  // Guardar asignaturas en window para el ordenador
+  // Guardar asignaturas en window para el ordenador y el panel de conflictos
   window[`_asigs_${id}`] = s.asignaturas || [];
   window[`_sortState_${id}`] = { key: '', dir: 'asc' };
   window[`_sol_${id}`] = s;
+  // Inicializar panel de conflictos (se rellena aunque esté oculto)
+  setTimeout(() => renderConflictosPanel(id, s.asignaturas || []), 0);
 
   // VALIDACIÓN: Detectar problemas de datos (duplicateCodigos ya declarado arriba)
   const validationIssues = [];
@@ -4299,6 +4301,7 @@ async function openSolicitudDetail(id) {
       <div style="display:flex;gap:4px;margin-bottom:8px;align-items:center">
         <button id="tab-dest-${id}" class="btn btn-primary btn-sm" onclick="showAsigTab(${id},'destino')">📋 Destino (UPM)</button>
         <button id="tab-orig-${id}" class="btn btn-secondary btn-sm" onclick="showAsigTab(${id},'origen')">🎓 Origen (alumno)</button>
+        ${(() => { const nc = detectarConflictosOrigen(s.asignaturas||[]).length; return nc > 0 ? `<button id="tab-conf-${id}" class="btn btn-secondary btn-sm" style="color:var(--amber);border-color:var(--amber)" onclick="showAsigTab(${id},'conflictos')">⚠ Conflictos<span id="conf-badge-${id}"> (${nc})</span></button>` : `<span id="tab-conf-${id}" style="display:none"></span><span id="conf-badge-${id}" style="display:none"></span>`; })()}
         <div style="display:flex;gap:4px;align-items:center;margin-left:auto">
           ${s.pdfPages?.length ? `
           <select id="reanalyze-provider-${id}" class="form-input"
@@ -4345,6 +4348,7 @@ async function openSolicitudDetail(id) {
         </div>
         ${origenRows}
       </div>
+      <div id="asig-conflictos-view-${id}" style="display:none;padding-top:4px"></div>
     </div>`;
 
   // ── Tarjeta ponentes pendientes ────────────────────────────────────────────
@@ -4694,14 +4698,158 @@ async function clearForcedPrec(solId, asigIdx) {
 // ── Panel "Aplicar precedente a solicitud" ───────────────────────────────────
 
 function showAsigTab(id, tab) {
-  const destView = document.getElementById(`asig-destino-view-${id}`);
-  const origView = document.getElementById(`asig-origen-view-${id}`);
-  const destBtn  = document.getElementById(`tab-dest-${id}`);
-  const origBtn  = document.getElementById(`tab-orig-${id}`);
-  if (destView) destView.style.display = tab === 'destino' ? '' : 'none';
-  if (origView) origView.style.display = tab === 'origen'  ? '' : 'none';
-  if (destBtn)  destBtn.className  = `btn btn-sm ${tab === 'destino' ? 'btn-primary' : 'btn-secondary'}`;
-  if (origBtn)  origBtn.className  = `btn btn-sm ${tab === 'origen'  ? 'btn-primary' : 'btn-secondary'}`;
+  const destView   = document.getElementById(`asig-destino-view-${id}`);
+  const origView   = document.getElementById(`asig-origen-view-${id}`);
+  const conflView  = document.getElementById(`asig-conflictos-view-${id}`);
+  const destBtn    = document.getElementById(`tab-dest-${id}`);
+  const origBtn    = document.getElementById(`tab-orig-${id}`);
+  const conflBtn   = document.getElementById(`tab-conf-${id}`);
+  if (destView)  destView.style.display  = tab === 'destino'    ? '' : 'none';
+  if (origView)  origView.style.display  = tab === 'origen'     ? '' : 'none';
+  if (conflView) conflView.style.display = tab === 'conflictos' ? '' : 'none';
+  if (destBtn)  destBtn.className  = `btn btn-sm ${tab === 'destino'    ? 'btn-primary' : 'btn-secondary'}`;
+  if (origBtn)  origBtn.className  = `btn btn-sm ${tab === 'origen'     ? 'btn-primary' : 'btn-secondary'}`;
+  if (conflBtn) conflBtn.className = `btn btn-sm ${tab === 'conflictos' ? 'btn-primary' : 'btn-secondary'}`;
+}
+
+// ── Detección de conflictos de origen ────────────────────────────────────────
+function detectarConflictosOrigen(asigs) {
+  // Construir mapa: norm(nombre_orig) → [{idx, asig, credOrig}]
+  const map = {};
+  asigs.forEach((a, idx) => {
+    (a.origen || []).forEach(o => {
+      if (!o.nombre_orig) return;
+      const k = norm(o.nombre_orig);
+      if (!map[k]) map[k] = [];
+      // Evitar duplicar si mismo origen aparece varias veces en la misma fila
+      if (!map[k].find(e => e.idx === idx)) {
+        map[k].push({ idx, asig: a, nombre_orig: o.nombre_orig, credOrig: parseFloat(o.creditos) || 0 });
+      }
+    });
+  });
+
+  const conflicts = [];
+  for (const [k, uses] of Object.entries(map)) {
+    if (uses.length < 2) continue;
+    // Solo interesa si ≥2 usos en filas con estado potencialmente favorable
+    const activos = uses.filter(u => ['automatico','favorable','en_duda'].includes(u.asig.estado_asig));
+    if (activos.length < 2) continue;
+
+    // Detectar caso de distribución de créditos
+    const credOrig = activos[0].credOrig;
+    const credDest = activos.reduce((acc, u) => acc + (parseFloat(u.asig.creditos_upm) || 0), 0);
+    const esDistrib = credOrig > 0 && credDest > 0 && credOrig >= credDest;
+
+    conflicts.push({ key: k, nombre_orig: activos[0].nombre_orig, credOrig, credDest, esDistrib, usos: activos });
+  }
+  return conflicts;
+}
+
+// ── Panel de resolución de conflictos ────────────────────────────────────────
+function renderConflictosPanel(id, asigs) {
+  const panel = document.getElementById(`asig-conflictos-view-${id}`);
+  if (!panel) return;
+
+  const conflicts = detectarConflictosOrigen(asigs);
+
+  // Actualizar badge del tab
+  const badge = document.getElementById(`conf-badge-${id}`);
+  if (badge) badge.textContent = conflicts.length ? ` (${conflicts.length})` : '';
+
+  if (!conflicts.length) {
+    panel.innerHTML = `<div style="padding:20px;text-align:center;color:var(--tx3);font-size:13px">
+      ✅ No hay conflictos de origen — todos los destinos usan asignaturas de origen distintas.
+    </div>`;
+    return;
+  }
+
+  const cards = conflicts.map((c, ci) => {
+    const filas = c.usos.map(u => {
+      const est = u.asig.estado_asig || 'pendiente';
+      const estColor = est === 'automatico' ? 'var(--green)' : est === 'desfavorable' ? 'var(--red)' : 'var(--amber)';
+      const credInfo = u.asig.creditos_upm ? ` · ${u.asig.creditos_upm} cr` : '';
+      return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">
+        <span style="font-size:12px;flex:1"><span class="code" style="font-size:10px">${u.asig.codigo_upm||'—'}</span> ${u.asig.nombre_upm||'—'}<span style="font-size:11px;color:var(--tx3)">${credInfo}</span></span>
+        <span style="font-size:11px;color:${estColor};font-weight:600;min-width:80px">${est}</span>
+        <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px;color:var(--green);border-color:var(--green)"
+          onclick="resolverConflictoOrigen(${id},${u.idx},'mantener',${ci})">✓ Mantener</button>
+        <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px;color:var(--red);border-color:var(--red)"
+          onclick="resolverConflictoOrigen(${id},${u.idx},'descartar',${ci})">✗ Descartar</button>
+      </div>`;
+    }).join('');
+
+    const credInfo = c.credOrig > 0
+      ? `<span style="font-size:11px;color:var(--tx3)">${c.credOrig} cr origen → ${c.credDest} cr destino total</span>`
+      : '';
+    const distribBadge = c.esDistrib
+      ? `<span style="font-size:10px;background:var(--blue);color:#fff;padding:1px 6px;border-radius:3px;margin-left:6px">créditos cuadran — posible distribución válida</span>`
+      : `<span style="font-size:10px;background:var(--red);color:#fff;padding:1px 6px;border-radius:3px;margin-left:6px">origen insuficiente para ambos destinos</span>`;
+
+    const distribBtn = c.esDistrib
+      ? `<button class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px;color:var(--blue);border-color:var(--blue)"
+          onclick="resolverConflictoOrigen(${id},-1,'distribuir',${ci})">↔ Permitir distribución (mantener todos)</button>`
+      : '';
+
+    return `<div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);padding:10px 12px;margin-bottom:10px">
+      <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px">
+        <span style="font-size:13px;font-weight:600">⚠ ${c.nombre_orig}</span>
+        ${credInfo}${distribBadge}
+      </div>
+      ${filas}
+      ${distribBtn ? `<div style="margin-top:8px">${distribBtn}</div>` : ''}
+    </div>`;
+  }).join('');
+
+  panel.innerHTML = `
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:10px">
+      <strong>${conflicts.length} conflicto${conflicts.length>1?'s':''} de origen detectado${conflicts.length>1?'s':''}.</strong>
+      Usa Mantener/Descartar para resolver cada uno, luego pulsa <strong>Guardar cambios</strong>.
+    </div>
+    ${cards}`;
+}
+
+function resolverConflictoOrigen(solId, rowIdx, accion, conflictoIdx) {
+  const asigs = window[`_asigs_${solId}`] || [];
+  const conflicts = detectarConflictosOrigen(asigs);
+  const c = conflicts[conflictoIdx];
+  if (!c) return;
+
+  if (accion === 'mantener') {
+    // Este destino → automático. Los demás del mismo conflicto → desfavorable
+    c.usos.forEach(u => {
+      const sel = document.querySelector(`[data-asig="${u.idx}"][data-field="estado_asig"]`);
+      const res = document.querySelector(`[data-asig="${u.idx}"][data-field="resolucion"]`);
+      if (u.idx === rowIdx) {
+        if (sel) { sel.value = 'automatico'; sel.dispatchEvent(new Event('change')); }
+        if (res) res.value = 'Favorable';
+      } else {
+        if (sel) { sel.value = 'desfavorable'; sel.dispatchEvent(new Event('change')); }
+        if (res) res.value = 'Origen ya utilizado';
+      }
+    });
+  } else if (accion === 'descartar') {
+    // Este destino → desfavorable
+    const sel = document.querySelector(`[data-asig="${rowIdx}"][data-field="estado_asig"]`);
+    const res = document.querySelector(`[data-asig="${rowIdx}"][data-field="resolucion"]`);
+    if (sel) { sel.value = 'desfavorable'; sel.dispatchEvent(new Event('change')); }
+    if (res) res.value = 'Origen ya utilizado';
+  } else if (accion === 'distribuir') {
+    // Permitir distribución → todos automático
+    c.usos.forEach(u => {
+      const sel = document.querySelector(`[data-asig="${u.idx}"][data-field="estado_asig"]`);
+      const res = document.querySelector(`[data-asig="${u.idx}"][data-field="resolucion"]`);
+      if (sel) { sel.value = 'automatico'; sel.dispatchEvent(new Event('change')); }
+      if (res) res.value = 'Favorable';
+    });
+  }
+
+  // Re-leer estados actualizados desde los selects y re-renderizar el panel
+  const newAsigs = asigs.map((a, i) => {
+    const sel = document.querySelector(`[data-asig="${i}"][data-field="estado_asig"]`);
+    return sel ? { ...a, estado_asig: sel.value } : a;
+  });
+  window[`_asigs_${solId}`] = newAsigs;
+  renderConflictosPanel(solId, newAsigs);
 }
 
 function toggleApplyPrecPanel(solId) {
