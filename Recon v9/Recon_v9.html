@@ -3105,8 +3105,9 @@ async function handleCertFile(file) {
 async function handleDeclRespFile(file) {
   if (!file) return;
   if (file.type !== 'application/pdf') return showErr('Selecciona un PDF para la declaración responsable.');
-  const apiKey = document.getElementById('apikey-input')?.value?.trim();
-  if (!apiKey) return showErr('Introduce tu clave API antes de subir la declaración.');
+  const usaGemini = S.aiProvider !== 'claude' && S.geminiApiKey;
+  const apiKey = usaGemini ? S.geminiApiKey : document.getElementById('apikey-input')?.value?.trim();
+  if (!apiKey) return showErr(usaGemini ? 'Configura tu clave API de Gemini en Ajustes.' : 'Introduce tu clave API de Claude antes de subir la declaración.');
 
   hideErr();
   const declOk = document.getElementById('declOk');
@@ -3142,14 +3143,18 @@ Devuelve SOLO un JSON válido sin markdown con este formato:
 Si un campo no aparece en el documento, devuélvelo como cadena vacía.
 No incluyas explicaciones ni texto fuera del JSON.` });
 
-    declOk.innerHTML = '<span style="color:var(--tx3);font-size:12px">Claude analizando declaración…</span>';
+    const provLabel = usaGemini ? 'Gemini' : 'Claude';
+    declOk.innerHTML = `<span style="color:var(--tx3);font-size:12px">${provLabel} analizando declaración…</span>`;
 
-    S.apiKey = apiKey;  // callClaude lee la key de S.apiKey
-    const raw   = await callClaude(content, { model: 'claude-sonnet-4-5', maxTokens: 1200 });
+    S.apiKey = usaGemini ? S.apiKey : apiKey;
+    if (usaGemini) S.geminiApiKey = apiKey;
+    const raw = usaGemini
+      ? await callGemini(content, { model: 'gemini-3.5-flash' })
+      : await callClaude(content, { model: 'claude-sonnet-4-5', maxTokens: 1200 });
     const clean = raw.replace(/```json\n?|```/g, '').trim();
     let parsed;
     try { parsed = JSON.parse(clean); }
-    catch { throw new Error('Claude devolvió JSON inválido en la declaración. Intenta de nuevo.'); }
+    catch { throw new Error(`${provLabel} devolvió JSON inválido en la declaración. Intenta de nuevo.`); }
 
     const extraidas = (parsed.asignaturas || []).filter(r => r.nombre_orig);
     if (!extraidas.length) {
@@ -5489,10 +5494,30 @@ async function _aplicarResultadosInforme(solId) {
 async function confirmarBorrarSolicitud(id) {
   const s = await dbGet('solicitudes', id);
   if (!s) return;
-  const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
-  if (!confirm(`¿Eliminar la solicitud de ${name}? Esta acción no se puede deshacer.`)) return;
+  const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim() || 'este alumno';
+  const confirmed = await new Promise(resolve => {
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px';
+    overlay.innerHTML = `
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);padding:24px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4)">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--red)" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+          <h3 style="font-size:15px;font-weight:700;margin:0">Eliminar solicitud</h3>
+        </div>
+        <p style="font-size:13px;color:var(--tx2);margin-bottom:6px">¿Eliminar la solicitud de <strong style="color:var(--tx)">${name}</strong>?</p>
+        <p style="font-size:12px;color:var(--tx3);margin-bottom:18px">Se borrarán todos los datos, asignaturas y PDFs guardados. Esta acción no se puede deshacer.</p>
+        <div style="display:flex;gap:8px;justify-content:flex-end">
+          <button class="btn btn-secondary" id="_bsol-cancel">Cancelar</button>
+          <button class="btn btn-danger" id="_bsol-confirm">Eliminar solicitud</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    overlay.querySelector('#_bsol-cancel').onclick  = () => { overlay.remove(); resolve(false); };
+    overlay.querySelector('#_bsol-confirm').onclick = () => { overlay.remove(); resolve(true);  };
+  });
+  if (!confirmed) return;
   await deleteSolicitud(id);
-  renderSolicitudes();
+  showSection('solicitudes');
 }
 
 // ── EXPORT PARA ACCESS ───────────────────────────────────────────────────────
@@ -10719,6 +10744,77 @@ async function renderAdmin() {
     </div>`;
 }
 
+function renderOverridesPanel() {
+  const panel = document.getElementById('overrides-panel');
+  if (!panel) return;
+  const overrides = S._precOverrides || {};
+  const entries = Object.entries(overrides);
+
+  // Actualizar badge
+  const badge = document.getElementById('overrides-count');
+  if (badge) badge.textContent = entries.length;
+
+  if (!entries.length) {
+    panel.innerHTML = '<p style="font-size:12px;color:var(--tx3);padding:8px 2px">No hay overrides aprendidos aún. Se crean automáticamente cuando fuerzas un precedente manualmente.</p>';
+    return;
+  }
+
+  const gradoLabels = { '05IQ':'Ing. Química', '05IR':'Ing. Organización', '05TI':'Tec. Industriales' };
+
+  // Helper: obtener nombre UPM desde codigo_upm buscando en excelData
+  function nombreUPM(grado, codUPM) {
+    const idx = grado === '05IQ' ? 0 : grado === '05IR' ? 1 : 2;
+    const plan = S.excelData[idx];
+    if (!plan) return codUPM;
+    const row = plan.find(r => String(r['CÓDIGO'] || r['CODIGO'] || '').trim() === codUPM);
+    return row ? (row['ASIGNATURA'] || row['NOMBRE'] || codUPM) : codUPM;
+  }
+
+  // Helper: obtener nombre del precedente
+  function nombrePrec(grado, precNum) {
+    const prec = S.precIdx?.[grado]?.[precNum];
+    return prec ? `Nº${precNum} — ${(prec.nombre_reconocida || prec.nombre_upm || '').substring(0, 40)}` : `Nº${precNum}`;
+  }
+
+  const rows = entries.map(([key, precNum]) => {
+    const parts = key.split('|');
+    const grado   = parts[0] || '—';
+    const univN   = parts[1] || '—';
+    const titN    = parts[2] || '—';
+    const codUPM  = parts[3] || '—';
+    const nomUPM  = codUPM !== '—' ? nombreUPM(grado, codUPM) : '—';
+    const nomPrec = nombrePrec(grado, precNum);
+    return `<tr>
+      <td style="font-size:11px"><span class="badge b-blue" style="font-size:9px">${grado}</span> ${gradoLabels[grado]||''}</td>
+      <td style="font-size:11px;color:var(--tx2)">${univN}</td>
+      <td style="font-size:11px;color:var(--tx3)">${titN || '—'}</td>
+      <td style="font-size:11px"><span class="code" style="font-size:10px">${codUPM}</span> ${nomUPM}</td>
+      <td style="font-size:11px;color:var(--blue)">${nomPrec}</td>
+      <td style="text-align:center">
+        <button class="btn btn-danger btn-sm" style="font-size:10px;padding:2px 7px"
+          onclick="olvidarOverrideById('${key.replace(/'/g,"\\'")}')" title="Eliminar este override">Olvidar</button>
+      </td>
+    </tr>`;
+  }).join('');
+
+  panel.innerHTML = `<div class="table-wrap"><table style="font-size:12px">
+    <thead><tr>
+      <th>Grado</th><th>Universidad</th><th>Titulación origen</th>
+      <th>Asignatura UPM</th><th>Precedente aprendido</th><th></th>
+    </tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`;
+}
+
+async function olvidarOverrideById(key) {
+  const overrides = S._precOverrides || {};
+  if (!(key in overrides)) return;
+  delete overrides[key];
+  S._precOverrides = overrides;
+  await setConfig('prec_overrides_v1', overrides);
+  renderOverridesPanel();
+}
+
 function renderConfig() {
   const grades = ['05IQ', '05IR', '05TI'];
   const labels = { '05IQ': 'Ing. Química', '05IR': 'Ing. Organización', '05TI': 'Tec. Industriales' };
@@ -10789,8 +10885,25 @@ function renderConfig() {
       </p>
       <div class="tabbar">${tabsHtml}</div>
       ${panelsHtml}
+      <div class="card" style="margin-top:20px">
+        <div class="card-header">
+          <svg viewBox="0 0 24 24" stroke="var(--purple)" fill="none" stroke-width="2">
+            <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z"/>
+            <path d="M12 8v4l3 3"/>
+          </svg>
+          <h2>Memoria institucional — Overrides aprendidos</h2>
+          <span class="badge b-blue" id="overrides-count" style="margin-left:4px">${getOverrideCount()}</span>
+          <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="renderOverridesPanel()">↺ Refrescar</button>
+        </div>
+        <p style="font-size:11px;color:var(--tx3);margin-bottom:10px">
+          Cuando fuerzas manualmente un precedente, el sistema lo aprende para futuros alumnos de la misma institución.
+          Aquí puedes ver y eliminar lo que ha aprendido.
+        </p>
+        <div id="overrides-panel"></div>
+      </div>
     </div>
   `;
+  renderOverridesPanel();
 
   if (!window._cfgFiles) window._cfgFiles = {};
 
