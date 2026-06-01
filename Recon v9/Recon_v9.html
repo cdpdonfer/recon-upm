@@ -2412,7 +2412,7 @@ function enrichPrec(rows) {
   const _univScore = porTitConfirm.length > 0 ? 1.0 : (porTitDuda.length > 0 ? 0.6 : 0.3);
   const _titScore  = porTitConfirm.length > 0 ? 1.0 : (porTitDuda.length > 0 ? 0.7 : 0.4);
 
-  return rows.map(row => {
+  const result = rows.map(row => {
     try {
     const codigoUPM = String(row.codigo_upm || '').trim();
 
@@ -2490,199 +2490,80 @@ function enrichPrec(rows) {
         ...row,
         _precMatches: [fp],
         _precCount: 1,
-        estado_asig: isTransfer ? 'transferida' : 'automatico',
-        resolucion:  isTransfer ? '' : 'Favorable',
+        estado_asig: isTransfer ? 'desfavorable' : 'automatico',
+        resolucion:  isTransfer ? 'No procede' : 'Favorable',
         _forcedPrecError: null,
       };
     }
     // ── fin PRECEDENTE FORZADO ─────────────────────────────────────────────────
 
-    // Todos los orígenes del alumno (incluida Transferencia y otras universidades)
+    // ── MATCHING TEXTUAL ESTRICTO (v9.5) ───────────────────────────────────
+    // NO se infiere nada — se confía en el mapeo origen→destino que indica el alumno.
+    // Solo se marca un precedente si AMBAS partes figuran textualmente en él:
+    //   · destino UPM en p.reconocidas  Y  origen del alumno en asigs_origen (Reconocimiento) → automatico/favorable
+    //   · origen del alumno en asigs_origen como Transferencia → desfavorable
+    //   · cualquier otro caso → pendiente
     const allOrigins = (row.origen || []).filter(o => o.nombre_orig);
 
-    // Lista completa de asig origen del precedente para esta titulación (R+T+P).
-    // Con nuevo formato: asigs_origen[{nombre,tipo}]. Viejo: asigs_reconocimiento[string].
-    // Se usa para el filtro de relevantOrigins (queremos saber si Transferencias también aplican).
-    const todasAsigsPrecedente = matchingTit
-      ? ((matchingTit.asigs_origen || []).length > 0
-          ? matchingTit.asigs_origen.map(a => a.nombre)
-          : (matchingTit.asigs_reconocimiento || []))
-      : [];
+    let estadoAsig = 'pendiente';
+    let resolucion = '';
+    const precsFinal = [];
 
-    // Filtrar orígenes del alumno a los que pertenecen a esta titulación (R+T+P).
-    const relevantOrigins = (matchingTit && todasAsigsPrecedente.length > 0)
-      ? allOrigins.filter(o =>
-          todasAsigsPrecedente.some(pa =>
-            similarity(pa, norm(o.nombre_orig)) >= ASIG_CONFIRM
-          )
-        )
-      : allOrigins;
+    for (const p of porTit) {
+      // ¿El destino UPM figura textualmente en las reconocidas de este precedente?
+      const destinoReconocido = !!codigoMatch(p, codigoUPM, row.nombre_upm);
 
-    // Asignaturas origen RELEVANTES que NO son Transferencia (ni por certificado ni por precedente).
-    const solOrigenNames = relevantOrigins
-      .filter(o => {
-        // Excluir si el certificado del alumno dice Transferencia
-        if ((o.tipo_orig || '').toLowerCase().includes('transfer')) return false;
-        // Excluir si el precedente marca esta asignatura como Transferencia
-        if ((matchingTit?.asigs_origen || []).length > 0) {
-          const precAsig = matchingTit.asigs_origen.find(a =>
-            asigSimilarity(a.nombre, o.nombre_orig || '') >= ASIG_CONFIRM
-          );
-          if (precAsig?.tipo === 'Transferencia') return false;
-        }
-        return true;
-      })
-      .map(o => norm(o.nombre_orig));
-
-    // Encontrar el origen más parecido en nombre a esta asig UPM concreta.
-    // Busca primero en relevantOrigins (filtrados a la universidad del alumno);
-    // si no hay match suficiente, amplía a allOrigins para no bloquear por datos incompletos
-    // de asigs_origen en el precedente (un precedente puede tener reconocidas más amplias que su asigs_origen).
-    let bestOrigMatch = null;
-    let bestOrigSim   = 0;
-    // Pool 1: relevantOrigins (preferido — ya filtrado por titulación)
-    for (const o of relevantOrigins) {
-      const sim = asigSimilarity(row.nombre_upm || '', o.nombre_orig || '');
-      if (sim > bestOrigSim) { bestOrigSim = sim; bestOrigMatch = o; }
-    }
-    // Pool 2: allOrigins — si relevantOrigins no tiene match suficiente (asigs_origen incompletas)
-    if (bestOrigSim < 0.55) {
-      for (const o of allOrigins) {
-        const sim = asigSimilarity(row.nombre_upm || '', o.nombre_orig || '');
-        if (sim > bestOrigSim) { bestOrigSim = sim; bestOrigMatch = o; }
-      }
-    }
-    // Umbral: la asig origen debe ser suficientemente parecida a la UPM para justificar el match
-    const ASIG_ORIG_THRESH = 0.45; // Ligeramente más permisivo que antes (0.55) para cubrir variantes de nombre
-
-    // v9 MEJORA 1: Usar índice invertido por código UPM para reducir candidatos O(n)→O(1)
-    const byCodeCandidates = codigoUPM && S.precUpmIdx?.[grado]?.[codigoUPM]
-      ? S.precUpmIdx[grado][codigoUPM].filter(p => porTitNums.has(p.numero))
-      : [];
-    // Si el índice dio candidatos, solo comparamos esos; si no, fallback a todos de porTit
-    const matchCandidatos = byCodeCandidates.length > 0 ? byCodeCandidates : porTit;
-
-    const matches = matchCandidatos.filter(p => {
-      const cm = codigoMatch(p, codigoUPM, row.nombre_upm);
-      if (!cm) {
-        if (p === matchCandidatos[0] && byCodeCandidates.length === 0) {
-          const recs = (p.reconocidas||[]).map(r=>`${r.codigo}/${norm(r.nombre)}`).join(', ');
-          console.log(`[enrichPrec] NO MATCH "${row.nombre_upm}" (${codigoUPM}) vs Nº${p.numero} recs=[${recs}]`);
-        }
-        return false;
-      }
-      // Match exacto por código → confiamos plenamente: el código es inequívoco
-      if (cm === 'code') return true;
-      // Match por nombre → aplicar filtros de orígenes:
-      // Caso A: el alumno tiene orígenes pero NINGUNO pertenece a la titulación del precedente
-      //         → los orígenes son de otra universidad (ej: QUÍMICA de Agroambiental) → pendiente
-      if (allOrigins.length > 0 && relevantOrigins.length === 0) return false;
-      // Caso B: tiene orígenes pero ninguno es suficientemente parecido a esta asig UPM
-      // (busca en allOrigins como fallback, umbral ligeramente más permisivo)
-      if (allOrigins.length > 0 && bestOrigSim < ASIG_ORIG_THRESH) return false;
-
-      if (solOrigenNames.length === 0) return true;
-      return (p.titulaciones || []).some(t =>
+      // Bloques de titulación del precedente que casan con la univ+tit del alumno
+      const bloques = (p.titulaciones || []).filter(t =>
         univSimilarity(t.universidad, univOrigen) >= UNIV_DOUBT &&
-        titSimilarity(t.titulacion, titOrigen) >= TIT_DOUBT &&
-        (
-          !(t.asigs_reconocimiento || []).length ||
-          (t.asigs_reconocimiento).some(pa =>
-            solOrigenNames.some(sn => similarity(pa, sn) >= ASIG_CONFIRM)
-          )
-        )
+        titSimilarity(t.titulacion, titOrigen)  >= TIT_DOUBT
       );
-    });
+      if (!bloques.length) continue;
 
-    // Determinar estado según match y nivel de confianza institucional
-    let estadoAsig, resolucion, precsRelevantes = [];
-    if (matches.length > 0) {
-      // Detectar Transferencia: primero desde el precedente (más fiable), luego del certificado.
-      let isTransfer = false;
-      if (bestOrigMatch) {
-        if ((matchingTit?.asigs_origen || []).length > 0) {
-          // Nuevo formato: buscar el tipo R/T en el precedente para esta asig origen
-          const precAsig = matchingTit.asigs_origen.find(a =>
-            asigSimilarity(a.nombre, bestOrigMatch.nombre_orig || '') >= ASIG_CONFIRM
-          );
-          isTransfer = precAsig ? precAsig.tipo === 'Transferencia' : false;
-          // Solo si el precedente no tiene info, usar el tipo_orig del certificado
-          if (!precAsig) {
-            isTransfer = (bestOrigMatch.tipo_orig || '').toLowerCase().includes('transfer');
-          }
-        } else {
-          // Viejo formato: usar tipo_orig del certificado
-          isTransfer = (bestOrigMatch.tipo_orig || '').toLowerCase().includes('transfer');
+      // ¿Algún origen del alumno figura en asigs_origen? ¿con qué tipo?
+      let origenReconoc = false, origenTransfer = false;
+      for (const blo of bloques) {
+        // Nuevo formato: asigs_origen [{nombre,tipo}]. Viejo: asigs_reconocimiento [string] (todo Reconocimiento)
+        const precOrigs = (blo.asigs_origen && blo.asigs_origen.length)
+          ? blo.asigs_origen
+          : (blo.asigs_reconocimiento || []).map(n => ({ nombre: n, tipo: 'Reconocimiento' }));
+        for (const o of allOrigins) {
+          const hit = precOrigs.find(pa => asigSimilarity(pa.nombre, o.nombre_orig || '') >= ASIG_CONFIRM);
+          if (!hit) continue;
+          if ((hit.tipo || 'Reconocimiento').toLowerCase().includes('transfer')) origenTransfer = true;
+          else origenReconoc = true;
         }
       }
-      if (isTransfer) {
-        estadoAsig = 'transferida';
-        resolucion = '';
-        console.log(`[enrichPrec]   MATCH "${row.nombre_upm}" (${codigoUPM}): transferida (origen: ${bestOrigMatch.nombre_orig})`);
-      } else {
+
+      if (destinoReconocido && origenReconoc) {
         estadoAsig = hayDuda ? 'en_duda' : 'automatico';
         resolucion = hayDuda ? '' : 'Favorable';
-        console.log(`[enrichPrec]   MATCH "${row.nombre_upm}" (${codigoUPM}): ${matches.length} prec -> ${estadoAsig}`);
+        precsFinal.length = 0; precsFinal.push(p);
+        console.log(`[enrichPrec]   "${row.nombre_upm}" (${codigoUPM}) -> ${estadoAsig} (Nº${p.numero})`);
+        break; // favorable encontrado → no seguir buscando
       }
-    } else if (!hayDuda) {
-      // Institución confirmada pero asig NO en matches.
-      // Solo marca desfavorable si había un origen similar (hubo evaluación concreta).
-      // Si no hay origen similar, la asig no fue evaluada para este alumno → pendiente.
-      // Solo evalúa desfavorable si había origen relevante Y con nombre similar
-      // (significa que el caso fue evaluado concretamente y denegado)
-      // bestOrigSim ya incluye fallback a allOrigins; si allOrigins está vacío queda en 0
-      const tieneOrigenSimilar = bestOrigSim >= ASIG_ORIG_THRESH;
-      if (tieneOrigenSimilar) {
-        precsRelevantes = solOrigenNames.length === 0
-          ? porTit
-          : porTit.filter(p =>
-              (p.titulaciones || []).some(t =>
-                univSimilarity(t.universidad, univOrigen) >= UNIV_DOUBT &&
-                titSimilarity(t.titulacion,  titOrigen)  >= TIT_DOUBT  &&
-                (
-                  !(t.asigs_reconocimiento || []).length ||
-                  (t.asigs_reconocimiento).some(pa =>
-                    solOrigenNames.some(sn => similarity(pa, sn) >= ASIG_CONFIRM)
-                  )
-                )
-              )
-            );
-        if (precsRelevantes.length > 0) {
-          estadoAsig = 'desfavorable';
-          resolucion = 'No procede';
-          console.log(`[enrichPrec]   NO MATCH "${row.nombre_upm}" (${codigoUPM}) -> desfavorable (${precsRelevantes.map(p=>'Nº'+p.numero).join(',')})`);
-        } else {
-          estadoAsig = 'pendiente';
-          resolucion = '';
-          console.log(`[enrichPrec]   NO MATCH "${row.nombre_upm}" (${codigoUPM}) -> pendiente (fuera de scope)`);
-        }
-      } else {
-        // Sin origen similar → el alumno no tiene esa asig en su expediente → pendiente
-        estadoAsig = 'pendiente';
-        resolucion = '';
-        console.log(`[enrichPrec]   NO MATCH "${row.nombre_upm}" (${codigoUPM}) -> pendiente (sin origen similar)`);
+      if (origenTransfer) {
+        estadoAsig = 'desfavorable';
+        resolucion = 'No procede';
+        if (!precsFinal.includes(p)) precsFinal.push(p);
+        console.log(`[enrichPrec]   "${row.nombre_upm}" (${codigoUPM}) -> desfavorable (transferencia, Nº${p.numero})`);
+        // seguir buscando por si otro precedente lo reconoce favorablemente
       }
-    } else {
-      estadoAsig = 'pendiente';
-      resolucion = '';
+    }
+    if (estadoAsig === 'pendiente') {
+      console.log(`[enrichPrec]   "${row.nombre_upm}" (${codigoUPM}) -> pendiente (no figura textualmente en precedente)`);
     }
 
-    const precsFinal = matches.length > 0 ? matches
-                     : (estadoAsig === 'desfavorable' ? (precsRelevantes || []) : []);
-
-    // v9 MEJORA 4: Calcular score de confianza del match (0-1)
+    // v9 MEJORA 4: score de confianza del match (0-1, null si pendiente)
     let _matchScore = null;
-    if (estadoAsig === 'automatico' || estadoAsig === 'transferida') {
-      // Bonus si el match fue por código exacto (inequívoco)
+    if (estadoAsig === 'automatico') {
       const byCode = codigoUPM && S.precUpmIdx?.[grado]?.[codigoUPM]?.some(p => precsFinal.includes(p));
-      const asigScore = byCode ? 1.0 : Math.min(bestOrigSim / 0.45, 1.0);
-      _matchScore = parseFloat((_univScore * _titScore * asigScore).toFixed(2));
+      _matchScore = parseFloat((_univScore * _titScore * (byCode ? 1.0 : 0.85)).toFixed(2));
     } else if (estadoAsig === 'desfavorable') {
       _matchScore = parseFloat((_univScore * _titScore).toFixed(2));
     } else if (estadoAsig === 'en_duda') {
-      _matchScore = parseFloat((_univScore * 0.5 * Math.max(bestOrigSim, 0.3)).toFixed(2));
+      _matchScore = parseFloat((_univScore * 0.6).toFixed(2));
     }
-    // pendiente → _matchScore = null (sin información suficiente)
 
     return {
       ...row,
@@ -2690,13 +2571,33 @@ function enrichPrec(rows) {
       _precCount:   precsFinal.length,
       estado_asig:  estadoAsig,
       resolucion,
-      _matchScore,  // v9: confianza del match (0-1, null si pendiente)
+      _matchScore,
     };
     } catch (err) {
       console.error(`[enrichPrec] Error inesperado procesando "${row.nombre_upm || '?'}":`, err);
       return { ...row, _precMatches: [], _precCount: 0, estado_asig: 'pendiente', resolucion: '' };
     }
   });
+
+  // ── "Ya usada": detectar orígenes reutilizados en varios destinos ─────────
+  // Si un origen ya fue consumido por un destino FAVORABLE, marcar sus apariciones
+  // en las demás filas (visual, en rojo) para que el gestor sepa que se reutiliza.
+  const _ownerOf = {}; // norm(nombre_orig) -> índice de la fila favorable que lo usa primero
+  result.forEach((r, idx) => {
+    if (r.estado_asig === 'automatico' || r.estado_asig === 'favorable') {
+      (r.origen || []).forEach(o => {
+        const k = norm(o.nombre_orig || '');
+        if (k && !(k in _ownerOf)) _ownerOf[k] = idx;
+      });
+    }
+  });
+  result.forEach((r, idx) => {
+    (r.origen || []).forEach(o => {
+      const k = norm(o.nombre_orig || '');
+      o._yaUsada = !!(k && k in _ownerOf && _ownerOf[k] !== idx);
+    });
+  });
+  return result;
 }
 
 function noPrec(rows) {
@@ -4090,8 +3991,10 @@ async function openSolicitudDetail(id) {
         const rowBgOrig = esSusp ? 'rgba(248,113,113,.15)' : (isTransfer ? 'rgba(251,191,36,.08)' : 'var(--bg)');
         const txOrig    = esSusp ? 'color:var(--red);font-weight:500' : (isTransfer ? 'color:var(--amber)' : 'color:var(--tx3)');
         const transferBadge = isTransfer ? ` <span style="font-size:9px;background:var(--amber);color:black;padding:1px 4px;border-radius:3px;font-weight:600;margin-left:4px">TRANSFERENCIA</span>` : '';
-        return `<tr style="background:${rowBgOrig};font-size:11px;display:none${esSusp?';border-left:3px solid var(--red)':''}" id="orig-row-${id}-${i}-${oi}" class="orig-row-hoverable">
-          <td colspan="2" style="padding:4px 8px 4px 32px;${txOrig}">${esSusp?'⛔ ':''}${oi+1}) ${o.codigo_orig?`<span class="code" style="font-size:10px">${o.codigo_orig}</span> `:''}${o.nombre_orig}${o.tipo_orig?` <span style="font-size:10px;color:var(--tx3);font-style:italic">(${o.tipo_orig})</span>`:''}<span style="color:var(--tx3)">${transferBadge}</span></td>
+        const usadaBadge = o._yaUsada ? ` <span style="font-size:9px;background:var(--red);color:#fff;padding:1px 4px;border-radius:3px;font-weight:600;margin-left:4px" title="Esta asignatura de origen ya se usó en otro destino reconocido favorablemente">⚠ YA USADA</span>` : '';
+        const usadaStyle = o._yaUsada ? 'color:var(--red);text-decoration:line-through' : txOrig;
+        return `<tr style="background:${o._yaUsada?'rgba(248,113,113,.12)':rowBgOrig};font-size:11px;display:none${esSusp?';border-left:3px solid var(--red)':''}" id="orig-row-${id}-${i}-${oi}" class="orig-row-hoverable">
+          <td colspan="2" style="padding:4px 8px 4px 32px;${usadaStyle}">${esSusp?'⛔ ':''}${oi+1}) ${o.codigo_orig?`<span class="code" style="font-size:10px">${o.codigo_orig}</span> `:''}${o.nombre_orig}${o.tipo_orig?` <span style="font-size:10px;color:var(--tx3);font-style:italic">(${o.tipo_orig})</span>`:''}<span style="color:var(--tx3)">${transferBadge}</span>${usadaBadge}</td>
           <td style="text-align:center">${nota}</td>
           <td style="text-align:center;color:var(--tx2)">${o.creditos||'—'} cr</td>
           <td style="color:var(--tx3)">${o.anio||'—'}</td>
