@@ -2583,35 +2583,21 @@ function enrichPrec(rows) {
     }
   });
 
-  // ── Origen repetido: una asig. de origen solo puede reconocer UN destino ──
-  // Si un destino automático usa un origen ya consumido por un automático anterior,
-  // ese segundo destino pasa a DESFAVORABLE ("origen ya utilizado") y el origen
-  // repetido se marca en rojo en sus apariciones (visual).
-  const _origenOwner = {}; // norm(nombre_orig) -> índice del primer automático que lo usa
+  // ── Marcar visualmente orígenes repetidos (NO cambiar estado automáticamente) ──
+  // El gestor resuelve los conflictos desde la pestaña "⚠ Conflictos de origen".
+  // Solo marcamos _yaUsada para el badge rojo visual en la vista de origen.
+  const _origenVisto = {}; // norm(nombre_orig) -> primer índice automático que lo usa
   result.forEach((r, idx) => {
     if (r.estado_asig !== 'automatico') return;
-    // ¿algún origen de este destino ya fue consumido por un automático anterior?
-    const conflicto = (r.origen || []).some(o => {
+    (r.origen || []).forEach(o => {
       const k = norm(o.nombre_orig || '');
-      return k && (k in _origenOwner);
+      if (k && !(k in _origenVisto)) _origenVisto[k] = idx;
     });
-    if (conflicto) {
-      r.estado_asig = 'desfavorable';
-      r.resolucion  = 'Asignatura de origen ya utilizada';
-      r._origenRepetido = true;
-    } else {
-      // Sin conflicto → este destino consume sus orígenes
-      (r.origen || []).forEach(o => {
-        const k = norm(o.nombre_orig || '');
-        if (k && !(k in _origenOwner)) _origenOwner[k] = idx;
-      });
-    }
   });
-  // Marcar visualmente (rojo, "YA USADA") los orígenes consumidos en otras filas
   result.forEach((r, idx) => {
     (r.origen || []).forEach(o => {
       const k = norm(o.nombre_orig || '');
-      o._yaUsada = !!(k && (k in _origenOwner) && _origenOwner[k] !== idx);
+      o._yaUsada = !!(k && k in _origenVisto && _origenVisto[k] !== idx);
     });
   });
   return result;
@@ -3256,7 +3242,7 @@ async function startProcessing() {
       clasificacion: S.clasificacion,
       estado:        S.clasificacion,
       dni:           S.personalData.pasaporte_nie_dni?.trim() || '',
-      pdfText:       S.pdfText.substring(0, 5000),
+      pdfText:       S.pdfText,
       pdfPages:      S.pdfPages.slice(0, 12),
       certPages:     S.certPages.slice(0, 3),
       tiene_decl_resp: S.hasDeclResp,
@@ -3525,7 +3511,7 @@ async function resolveDuplicate(action, existingId) {
       asignaturas:      mergedAsigs,
       clasificacion:    newClasif,
       estado:           newClasif,
-      pdfText:          S.pdfText?.substring(0, 5000) || existing.pdfText || '',
+      pdfText:          S.pdfText || existing.pdfText || '',
       tiene_decl_resp:  S.hasDeclResp || existing.tiene_decl_resp,
       fecha_modificado: now,
     });
@@ -3539,7 +3525,7 @@ async function resolveDuplicate(action, existingId) {
       clasificacion:    S.clasificacion,
       estado:           S.clasificacion,
       dni:              S.personalData.pasaporte_nie_dni?.trim() || '',
-      pdfText:          S.pdfText?.substring(0, 5000) || '',
+      pdfText:          S.pdfText || '',
       tiene_decl_resp:  S.hasDeclResp,
       fecha_procesado:  now,
       fecha_modificado: now,
@@ -3554,7 +3540,7 @@ async function resolveDuplicate(action, existingId) {
       asignaturas:      S.asignaturas,
       clasificacion:    S.clasificacion,
       estado:           S.clasificacion,
-      pdfText:          S.pdfText?.substring(0, 5000) || '',
+      pdfText:          S.pdfText || '',
       tiene_decl_resp:  S.hasDeclResp,
       fecha_procesado:  now,
       fecha_modificado: now,
