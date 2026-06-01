@@ -2152,19 +2152,21 @@ function detectGrado() {
 function codigoMatch(p, codigoUPM, nombreUPM) {
   const recList = p.reconocidas || [];
   if (!recList.length) return false;
-  // Match por código (con variantes de prefijo)
+  // Match por código (con variantes de prefijo). El código es INEQUÍVOCO.
   if (codigoUPM) {
     const byCode = recList.some(r => {
       const rc = String(r.codigo || '').trim();
       return rc === codigoUPM || '5'+rc === codigoUPM || rc === '5'+codigoUPM ||
              rc.replace(/^5/, '55') === codigoUPM || codigoUPM.replace(/^5/, '55') === rc;
     });
-    if (byCode) return 'code';
+    // Con código presente NO usamos fallback por nombre: evita que "Física General II"
+    // matchee con la reconocida "Física General I" (similarity ignora los números romanos).
+    return byCode ? 'code' : false;
   }
-  // Fallback por nombre cuando no hay código o el código no coincidió
+  // Solo sin código: comparación EXACTA de nombre normalizado (no fuzzy)
   if (nombreUPM) {
     const nn = norm(nombreUPM);
-    if (recList.some(r => similarity(nn, norm(r.nombre || '')) >= 0.7)) return 'name';
+    if (recList.some(r => norm(r.nombre || '') === nn)) return 'name';
   }
   return false;
 }
@@ -2581,22 +2583,35 @@ function enrichPrec(rows) {
     }
   });
 
-  // ── "Ya usada": detectar orígenes reutilizados en varios destinos ─────────
-  // Si un origen ya fue consumido por un destino FAVORABLE, marcar sus apariciones
-  // en las demás filas (visual, en rojo) para que el gestor sepa que se reutiliza.
-  const _ownerOf = {}; // norm(nombre_orig) -> índice de la fila favorable que lo usa primero
+  // ── Origen repetido: una asig. de origen solo puede reconocer UN destino ──
+  // Si un destino automático usa un origen ya consumido por un automático anterior,
+  // ese segundo destino pasa a DESFAVORABLE ("origen ya utilizado") y el origen
+  // repetido se marca en rojo en sus apariciones (visual).
+  const _origenOwner = {}; // norm(nombre_orig) -> índice del primer automático que lo usa
   result.forEach((r, idx) => {
-    if (r.estado_asig === 'automatico' || r.estado_asig === 'favorable') {
+    if (r.estado_asig !== 'automatico') return;
+    // ¿algún origen de este destino ya fue consumido por un automático anterior?
+    const conflicto = (r.origen || []).some(o => {
+      const k = norm(o.nombre_orig || '');
+      return k && (k in _origenOwner);
+    });
+    if (conflicto) {
+      r.estado_asig = 'desfavorable';
+      r.resolucion  = 'Asignatura de origen ya utilizada';
+      r._origenRepetido = true;
+    } else {
+      // Sin conflicto → este destino consume sus orígenes
       (r.origen || []).forEach(o => {
         const k = norm(o.nombre_orig || '');
-        if (k && !(k in _ownerOf)) _ownerOf[k] = idx;
+        if (k && !(k in _origenOwner)) _origenOwner[k] = idx;
       });
     }
   });
+  // Marcar visualmente (rojo, "YA USADA") los orígenes consumidos en otras filas
   result.forEach((r, idx) => {
     (r.origen || []).forEach(o => {
       const k = norm(o.nombre_orig || '');
-      o._yaUsada = !!(k && k in _ownerOf && _ownerOf[k] !== idx);
+      o._yaUsada = !!(k && (k in _origenOwner) && _origenOwner[k] !== idx);
     });
   });
   return result;
