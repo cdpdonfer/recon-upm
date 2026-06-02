@@ -1216,9 +1216,10 @@ const S = {
   precUpmIdx: {},
 
   // Config
-  apiKey:       '',
-  geminiApiKey: '',      // v9.5: clave API Gemini
-  aiProvider:   'auto',  // v9.5: 'auto' | 'claude' | 'gemini'
+  apiKey:          '',
+  geminiApiKey:    '',      // v9.5: clave API Gemini
+  aiProvider:      'auto',  // v9.5: 'auto' | 'claude' | 'gemini'
+  ponenteOverrides: {},     // v9.5: { codigo_upm → { ponente_pie, nombre_pila, tratamiento, nombre_depto, email_ponente } }
 };
 
 
@@ -2033,6 +2034,16 @@ function enrichExcel(rows) {
       };
     }
     return {...r, _excelMatch: false};
+  });
+  // Aplicar overrides de ponente aprendidos (por codigo_upm)
+  const ponOver = S.ponenteOverrides || {};
+  return enriched.map(r => {
+    const cod = String(r.codigo_upm || '').trim();
+    if (!cod || !ponOver[cod]) return r;
+    const ov = ponOver[cod];
+    return { ...r, ponente_pie: ov.ponente_pie ?? r.ponente_pie, nombre_pila: ov.nombre_pila ?? r.nombre_pila,
+      tratamiento: ov.tratamiento ?? r.tratamiento, nombre_depto: ov.nombre_depto ?? r.nombre_depto,
+      email_ponente: ov.email_ponente ?? r.email_ponente, _ponenteAprendido: true };
   });
 }
 
@@ -4443,21 +4454,51 @@ async function openSolicitudDetail(id) {
       if (!byPon[key]) byPon[key] = { nombre: a.ponente_pie || a.email_ponente || 'Sin asignar', email: a.email_ponente||null, depto: a.nombre_depto||'', tratamiento: a.tratamiento||'Estimado/a', nombre_pila: a.nombre_pila||'', asigs: [] };
       byPon[key].asigs.push(a);
     });
-    const rows = Object.values(byPon).map(pon => `
-      <tr>
-        <td><strong>${pon.nombre}</strong>${pon.nombre_pila?`<br><span style="font-size:11px;color:var(--tx3)">${pon.nombre_pila}</span>`:''}</td>
-        <td style="font-size:11px;color:var(--tx2)">${pon.depto||'—'}</td>
-        <td><span class="code" style="font-size:11px">${pon.email||'—'}</span></td>
-        <td style="font-size:12px">${pon.asigs.map(a=>`<div>${a.codigo_upm} ${a.nombre_upm}</div>`).join('')}</td>
-        <td style="white-space:nowrap">
-          <button class="btn btn-primary btn-sm" onclick="solicitarInformePonente(${id},'${encodeURIComponent(pon.email||pon.nombre)}')">
-            ✉ Generar carta
-          </button>
-          <button class="btn btn-secondary btn-sm" style="margin-top:4px" onclick="procesarInformePonente(${id},'${encodeURIComponent(pon.email||pon.nombre)}')">
-            📥 Procesar informe
-          </button>
+    const rows = Object.values(byPon).map((pon, pi) => {
+      const ponKeyEnc = encodeURIComponent(pon.email||pon.nombre);
+      const asigCods  = pon.asigs.map(a => a.codigo_upm).filter(Boolean);
+      const isAprendido = asigCods.some(c => S.ponenteOverrides?.[c]);
+      return `<tr id="pon-row-${id}-${pi}">
+        <td>
+          <div id="pon-display-${id}-${pi}">
+            <strong>${pon.nombre}</strong>
+            ${pon.tratamiento?`<span style="font-size:10px;color:var(--tx3);margin-left:4px">${pon.tratamiento}</span>`:''}
+            ${pon.nombre_pila?`<br><span style="font-size:11px;color:var(--tx3)">${pon.nombre_pila}</span>`:''}
+            ${isAprendido?`<span class="badge b-blue" style="font-size:9px;margin-left:4px" title="Ponente aprendido — sobrescribe el plan">🧠</span>`:''}
+          </div>
+          <div id="pon-edit-${id}-${pi}" style="display:none">
+            <input class="form-input" id="ped-trat-${id}-${pi}" placeholder="Tratamiento (Dr., Dra., ...)" value="${pon.tratamiento||''}" style="font-size:11px;padding:2px 5px;width:100%;margin-bottom:2px">
+            <input class="form-input" id="ped-pie-${id}-${pi}"  placeholder="Ponente pie de página" value="${pon.nombre||''}" style="font-size:11px;padding:2px 5px;width:100%;margin-bottom:2px">
+            <input class="form-input" id="ped-pila-${id}-${pi}" placeholder="Nombre de pila" value="${pon.nombre_pila||''}" style="font-size:11px;padding:2px 5px;width:100%">
+          </div>
         </td>
-      </tr>`).join('');
+        <td>
+          <div id="pon-dep-display-${id}-${pi}">${pon.depto||'—'}</div>
+          <div id="pon-dep-edit-${id}-${pi}" style="display:none">
+            <input class="form-input" id="ped-dep-${id}-${pi}" placeholder="Departamento" value="${pon.depto||''}" style="font-size:11px;padding:2px 5px;width:100%">
+          </div>
+        </td>
+        <td>
+          <div id="pon-email-display-${id}-${pi}"><span class="code" style="font-size:11px">${pon.email||'—'}</span></div>
+          <div id="pon-email-edit-${id}-${pi}" style="display:none">
+            <input class="form-input" id="ped-email-${id}-${pi}" placeholder="Email" value="${pon.email||''}" style="font-size:11px;padding:2px 5px;width:100%">
+          </div>
+        </td>
+        <td style="font-size:12px">${pon.asigs.map(a=>`<div><span class="code" style="font-size:10px">${a.codigo_upm}</span> ${a.nombre_upm}</div>`).join('')}</td>
+        <td style="white-space:nowrap;min-width:140px">
+          <div id="pon-btns-${id}-${pi}">
+            <button class="btn btn-primary btn-sm" onclick="solicitarInformePonente(${id},'${ponKeyEnc}')">✉ Carta</button>
+            <button class="btn btn-secondary btn-sm" onclick="procesarInformePonente(${id},'${ponKeyEnc}')">📥 Informe</button>
+            <button class="btn btn-secondary btn-sm" title="Editar ponente" onclick="toggleEditPonente(${id},${pi})">✏️</button>
+          </div>
+          <div id="pon-save-btns-${id}-${pi}" style="display:none">
+            <button class="btn btn-secondary btn-sm" style="width:100%;margin-bottom:3px" onclick="guardarPonente(${id},${pi},'${ponKeyEnc}',false)">💾 Guardar (esta solicitud)</button>
+            <button class="btn btn-primary btn-sm" style="width:100%" onclick="guardarPonente(${id},${pi},'${ponKeyEnc}',true)">🧠 Guardar y aprender</button>
+            <button class="btn btn-danger btn-sm" style="width:100%;margin-top:3px" onclick="toggleEditPonente(${id},${pi})">Cancelar</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
     html += `
     <div class="card">
       <div class="card-header">
@@ -4960,6 +5001,122 @@ function aplicarDecisionesConflictos(solId) {
     }
     // Si no hay decisión (ninguno marcado) → se deja como está
   });
+}
+
+// ── Gestión de ponentes: editar, guardar y aprender ──────────────────────────
+
+function toggleEditPonente(solId, pi) {
+  const display    = document.getElementById(`pon-display-${solId}-${pi}`);
+  const depDisplay = document.getElementById(`pon-dep-display-${solId}-${pi}`);
+  const emDisplay  = document.getElementById(`pon-email-display-${solId}-${pi}`);
+  const editF      = document.getElementById(`pon-edit-${solId}-${pi}`);
+  const depEdit    = document.getElementById(`pon-dep-edit-${solId}-${pi}`);
+  const emEdit     = document.getElementById(`pon-email-edit-${solId}-${pi}`);
+  const btns       = document.getElementById(`pon-btns-${solId}-${pi}`);
+  const saveBtns   = document.getElementById(`pon-save-btns-${solId}-${pi}`);
+  const editing = editF.style.display === 'none';
+  [display,depDisplay,emDisplay].forEach(el => { if(el) el.style.display = editing ? 'none' : ''; });
+  [editF,depEdit,emEdit].forEach(el => { if(el) el.style.display = editing ? '' : 'none'; });
+  if (btns)     btns.style.display     = editing ? 'none' : '';
+  if (saveBtns) saveBtns.style.display = editing ? '' : 'none';
+}
+
+async function guardarPonente(solId, pi, ponKeyEnc, aprender) {
+  const g = id => document.getElementById(id)?.value?.trim() ?? '';
+  const nuevosDatos = {
+    ponente_pie:   g(`ped-pie-${solId}-${pi}`)   || null,
+    nombre_pila:   g(`ped-pila-${solId}-${pi}`)  || null,
+    tratamiento:   g(`ped-trat-${solId}-${pi}`)  || null,
+    nombre_depto:  g(`ped-dep-${solId}-${pi}`)   || null,
+    email_ponente: g(`ped-email-${solId}-${pi}`) || null,
+  };
+
+  // Actualizar las asignaturas de esta solicitud que pertenecen a este ponente
+  const s = await dbGet('solicitudes', solId);
+  if (!s) return;
+  const ponKey = decodeURIComponent(ponKeyEnc);
+  const newAsigs = (s.asignaturas || []).map(a => {
+    const isThisPon = (a.email_ponente || a.ponente_pie || 'Sin asignar') === ponKey;
+    if (!isThisPon) return a;
+    const updated = { ...a };
+    if (nuevosDatos.ponente_pie   != null) updated.ponente_pie   = nuevosDatos.ponente_pie;
+    if (nuevosDatos.nombre_pila   != null) updated.nombre_pila   = nuevosDatos.nombre_pila;
+    if (nuevosDatos.tratamiento   != null) updated.tratamiento   = nuevosDatos.tratamiento;
+    if (nuevosDatos.nombre_depto  != null) updated.nombre_depto  = nuevosDatos.nombre_depto;
+    if (nuevosDatos.email_ponente != null) updated.email_ponente = nuevosDatos.email_ponente;
+    return updated;
+  });
+  await updateSolicitud(solId, { asignaturas: newAsigs });
+
+  // Si "aprender": guardar override por codigo_upm para futuras solicitudes
+  if (aprender) {
+    const codesAfectados = newAsigs
+      .filter(a => (a.email_ponente || a.ponente_pie || 'Sin asignar') === (nuevosDatos.email_ponente || nuevosDatos.ponente_pie || ponKey))
+      .map(a => String(a.codigo_upm || '').trim())
+      .filter(Boolean);
+    // También buscar por el ponente viejo (puede haber cambiado el email)
+    const codesViejo = s.asignaturas
+      .filter(a => (a.email_ponente || a.ponente_pie || 'Sin asignar') === ponKey)
+      .map(a => String(a.codigo_upm || '').trim())
+      .filter(Boolean);
+    const todosCods = [...new Set([...codesAfectados, ...codesViejo])];
+
+    const overrides = { ...(S.ponenteOverrides || {}) };
+    todosCods.forEach(cod => {
+      overrides[cod] = { ...nuevosDatos };
+    });
+    S.ponenteOverrides = overrides;
+    await setConfig('ponente_overrides_v1', overrides);
+    console.log(`[ponente] aprendido para ${todosCods.length} asig(s):`, todosCods);
+  }
+
+  openSolicitudDetail(solId);
+}
+
+async function olvidarPonenteOverride(codigoUPM) {
+  const overrides = { ...(S.ponenteOverrides || {}) };
+  delete overrides[codigoUPM];
+  S.ponenteOverrides = overrides;
+  await setConfig('ponente_overrides_v1', overrides);
+  renderPonenteOverridesPanel();
+}
+
+function renderPonenteOverridesPanel() {
+  const panel = document.getElementById('ponente-overrides-panel');
+  if (!panel) return;
+  const overrides = S.ponenteOverrides || {};
+  const entries = Object.entries(overrides);
+  const badge = document.getElementById('ponente-overrides-count');
+  if (badge) badge.textContent = entries.length;
+
+  if (!entries.length) {
+    panel.innerHTML = '<p style="font-size:12px;color:var(--tx3);padding:8px 2px">No hay ponentes aprendidos aún. Aparecen al usar "🧠 Guardar y aprender" en la tarjeta de ponentes.</p>';
+    return;
+  }
+
+  // Buscar nombre de asignatura desde excelData
+  function nombreAsig(cod) {
+    for (const plan of (S.excelData || [])) {
+      if (!plan) continue;
+      const row = plan.find(r => String(r['CÓDIGO']||r['CODIGO']||'').trim() === cod);
+      if (row) return row['ASIGNATURA'] || row['NOMBRE'] || cod;
+    }
+    return cod;
+  }
+
+  const rows = entries.map(([cod, ov], idx) => `<tr>
+    <td style="font-size:11px"><span class="code" style="font-size:10px">${cod}</span> ${nombreAsig(cod)}</td>
+    <td style="font-size:11px">${ov.ponente_pie||'—'}</td>
+    <td style="font-size:11px;color:var(--tx3)">${ov.nombre_pila||'—'}</td>
+    <td style="font-size:11px;color:var(--tx3)">${ov.nombre_depto||'—'}</td>
+    <td style="font-size:11px"><span class="code" style="font-size:10px">${ov.email_ponente||'—'}</span></td>
+    <td style="text-align:center"><button class="btn btn-danger btn-sm" style="font-size:10px;padding:2px 7px" onclick="olvidarPonenteOverride('${cod.replace(/'/g,"\\'")}')">Olvidar</button></td>
+  </tr>`).join('');
+
+  panel.innerHTML = `<div class="table-wrap"><table style="font-size:12px">
+    <thead><tr><th>Asignatura UPM</th><th>Ponente</th><th>Nombre pila</th><th>Departamento</th><th>Email</th><th></th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`;
 }
 
 function toggleApplyPrecPanel(solId) {
@@ -11108,9 +11265,26 @@ function renderConfig() {
         </p>
         <div id="overrides-panel"></div>
       </div>
+      <div class="card" style="margin-top:20px">
+        <div class="card-header">
+          <svg viewBox="0 0 24 24" stroke="var(--green)" fill="none" stroke-width="2">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+            <circle cx="12" cy="7" r="4"/>
+          </svg>
+          <h2>Ponentes aprendidos por asignatura</h2>
+          <span class="badge b-green" id="ponente-overrides-count" style="margin-left:4px">${Object.keys(S.ponenteOverrides||{}).length}</span>
+          <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="renderPonenteOverridesPanel()">↺ Refrescar</button>
+        </div>
+        <p style="font-size:11px;color:var(--tx3);margin-bottom:10px">
+          Cuando usas "🧠 Guardar y aprender" en la tarjeta de ponentes, el sistema guarda el ponente
+          correcto por código de asignatura UPM y lo aplica automáticamente en futuras solicitudes.
+        </p>
+        <div id="ponente-overrides-panel"></div>
+      </div>
     </div>
   `;
   renderOverridesPanel();
+  renderPonenteOverridesPanel();
 
   if (!window._cfgFiles) window._cfgFiles = {};
 
@@ -11609,9 +11783,10 @@ async function initApp() {
     }
   });
 
-  S.apiKey       = (await getConfig('apikey'))        || '';
-  S.geminiApiKey = (await getConfig('gemini_apikey')) || '';
-  S.aiProvider   = (await getConfig('ai_provider'))   || 'auto';
+  S.apiKey          = (await getConfig('apikey'))              || '';
+  S.geminiApiKey    = (await getConfig('gemini_apikey'))      || '';
+  S.aiProvider      = (await getConfig('ai_provider'))        || 'auto';
+  S.ponenteOverrides = (await getConfig('ponente_overrides_v1')) || {};
   await loadSeedIfNeeded();
 
   const convs = await getAllConvocatorias();
