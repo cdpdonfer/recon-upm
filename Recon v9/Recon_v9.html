@@ -1850,8 +1850,7 @@ async function callGemini(content, {model='gemini-3.5-flash'} = {}) {
 async function callProvider(content) {
   const scanned = !isTextLegible(S.pdfText);
   if (S.aiProvider === 'claude') {
-    // maxTokens alto: solicitudes con 25+ asignaturas generan JSON grande
-    return callClaude(content, { model: scanned ? 'claude-sonnet-4-5' : 'claude-haiku-4-5-20251001', maxTokens: 16000 });
+    return callClaude(content, { model: scanned ? 'claude-sonnet-4-5' : 'claude-haiku-4-5-20251001' });
   }
   // 'gemini' o 'auto'
   return callGemini(content, { model: scanned ? 'gemini-3.5-flash' : 'gemini-3.1-flash-lite' });
@@ -4524,12 +4523,17 @@ function sortAsigTable(id, key) {
       <td style="min-width:180px">${isDR
         ?`${a.nombre_upm?`<span style="font-size:11px;font-weight:500">${a.nombre_upm}</span>`:`<span style="color:var(--amber);font-size:10px;font-style:italic">Sin asig. destino</span>`}<span class="badge b-blue" style="font-size:9px;vertical-align:middle;margin-left:3px">⚠ Dec. Resp.</span>${notaBadge}${buildDRDestinoSelect(id,i,a.codigo_upm||'')}${a.ponente_pie?`<div style="font-size:10px;color:var(--tx3);margin-top:2px">${a.ponente_pie}${a.nombre_depto?' · '+a.nombre_depto:''}</div>`:''}`
         :`<span style="font-size:12px">${a.nombre_upm||'—'}</span>${notaBadge}${a.ponente_pie?`<div style="font-size:10px;color:var(--tx3)">${a.ponente_pie}${a.nombre_depto?' · '+a.nombre_depto:''}</div>`:''}${a.motivacion?`<div style="font-size:10px;color:var(--blue);font-style:italic;cursor:default" title="${String(a.motivacion).replace(/"/g,'&quot;')}">💬 ${String(a.motivacion).substring(0,70)}${a.motivacion.length>70?'…':''}</div>`:''}`}</td>
-      <td><select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px;background:${bg||'var(--surface)'}" onchange="const _dr=this.closest('tr').dataset.isDr==='true';const _c=_dr?'rgba(56,189,248,.10)':({'automatico':'rgba(74,222,128,.07)','favorable':'rgba(74,222,128,.07)','normativa':'rgba(74,222,128,.07)','transferida':'rgba(167,139,250,.08)','desfavorable':'rgba(248,113,113,.08)','no_equivalente':'rgba(248,113,113,.08)','en_duda':'rgba(251,191,36,.08)','manual':'rgba(56,189,248,.07)'}[this.value]||'');this.closest('tr').style.background=_c;this.style.background=(_dr?'rgba(56,189,248,.10)':_c)||'var(--surface)'">${estadoOpts.replace(`value="${est}"`,`value="${est}" selected`)}</select></td>
-      <td><input class="form-input" data-asig="${i}" data-field="resolucion" value="${String(a.resolucion||'').replace(/"/g,'&quot;')}" style="font-size:11px;padding:3px 6px;min-width:90px"></td>
+      <td><select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px;background:${bg||'var(--surface)'}" ${a._bloqueada?'disabled':''} onchange="const _dr=this.closest('tr').dataset.isDr==='true';const _c=_dr?'rgba(56,189,248,.10)':({'automatico':'rgba(74,222,128,.07)','favorable':'rgba(74,222,128,.07)','normativa':'rgba(74,222,128,.07)','transferida':'rgba(167,139,250,.08)','desfavorable':'rgba(248,113,113,.08)','no_equivalente':'rgba(248,113,113,.08)','en_duda':'rgba(251,191,36,.08)','manual':'rgba(56,189,248,.07)'}[this.value]||'');this.closest('tr').style.background=_c;this.style.background=(_dr?'rgba(56,189,248,.10)':_c)||'var(--surface)'">${estadoOpts.replace(`value="${est}"`,`value="${est}" selected`)}</select></td>
+      <td><input class="form-input" data-asig="${i}" data-field="resolucion" value="${String(a.resolucion||'').replace(/"/g,'&quot;')}" style="font-size:11px;padding:3px 6px;min-width:90px" ${a._bloqueada?'disabled':''}></td>
       <td style="font-size:11px;color:var(--tx2)">${a.creditos_upm||'—'}</td>
       <td style="font-size:11px;color:var(--tx3)">${a.tipo||'—'}</td>
       <td style="font-size:11px">${buildPrecCell(a,id,i)}</td>
-      <td style="text-align:center;white-space:nowrap"><button onclick="editAsignaturaInline(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px" title="Editar esta asignatura">✏️</button><button onclick="deleteAsignaturaFromSolicitud(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px" title="Borrar esta asignatura">❌</button><button onclick="toggleDeclResp(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${isDR?'color:#38bdf8;font-weight:700':'opacity:0.4'}" title="${isDR?'Quitar declaración responsable':'Marcar como declaración responsable'}">🔵</button></td>
+      <td style="text-align:center;white-space:nowrap">
+        <button onclick="toggleBloqueada(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${a._bloqueada?'color:var(--amber)':'opacity:0.35'}" title="${a._bloqueada?'Desbloquear':'Bloquear'}">${a._bloqueada?'🔒':'🔓'}</button>
+        <button onclick="editAsignaturaInline(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${a._bloqueada?'opacity:0.3;cursor:not-allowed':''}" title="Editar" ${a._bloqueada?'disabled':''}>✏️</button>
+        <button onclick="deleteAsignaturaFromSolicitud(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px" title="Borrar">❌</button>
+        <button onclick="toggleDeclResp(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${isDR?'color:#38bdf8;font-weight:700':'opacity:0.4'}" title="${isDR?'Quitar Dec. Resp.':'Marcar Dec. Resp.'}">🔵</button>
+      </td>
     </tr>${origDetalles}${origAddRowS}`;
   }).join('');
 }
