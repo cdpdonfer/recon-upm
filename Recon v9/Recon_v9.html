@@ -5067,7 +5067,34 @@ async function guardarPonente(solId, pi, ponKeyEnc, aprender) {
     });
     S.ponenteOverrides = overrides;
     await setConfig('ponente_overrides_v1', overrides);
-    console.log(`[ponente] aprendido para ${todosCods.length} asig(s):`, todosCods);
+
+    // Aplicar a TODAS las solicitudes existentes que tengan esas asignaturas
+    const todasSols = await dbGetAll('solicitudes');
+    let actualizadas = 0;
+    for (const sol of todasSols) {
+      const asigs = sol.asignaturas || [];
+      let changed = false;
+      const newAsigs = asigs.map(a => {
+        const cod = String(a.codigo_upm || '').trim();
+        if (!cod || !todosCods.includes(cod)) return a;
+        changed = true;
+        const ov = overrides[cod];
+        return {
+          ...a,
+          ponente_pie:   ov.ponente_pie   ?? a.ponente_pie,
+          nombre_pila:   ov.nombre_pila   ?? a.nombre_pila,
+          tratamiento:   ov.tratamiento   ?? a.tratamiento,
+          nombre_depto:  ov.nombre_depto  ?? a.nombre_depto,
+          email_ponente: ov.email_ponente ?? a.email_ponente,
+          _ponenteAprendido: true,
+        };
+      });
+      if (changed) {
+        await updateSolicitud(sol.id, { asignaturas: newAsigs });
+        actualizadas++;
+      }
+    }
+    console.log(`[ponente] aprendido y aplicado a ${actualizadas} solicitud(es) existentes`);
   }
 
   openSolicitudDetail(solId);
