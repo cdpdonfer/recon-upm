@@ -3306,7 +3306,13 @@ async function reanalyzeSolicitud(id) {
     });
 
     S.personalData = parsed.datos_personales || s.personalData || {};
-    let enriched = enrichExcel(parsed.asignaturas || []);
+    // Las bloqueadas se preservan tal cual — solo se re-enriquecen las libres
+    const existingBloq = (s.asignaturas||[]).filter(a => a._bloqueada);
+    const parsedLibres = (parsed.asignaturas || []).filter(a => {
+      // Excluir del resultado del re-análisis los que el gestor tiene bloqueados
+      return !existingBloq.some(b => b.codigo_upm && b.codigo_upm === a.codigo_upm);
+    });
+    let enriched = enrichExcel(parsedLibres);
     enriched     = enrichPrec(enriched);
 
     const merged = enriched.map(a => {
@@ -3347,7 +3353,8 @@ async function reanalyzeSolicitud(id) {
         drAsigs.push({ ...drFila, declaracion_responsable: true });
       }
     }
-    const finalAsigs = [...merged, ...drAsigs];
+    // Las bloqueadas se reinsertan en su posición original (no se tocan)
+    const finalAsigs = [...merged, ...drAsigs, ...existingBloq];
 
     const _newClasif = autoClassify(finalAsigs);
     await updateSolicitud(id, {
@@ -3738,25 +3745,57 @@ async function renderSolicitudes() {
   const enDuda      = solicitudes.filter(s => s.estado === 'en_duda' || s.clasificacion === 'en_duda');
   const convMap     = Object.fromEntries(convocatorias.map(c => [c.id, c]));
 
-  // Read current filter values if filter bar already exists
+  // Read current filter + sort values if bar already exists
   const fEstado  = document.getElementById('sol-f-estado')?.value  || '';
   const fSearch  = document.getElementById('sol-f-search')?.value  || '';
   const fConvoc  = document.getElementById('sol-f-convoc')?.value  || '';
+  const fPlan    = document.getElementById('sol-f-plan')?.value    || '';
+  const fGestion = document.getElementById('sol-f-gestion')?.value || '';
+  if (!window._solSort) window._solSort = { key: 'fecha', dir: 'desc' };
+  const { key: sortKey, dir: sortDir } = window._solSort;
 
   const badge = document.getElementById('badge-duda');
   if (badge) { badge.style.display = enDuda.length ? 'inline' : 'none'; badge.textContent = enDuda.length; }
 
-  let filtered = solicitudes.slice().sort((a,b) => new Date(b.fecha_procesado) - new Date(a.fecha_procesado));
-  if (fEstado) filtered = filtered.filter(s => (s.clasificacion||s.estado||'nuevo') === fEstado);
-  if (fConvoc) filtered = filtered.filter(s => String(s.convocatoria_id||'') === fConvoc);
+  // Helper: detectar plan de una solicitud desde la titulacion_destino
+  const planDeSol = s => {
+    const td = norm(s.personalData?.titulacion_destino || '');
+    if (td.includes('QUIMICA') || td.includes('QUIM')) return '05IQ';
+    if (td.includes('ORGANIZACION') || (td.includes('INDUSTRIAL') && !td.includes('TECNOLOG'))) return '05IR';
+    if (td.includes('TECNOLOG')) return '05TI';
+    return '—';
+  };
+
+  let filtered = solicitudes.slice();
+  if (fEstado)  filtered = filtered.filter(s => (s.clasificacion||s.estado||'nuevo') === fEstado);
+  if (fConvoc)  filtered = filtered.filter(s => String(s.convocatoria_id||'') === fConvoc);
+  if (fPlan)    filtered = filtered.filter(s => planDeSol(s) === fPlan);
+  if (fGestion) filtered = filtered.filter(s => (s.estado_gestion||'en_proceso') === fGestion);
   if (fSearch) {
     const q = fSearch.toLowerCase();
     filtered = filtered.filter(s => {
       const name = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.toLowerCase();
       const dni  = (s.personalData?.pasaporte_nie_dni||'').toLowerCase();
-      return name.includes(q) || dni.includes(q);
+      const univ = (s.personalData?.universidad_origen||'').toLowerCase();
+      return name.includes(q) || dni.includes(q) || univ.includes(q);
     });
   }
+
+  // Ordenar según columna activa
+  filtered.sort((a, b) => {
+    let va, vb;
+    switch (sortKey) {
+      case 'nombre':  va = `${a.personalData?.apellidos||''} ${a.personalData?.nombre||''}`; vb = `${b.personalData?.apellidos||''} ${b.personalData?.nombre||''}`; break;
+      case 'plan':    va = planDeSol(a); vb = planDeSol(b); break;
+      case 'univ':    va = a.personalData?.universidad_origen||''; vb = b.personalData?.universidad_origen||''; break;
+      case 'estado':  va = a.clasificacion||a.estado||''; vb = b.clasificacion||b.estado||''; break;
+      case 'gestion': va = a.estado_gestion||'en_proceso'; vb = b.estado_gestion||'en_proceso'; break;
+      case 'modif':   va = a.fecha_modificado||a.fecha_procesado||''; vb = b.fecha_modificado||b.fecha_procesado||''; break;
+      default:        va = a.fecha_procesado||''; vb = b.fecha_procesado||'';
+    }
+    const cmp = String(va).localeCompare(String(vb), 'es', {numeric:true});
+    return sortDir === 'asc' ? cmp : -cmp;
+  });
 
   let html = `
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap">
@@ -3772,9 +3811,11 @@ async function renderSolicitudes() {
     </div>`;
   }
 
-  // Filter bar
-  html += `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center">
-    <select class="form-input" id="sol-f-estado" style="width:160px" onchange="renderSolicitudes()">
+  // Filter + sort bar
+  const si = (k) => sortKey===k ? (sortDir==='asc'?' ↑':' ↓') : ' ↕';
+  const sh = (k,lbl) => `<span style="cursor:pointer;user-select:none" onclick="window._solSort={key:'${k}',dir:(window._solSort?.key==='${k}'&&window._solSort?.dir==='asc')?'desc':'asc'};renderSolicitudes()">${lbl}${si(k)}</span>`;
+  html += `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center">
+    <select class="form-input" id="sol-f-estado" style="width:145px" onchange="renderSolicitudes()">
       <option value="">Todos los estados</option>
       <option value="automatico"${fEstado==='automatico'?' selected':''}>Automático</option>
       <option value="comision"${fEstado==='comision'?' selected':''}>Comisión</option>
@@ -3782,12 +3823,23 @@ async function renderSolicitudes() {
       <option value="nuevo"${fEstado==='nuevo'?' selected':''}>Nuevo</option>
       <option value="resuelto"${fEstado==='resuelto'?' selected':''}>Resuelto</option>
     </select>
-    <select class="form-input" id="sol-f-convoc" style="width:200px" onchange="renderSolicitudes()">
+    <select class="form-input" id="sol-f-plan" style="width:110px" onchange="renderSolicitudes()">
+      <option value="">Todos los planes</option>
+      <option value="05IQ"${fPlan==='05IQ'?' selected':''}>05IQ — Química</option>
+      <option value="05IR"${fPlan==='05IR'?' selected':''}>05IR — Organización</option>
+      <option value="05TI"${fPlan==='05TI'?' selected':''}>05TI — Tecnologías</option>
+    </select>
+    <select class="form-input" id="sol-f-gestion" style="width:130px" onchange="renderSolicitudes()">
+      <option value="">Gestión: todas</option>
+      <option value="en_proceso"${fGestion==='en_proceso'?' selected':''}>🔄 En proceso</option>
+      <option value="procesada"${fGestion==='procesada'?' selected':''}>✅ Procesada</option>
+    </select>
+    <select class="form-input" id="sol-f-convoc" style="width:175px" onchange="renderSolicitudes()">
       <option value="">Todas las convocatorias</option>
       <option value="none"${fConvoc==='none'?' selected':''}>Sin convocatoria</option>
       ${convocatorias.map(c=>`<option value="${c.id}"${fConvoc===String(c.id)?' selected':''}>${c.nombre}</option>`).join('')}
     </select>
-    <input type="text" class="form-input" id="sol-f-search" style="flex:1;min-width:160px" placeholder="Buscar por nombre o DNI…"
+    <input type="text" class="form-input" id="sol-f-search" style="flex:1;min-width:140px" placeholder="Buscar nombre, DNI, universidad…"
            value="${fSearch.replace(/"/g,'&quot;')}" oninput="renderSolicitudes()">
     <span style="color:var(--tx3);font-size:12px">${filtered.length} resultado${filtered.length!==1?'s':''}</span>
   </div>`;
@@ -3802,8 +3854,11 @@ async function renderSolicitudes() {
   } else {
     html += `<div class="table-wrap"><table>
       <thead><tr>
-        <th>Alumno</th><th>DNI/NIE</th><th>Universidad origen</th>
-        <th>Asig.</th><th>Clasificación</th><th>Convocatoria</th><th>Fecha</th><th></th>
+        <th>${sh('nombre','Alumno')}</th><th>DNI/NIE</th><th>${sh('plan','Plan')}</th>
+        <th>${sh('univ','Universidad origen')}</th>
+        <th style="text-align:center">Asig.</th><th>${sh('estado','Clasificación')}</th>
+        <th>Convocatoria</th><th>${sh('fecha','Fecha')}</th><th>${sh('modif','Modificado')}</th>
+        <th>${sh('gestion','Gestión')}</th><th></th>
       </tr></thead><tbody>`;
     filtered.forEach(s => {
       const name    = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim() || '—';
@@ -3812,23 +3867,28 @@ async function renderSolicitudes() {
       const clasif  = s.clasificacion || s.estado || 'nuevo';
       const isAlert = clasif === 'en_duda';
       const conv    = s.convocatoria_id ? (convMap[s.convocatoria_id]?.nombre || '—') : '—';
+      const plan    = planDeSol(s);
+      const gestBadge = s.estado_gestion === 'procesada'
+        ? '<span class="badge b-green" style="font-size:9px">✅ Procesada</span>'
+        : '<span style="font-size:10px;color:var(--tx3)">🔄</span>';
       html += `<tr style="${isAlert?'background:var(--redBg)':''}">
         <td>
           <strong>${name}</strong>
-          ${s.tiene_decl_resp ? ' <span class="badge b-blue" style="font-size:9px">Dec. Resp.</span>' : ''}
-          ${s.estado_gestion === 'procesada' ? ' <span class="badge b-green" style="font-size:9px">✅ Procesada</span>' : ''}
+          ${s.tiene_decl_resp ? ' <span class="badge b-blue" style="font-size:9px">DR</span>' : ''}
         </td>
-        <td><span class="code">${s.personalData?.pasaporte_nie_dni||'—'}</span></td>
-        <td style="font-size:11px;color:var(--tx2)">${univ}</td>
+        <td><span class="code" style="font-size:10px">${s.personalData?.pasaporte_nie_dni||'—'}</span></td>
+        <td style="font-size:11px"><span class="badge b-blue" style="font-size:9px">${plan}</span></td>
+        <td style="font-size:11px;color:var(--tx2);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${univ}">${univ}</td>
         <td style="text-align:center">${nAsig}</td>
         <td>${statePill(clasif)}</td>
         <td style="font-size:11px;color:var(--tx2)">${conv}</td>
-        <td style="font-size:11px;color:var(--tx3)">${formatDate(s.fecha_procesado)}</td>
+        <td style="font-size:11px;color:var(--tx3);white-space:nowrap">${formatDate(s.fecha_procesado)}</td>
+        <td style="font-size:11px;color:var(--tx3);white-space:nowrap">${formatDate(s.fecha_modificado||s.fecha_procesado)}</td>
+        <td style="text-align:center">${gestBadge}</td>
         <td style="display:flex;gap:4px;flex-wrap:wrap">
           <button class="btn btn-secondary btn-sm" onclick="openSolicitudDetail(${s.id})">Ver</button>
-          <button class="btn btn-secondary btn-sm" onclick="openAsignarConvocatoria(${s.id})"
-                  title="Asignar a convocatoria">📅</button>
-          <button class="btn btn-danger btn-sm" onclick="confirmarBorrarSolicitud(${s.id})" title="Eliminar solicitud">✕</button>
+          <button class="btn btn-secondary btn-sm" onclick="openAsignarConvocatoria(${s.id})" title="Asignar a convocatoria">📅</button>
+          <button class="btn btn-danger btn-sm" onclick="confirmarBorrarSolicitud(${s.id})" title="Eliminar">✕</button>
         </td>
       </tr>`;
     });
@@ -4057,16 +4117,25 @@ async function openSolicitudDetail(id) {
         </td>
         <td>
           <select class="form-input" data-asig="${i}" data-field="estado_asig" style="font-size:11px;padding:3px 6px;background:${bg||'var(--surface)'}"
+                  ${a._bloqueada ? 'disabled title="Asignatura bloqueada — desbloquea con 🔒"' : ''}
                   onchange="const _dr=this.closest('tr').dataset.isDr==='true';const _c=_dr?'rgba(56,189,248,.10)':({'automatico':'rgba(74,222,128,.07)','favorable':'rgba(74,222,128,.07)','normativa':'rgba(74,222,128,.07)','transferida':'rgba(167,139,250,.08)','desfavorable':'rgba(248,113,113,.08)','no_equivalente':'rgba(248,113,113,.08)','en_duda':'rgba(251,191,36,.08)','manual':'rgba(56,189,248,.07)'}[this.value]||'');this.closest('tr').style.background=_c;this.style.background=(_dr?'rgba(56,189,248,.10)':_c)||'var(--surface)'">
             ${estadoOpts.replace(`value="${est}"`,`value="${est}" selected`)}
           </select>
         </td>
         <td><input class="form-input" data-asig="${i}" data-field="resolucion"
-                   value="${String(a.resolucion||'').replace(/"/g,'&quot;')}" style="font-size:11px;padding:3px 6px;min-width:90px"></td>
+                   value="${String(a.resolucion||'').replace(/"/g,'&quot;')}"
+                   style="font-size:11px;padding:3px 6px;min-width:90px"
+                   ${a._bloqueada ? 'disabled' : ''}></td>
         <td style="font-size:11px;color:var(--tx2)">${a.creditos_upm||'—'}</td>
         <td style="font-size:11px;color:var(--tx3)">${normalizeTipo(a.tipo)||'—'}</td>
         <td style="font-size:11px">${buildPrecCell(a,id,i)}</td>
-        <td style="text-align:center;white-space:nowrap"><button onclick="editAsignaturaInline(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px" title="Editar esta asignatura">✏️</button><button onclick="deleteAsignaturaFromSolicitud(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px" title="Borrar esta asignatura">❌</button><button onclick="toggleDeclResp(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${isDR ? 'color:#38bdf8;font-weight:700' : 'opacity:0.4'}" title="${isDR ? 'Quitar declaración responsable' : 'Marcar como declaración responsable'}">🔵</button><button onclick="reanalyzeSingleAsig(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${s.pdfPages?.length ? '' : 'opacity:0.3;cursor:not-allowed'}" title="${s.pdfPages?.length ? 'Re-analizar esta asignatura con IA' : 'PDF no disponible'}" ${s.pdfPages?.length ? '' : 'disabled'}>↺</button></td>
+        <td style="text-align:center;white-space:nowrap">
+          <button onclick="toggleBloqueada(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${a._bloqueada?'color:var(--amber)':'opacity:0.35'}" title="${a._bloqueada?'Desbloquear esta asignatura':'Bloquear — protege contra recalculo y re-análisis'}">${a._bloqueada?'🔒':'🔓'}</button>
+          <button onclick="editAsignaturaInline(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${a._bloqueada?'opacity:0.3;cursor:not-allowed':''}" title="Editar" ${a._bloqueada?'disabled':''}>✏️</button>
+          <button onclick="deleteAsignaturaFromSolicitud(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px" title="Borrar">❌</button>
+          <button onclick="toggleDeclResp(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${isDR?'color:#38bdf8;font-weight:700':'opacity:0.4'}" title="${isDR?'Quitar Dec. Resp.':'Marcar Dec. Resp.'}">🔵</button>
+          <button onclick="reanalyzeSingleAsig(${id},${i})" style="background:none;border:none;cursor:pointer;font-size:14px;padding:4px;${(!s.pdfPages?.length||a._bloqueada)?'opacity:0.3;cursor:not-allowed':''}" title="${a._bloqueada?'Bloqueada':s.pdfPages?.length?'Re-analizar con IA':'PDF no disponible'}" ${(!s.pdfPages?.length||a._bloqueada)?'disabled':''}>↺</button>
+        </td>
       </tr>
       ${origDetalles}${origAddRow}`;
     }).join('');
@@ -4937,12 +5006,28 @@ async function reEnrichSolicitudAsigs(sol, rows) {
   return out;
 }
 
+async function toggleBloqueada(solId, asigIdx) {
+  const s = await dbGet('solicitudes', solId);
+  if (!s) return;
+  const asigs = [...(s.asignaturas || [])];
+  if (!asigs[asigIdx]) return;
+  asigs[asigIdx] = { ...asigs[asigIdx], _bloqueada: !asigs[asigIdx]._bloqueada };
+  await updateSolicitud(solId, { asignaturas: asigs });
+  // Re-render solo la fila para no perder cambios pendientes en otras filas
+  openSolicitudDetail(solId);
+}
+
 async function recalcularSolicitud(id) {
   const s = await dbGet('solicitudes', id);
   if (!s) return;
-  const enriched  = await reEnrichSolicitudAsigs(s, s.asignaturas || []);
-  const newClasif = autoClassify(enriched);
-  await updateSolicitud(id, { asignaturas: enriched, clasificacion: newClasif, estado: newClasif });
+  const asigs = s.asignaturas || [];
+  const bloqueadas = asigs.filter(a => a._bloqueada);
+  const libres     = asigs.filter(a => !a._bloqueada);
+  const enriched   = await reEnrichSolicitudAsigs(s, libres);
+  // Reconstituir: bloqueadas vuelven en su posición original
+  const final = asigs.map(a => a._bloqueada ? a : enriched.shift() ?? a);
+  const newClasif = autoClassify(final);
+  await updateSolicitud(id, { asignaturas: final, clasificacion: newClasif, estado: newClasif });
   openSolicitudDetail(id);
 }
 
