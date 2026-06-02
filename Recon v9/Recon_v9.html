@@ -1871,9 +1871,18 @@ function buildPrompt() {
   const textLegible = isTextLegible(S.pdfText);
 
   if (textLegible) {
-    // PDF digital: el texto es la fuente MÁS fiable. Enviar COMPLETO (sin truncar)
-    // para no perder asignaturas en solicitudes largas (25+ asignaturas, 11+ páginas).
+    // PDF digital: enviar texto completo + imágenes de las páginas como apoyo visual.
+    // Las imágenes ayudan a la IA a interpretar la estructura de tablas (código / nombre / créditos)
+    // que el texto plano puede no preservar bien.
     content.push({type:'text', text:`TEXTO COMPLETO DEL PDF DE SOLICITUD:\n${S.pdfText}`});
+    if (S.pdfPages && S.pdfPages.length) {
+      const pagesCtx = S.pdfPages.slice(0, 8);
+      content.push({type:'text', text:'\n=== IMÁGENES DE LA SOLICITUD (para interpretar tablas) ==='});
+      pagesCtx.forEach((b64, i) => {
+        content.push({type:'text', text:`Página solicitud ${i+1}:`});
+        content.push({type:'image', source:{type:'base64', media_type:'image/jpeg', data:b64}});
+      });
+    }
   } else {
     // PDF escaneado: modo visión — hasta 12 páginas
     const pagesToSend = (S.pdfPages || []).slice(0, 12);
@@ -1892,16 +1901,24 @@ function buildPrompt() {
   }
 
   content.push({type:'text', text:`
-Eres gestor académico UPM. Devuelve ÚNICAMENTE JSON válido sin markdown.
+Eres gestor académico UPM. Analiza la solicitud de reconocimiento de créditos y devuelve ÚNICAMENTE JSON válido sin markdown.
 
 {"datos_personales":{"apellidos":"","nombre":"","pasaporte_nie_dni":"","nacionalidad":"","telefono":"","email":"","titulacion_origen":"","universidad_origen":"","centro_origen":"","pais_origen":"","rama":"","titulacion_destino":"","fecha_solicitud":""},"asignaturas":[{"codigo_upm":"","nombre_upm":"","origen":[{"codigo_orig":"","nombre_orig":"","tipo_orig":"","nota":"","creditos":"","anio":""},{"codigo_orig":"","nombre_orig":"","tipo_orig":"","nota":"","creditos":"","anio":""},{"codigo_orig":"","nombre_orig":"","tipo_orig":"","nota":"","creditos":"","anio":""}]}]}
 
-NOTAS: origen siempre 3 elementos (rellenar con vacíos si faltan). Notas en letras→números. titulacion_destino es la titulación UPM destino. rama: extraer si aparece en certificado (ej: "INGENIERÍA Y ARQUITECTURA").
-universidad_origen: nombre completo oficial de la UNIVERSIDAD incluyendo ciudad (no la escuela ni abreviaturas). Ejemplos: "Universidad Politécnica de Madrid", "Universidad de Sevilla", "Universitat Politècnica de Catalunya". NO usar abreviaturas como "UPM", "US", "UPC", ni nombres de escuela/facultad.
-titulacion_origen: nombre completo del grado/titulación de origen. Ejemplo: "Grado en Ingeniería Agroambiental".
-centro_origen: nombre de la Facultad, Escuela o Centro donde se imparte la titulación de origen (distinto de la universidad). Ejemplo: "Escuela Técnica Superior de Ingeniería Industrial", "Facultad de Ciencias Químicas". Si no aparece explícitamente, déjalo vacío.
-tipo_orig (en cada asignatura de origen): tipo/carácter de la asignatura según el certificado: "Formación Básica", "Obligatoria", "Optativa", "Troncal", etc. MÁS: si el certificado indica "RECONOCIMIENTO DE CRÉDITOS" o similar, añade "Reconocimiento" al final. Si dice "TRANSFERENCIA" o similar, añade "Transferencia". Ej: "Obligatoria - Reconocimiento" o "Optativa - Transferencia". Si no consta, dejar vacío.
-anio (en cada asignatura de origen): año académico en que se cursó esa asignatura, en formato "AAAA-AA" (ej: "2023-24"). Si el documento no indica el año por asignatura, usa el año académico global del expediente. NUNCA pongas el número de curso (1, 2, 3…); si no consta ningún año académico, deja vacío.`});
+REGLAS CRÍTICAS — LEER ANTES DE EXTRAER:
+
+1. codigo_upm y nombre_upm SIEMPRE vienen de la tabla "Asignatura de destino" de LA SOLICITUD (columnas Código / Nombre / ECTS). NUNCA del certificado académico ni del expediente. Si no hay código en la solicitud para una fila, dejar vacío.
+2. El CERTIFICADO ACADÉMICO (sección === CERTIFICADO ACADÉMICO ===) sirve ÚNICAMENTE para obtener notas/calificaciones de las asignaturas de origen. No se extraen codigo_upm del certificado.
+3. Extraer TODAS las asignaturas de destino con código que aparezcan en la solicitud, incluso las que tienen origen sin nota (no omitir por falta de calificación).
+4. Las asignaturas de origen van en el array "origen" de cada destino. origen siempre 3 elementos (vacíos si faltan).
+5. Notas: letras→números (APROBADO=entre 5 y 6.9, NOTABLE=entre 7 y 8.9, SOBRESALIENTE=entre 9 y 10). Si no hay nota, dejar vacío.
+6. titulacion_destino: la titulación UPM a la que se solicita el reconocimiento.
+7. universidad_origen: nombre completo incluyendo ciudad. Nunca abreviaturas (UPM→"Universidad Politécnica de Madrid", UCM→"Universidad Complutense de Madrid", etc.).
+8. titulacion_origen: nombre completo del grado/titulación de origen del alumno.
+9. centro_origen: Facultad o Escuela de origen. Vacío si no aparece.
+10. rama: si aparece (ej: "INGENIERÍA Y ARQUITECTURA"). Vacío si no consta.
+11. anio: formato "AAAA-AA" (ej: "2023-24"). Nunca número de curso. Vacío si no consta.
+12. tipo_orig: tipo de asignatura ("Formación Básica", "Obligatoria", etc.). Añadir "- Reconocimiento" o "- Transferencia" si el certificado lo indica.`});
 
   return content;
 }
