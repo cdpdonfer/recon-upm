@@ -2696,17 +2696,15 @@ function normalizeTipo(valor) {
   return v; // Devolver original si no coincide
 }
 
-// Clasifica la solicitud completa según sus asignaturas
-// Regla: si todo está RESUELTO (sin pendientes ni dudas) → automático.
-// Solo va a comisión si hay asignaturas genuinamente sin resolver (pendiente, en_duda, correo_enviado).
+// Clasifica la solicitud completa según sus asignaturas.
+// Criterio: si NO hay que pedir informes a ponentes → automático.
+//           si hay pendientes/en_duda/correo_enviado → comisión.
+// El gestor puede sobreescribir manualmente con el botón en el detalle.
 function autoClassify(asignaturas) {
   const estados = asignaturas.map(a => a.estado_asig || 'pendiente');
   if (estados.some(e => e === 'en_duda')) return 'en_duda';
-  // Estados que representan una decisión definitiva (no requieren comisión)
-  const RESUELTAS = new Set(['automatico','normativa','transferida','favorable','desfavorable','no_equivalente','manual']);
-  if (estados.every(e => RESUELTAS.has(e))) return 'automatico';
-  // Hay pendientes o correo_enviado (esperando informe) → comisión
-  return 'comision';
+  if (estados.some(e => ['pendiente','correo_enviado'].includes(e))) return 'comision';
+  return 'automatico'; // Todo resuelto, no hay informes que pedir
 }
 
 
@@ -4338,6 +4336,16 @@ async function openSolicitudDetail(id) {
       <button class="btn btn-secondary btn-sm" onclick="renderSolicitudes()">← Volver</button>
       <h2 style="font-size:18px;font-weight:700">${name}</h2>
       ${statePill(s.clasificacion||'nuevo')}
+      <div style="display:flex;gap:3px">
+        <button class="btn btn-sm ${(s.clasificacion||'')==='automatico'?'btn-primary':'btn-secondary'}"
+          style="font-size:11px;padding:2px 8px"
+          onclick="setClasificacionManual(${id},'automatico')"
+          title="Sin informes que pedir — todo resuelto">⚡ Auto</button>
+        <button class="btn btn-sm ${(s.clasificacion||'')==='comision'?'btn-primary':'btn-secondary'}"
+          style="font-size:11px;padding:2px 8px"
+          onclick="setClasificacionManual(${id},'comision')"
+          title="Hay que pedir informes a ponentes">👥 Comisión</button>
+      </div>
       ${conv?`<span class="badge b-blue">📅 ${conv.nombre}</span>`:''}
       <button class="btn btn-primary btn-sm" style="margin-left:auto" onclick="solicitarInformesDesdeSolicitud(${id})">
         <svg viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
@@ -4662,6 +4670,11 @@ function toggleOrigRow(id, asigIdx, nOrigs) {
   const addRow = document.getElementById(`orig-add-${id}-${asigIdx}`);
   if (addRow) addRow.style.display = visible ? 'none' : '';
   if (btn) btn.textContent = visible ? '▶' : '▼';
+}
+
+async function setClasificacionManual(id, clasificacion) {
+  await updateSolicitud(id, { clasificacion, estado: clasificacion });
+  openSolicitudDetail(id);
 }
 
 async function setEstadoGestion(id, nuevoEstado) {
