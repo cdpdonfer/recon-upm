@@ -2697,11 +2697,15 @@ function normalizeTipo(valor) {
 }
 
 // Clasifica la solicitud completa según sus asignaturas
-// TODAS automatico/normativa → 'automatico'; alguna en_duda → 'en_duda'; cualquier pendiente → 'comision'
+// Regla: si todo está RESUELTO (sin pendientes ni dudas) → automático.
+// Solo va a comisión si hay asignaturas genuinamente sin resolver (pendiente, en_duda, correo_enviado).
 function autoClassify(asignaturas) {
   const estados = asignaturas.map(a => a.estado_asig || 'pendiente');
   if (estados.some(e => e === 'en_duda')) return 'en_duda';
-  if (estados.every(e => ['automatico','normativa','transferida'].includes(e))) return 'automatico';
+  // Estados que representan una decisión definitiva (no requieren comisión)
+  const RESUELTAS = new Set(['automatico','normativa','transferida','favorable','desfavorable','no_equivalente','manual']);
+  if (estados.every(e => RESUELTAS.has(e))) return 'automatico';
+  // Hay pendientes o correo_enviado (esperando informe) → comisión
   return 'comision';
 }
 
