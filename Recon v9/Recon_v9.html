@@ -1850,7 +1850,10 @@ async function callGemini(content, {model='gemini-3.5-flash'} = {}) {
 async function callProvider(content) {
   const scanned = !isTextLegible(S.pdfText);
   if (S.aiProvider === 'claude') {
-    return callClaude(content, { model: scanned ? 'claude-sonnet-4-5' : 'claude-haiku-4-5-20251001' });
+    // Sonnet soporta hasta ~16k tokens de salida; Haiku hasta 8192
+    return scanned
+      ? callClaude(content, { model: 'claude-sonnet-4-5',          maxTokens: 16000 })
+      : callClaude(content, { model: 'claude-haiku-4-5-20251001',  maxTokens: 8000  });
   }
   // 'gemini' o 'auto'
   return callGemini(content, { model: scanned ? 'gemini-3.5-flash' : 'gemini-3.1-flash-lite' });
@@ -2344,6 +2347,24 @@ function enrichPrec(rows) {
   const hayDuda = univDuda || titDuda;
   console.log(`[enrichPrec] hayDuda: ${hayDuda} — procesando ${rows.length} asignaturas`);
 
+  // matchingTit se calcula ANTES del bloque if(hayDuda) para evitar TDZ:
+  // se usa tanto en el diagnóstico (hayDuda) como en el matching de asignaturas (paso 4).
+  const matchingTit = (() => {
+    let best = null, bestScore = -1;
+    for (const p of porTit) {
+      for (const t of (p.titulaciones || [])) {
+        const us = univSimilarity(t.universidad, univOrigen);
+        const ts = titSimilarity(t.titulacion, titOrigen);
+        if (us >= UNIV_DOUBT && ts >= TIT_DOUBT) {
+          const score = us * ts;
+          if (score > bestScore) { bestScore = score; best = t; }
+        }
+      }
+    }
+    return best;
+  })();
+  console.log(`[enrichPrec] matchingTit: ${matchingTit ? matchingTit.universidad + ' · asigs=[' + (matchingTit.asigs_reconocimiento||[]).slice(0,4).join(', ') + ']' : 'null'}`);
+
   // Diagnóstico para UI "¿Por qué en duda?" — guarda en window para que la vista lo consuma
   if (hayDuda) {
     // Calcular el mejor match de universidad y titulación encontrados
@@ -2385,29 +2406,7 @@ function enrichPrec(rows) {
     });
   }
 
-  // Localizar la titulación concreta de la universidad de origen dentro de los precedentes.
-  // Se calcula UNA VEZ fuera del map: es igual para todas las asignaturas del mismo alumno.
-  // Clave para alumnos con varios estudios (ej: UEM + UNED + Agroambiental): el precedente
-  // puede tener secciones de múltiples universidades; solo nos interesa la del alumno.
-  // IMPORTANTE: elegir la que tenga MAYOR score combinado (univ×tit), no la primera que
-  // supere el umbral — un precedente puede tener varias titulaciones de la misma universidad
-  // (ej: "Ingeniería Industrial" y "Grado en Ing. Tecnologías Industriales") y hay que coger
-  // la que mejor encaje con la titulación concreta del alumno.
-  const matchingTit = (() => {
-    let best = null, bestScore = -1;
-    for (const p of porTit) {
-      for (const t of (p.titulaciones || [])) {
-        const us = univSimilarity(t.universidad, univOrigen);
-        const ts = titSimilarity(t.titulacion, titOrigen);
-        if (us >= UNIV_DOUBT && ts >= TIT_DOUBT) {
-          const score = us * ts;
-          if (score > bestScore) { bestScore = score; best = t; }
-        }
-      }
-    }
-    return best;
-  })();
-  console.log(`[enrichPrec] matchingTit: ${matchingTit ? matchingTit.universidad + ' · asigs=[' + (matchingTit.asigs_reconocimiento||[]).slice(0,4).join(', ') + ']' : 'null'}`);
+  // matchingTit ya calculado arriba (antes del bloque if(hayDuda))
 
   // v9 MEJORA 1: Precomputar Set de números de porTit para intersección O(1)
   const porTitNums = new Set(porTit.map(p => p.numero));
@@ -3308,8 +3307,12 @@ async function reanalyzeSolicitud(id) {
     // Las bloqueadas se preservan tal cual — solo se re-enriquecen las libres
     const existingBloq = (s.asignaturas||[]).filter(a => a._bloqueada);
     const parsedLibres = (parsed.asignaturas || []).filter(a => {
-      // Excluir del resultado del re-análisis los que el gestor tiene bloqueados
-      return !existingBloq.some(b => b.codigo_upm && b.codigo_upm === a.codigo_upm);
+      // Excluir los que el gestor tiene bloqueados (por código o por nombre si no hay código)
+      return !existingBloq.some(b =>
+        (b.codigo_upm && b.codigo_upm === a.codigo_upm) ||
+        (!b.codigo_upm && b.nombre_upm && a.nombre_upm &&
+          norm(b.nombre_upm) === norm(a.nombre_upm))
+      );
     });
     let enriched = enrichExcel(parsedLibres);
     enriched     = enrichPrec(enriched);
@@ -3767,7 +3770,8 @@ async function renderSolicitudes() {
 
   let filtered = solicitudes.slice();
   if (fEstado)  filtered = filtered.filter(s => (s.clasificacion||s.estado||'nuevo') === fEstado);
-  if (fConvoc)  filtered = filtered.filter(s => String(s.convocatoria_id||'') === fConvoc);
+  if (fConvoc === 'none') filtered = filtered.filter(s => !s.convocatoria_id);
+  else if (fConvoc)      filtered = filtered.filter(s => String(s.convocatoria_id||'') === fConvoc);
   if (fPlan)    filtered = filtered.filter(s => planDeSol(s) === fPlan);
   if (fGestion) filtered = filtered.filter(s => (s.estado_gestion||'en_proceso') === fGestion);
   if (fSearch) {
@@ -3895,6 +3899,11 @@ async function renderSolicitudes() {
   }
 
   sec.innerHTML = html;
+  // Restaurar foco en el buscador si el usuario estaba escribiendo
+  if (fSearch) {
+    const sb = document.getElementById('sol-f-search');
+    if (sb) { sb.focus(); sb.setSelectionRange(sb.value.length, sb.value.length); }
+  }
 }
 
 async function openAsignarConvocatoria(solicitudId) {
