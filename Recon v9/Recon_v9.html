@@ -11905,14 +11905,15 @@ async function importFromExcel(file) {
         `;
 
         const confirmModal = document.createElement('div');
+        confirmModal.id = 'import-valid-overlay';
         confirmModal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;overflow-y:auto';
         confirmModal.innerHTML = `
           <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);padding:24px;max-width:620px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4)">
             <h3 style="font-size:16px;font-weight:700;margin-bottom:12px">Validación de asignaturas</h3>
             ${msgHtml}
             <div style="display:flex;gap:10px;justify-content:flex-end">
-              <button class="btn btn-secondary" onclick="this.closest('div').parentElement.remove();document.dispatchEvent(new CustomEvent('importConfirmed',{detail:'cancel'}))">Cancelar importación</button>
-              <button class="btn btn-primary" onclick="this.closest('div').parentElement.remove();document.dispatchEvent(new CustomEvent('importConfirmed',{detail:'ok'}))">Continuar importación</button>
+              <button class="btn btn-secondary" onclick="document.getElementById('import-valid-overlay').remove();document.dispatchEvent(new CustomEvent('importConfirmed',{detail:'cancel'}))">Cancelar importación</button>
+              <button class="btn btn-primary" onclick="document.getElementById('import-valid-overlay').remove();document.dispatchEvent(new CustomEvent('importConfirmed',{detail:'ok'}))">Continuar importación</button>
             </div>
           </div>`;
         modal.style.display = 'none';
