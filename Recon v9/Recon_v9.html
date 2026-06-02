@@ -2137,11 +2137,45 @@ async function selectUPMDestino(solId, asigIdx, codigoUPM) {
   openSolicitudDetail(solId);
 }
 
-// Compatibilidad: filas DR usan el mismo picker universal
+// Filas DR: picker con opción extra para quitar el destino UPM
 function buildDRDestinoSelect(solId, asigIdx, currentCodigo) {
-  return buildUPMPicker(solId, asigIdx, currentCodigo);
+  const grado = detectGradoFromSol(window[`_sol_${solId}`]);
+  const gradoIdx = grado === '05IQ' ? 0 : (grado === '05IR' ? 1 : 2);
+  const plan = S.excelData[gradoIdx] || [];
+  if (!plan.length) return `<span style="font-size:10px;color:var(--red)">Plan no cargado</span>`;
+  const sorted = [...plan].sort((a, b) =>
+    String(a['ASIGNATURA']||'').localeCompare(String(b['ASIGNATURA']||''), 'es')
+  );
+  const opts = sorted.map(r => {
+    const cod = String(r['CÓDIGO'] || r['CODIGO'] || '').trim();
+    const nom = String(r['ASIGNATURA'] || '').trim();
+    const sel = cod === String(currentCodigo||'').trim() ? ' selected' : '';
+    return `<option value="${cod}"${sel}>${cod} — ${nom}</option>`;
+  }).join('');
+  return `<select class="form-input" style="font-size:10px;padding:2px 4px;width:100%;max-width:200px"
+    onchange="selectDRDestino(${solId},${asigIdx},this.value)" title="Asignar o quitar asignatura de destino">
+    <option value="">▾ cambiar asignatura UPM</option>
+    <option value="__clear__"${!currentCodigo?' selected':''}>✕ Sin destino (solo Dec. Resp.)</option>
+    ${opts}</select>`;
 }
+
 async function selectDRDestino(solId, asigIdx, codigoUPM) {
+  if (codigoUPM === '__clear__' || codigoUPM === '') {
+    // Quitar destino: limpiar todos los campos UPM pero conservar origen y flag DR
+    const s = await dbGet('solicitudes', solId);
+    if (!s?.asignaturas?.[asigIdx]) return;
+    const newAsig = s.asignaturas.map((a, i) => i !== asigIdx ? a : {
+      ...a,
+      codigo_upm: '', nombre_upm: '', creditos_upm: '', tipo: '', curso: '',
+      ponente_pie: '', nombre_pila: '', tratamiento: '', nombre_depto: '', email_ponente: '',
+      _excelMatch: false, _precMatches: [], _precCount: 0,
+      estado_asig: 'pendiente', resolucion: '',
+    });
+    const newClasif = autoClassify(newAsig);
+    await updateSolicitud(solId, { asignaturas: newAsig, clasificacion: newClasif, estado: newClasif });
+    openSolicitudDetail(solId);
+    return;
+  }
   return selectUPMDestino(solId, asigIdx, codigoUPM);
 }
 
