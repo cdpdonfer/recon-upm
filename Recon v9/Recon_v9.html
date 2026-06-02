@@ -4932,7 +4932,7 @@ function aplicarDecisionesConflictos(solId) {
 
     const sel = document.querySelector(`[data-asig="${rowIdx}"][data-field="estado_asig"]`);
     const res = document.querySelector(`[data-asig="${rowIdx}"][data-field="resolucion"]`);
-    if (!sel) return;
+    if (!sel || sel.disabled) return; // respetar el candado 🔒
 
     if (todoDescartado) {
       sel.value = 'desfavorable'; sel.dispatchEvent(new Event('change'));
@@ -5022,11 +5022,19 @@ async function reEnrichSolicitudAsigs(sol, rows) {
 async function toggleBloqueada(solId, asigIdx) {
   const s = await dbGet('solicitudes', solId);
   if (!s) return;
-  const asigs = [...(s.asignaturas || [])];
+  // Capturar cambios pendientes de los selects ANTES de re-renderizar desde DB
+  const asigs = (s.asignaturas || []).map((a, i) => {
+    const estEl = document.querySelector(`[data-asig="${i}"][data-field="estado_asig"]`);
+    const resEl = document.querySelector(`[data-asig="${i}"][data-field="resolucion"]`);
+    return {
+      ...a,
+      estado_asig: (estEl && !estEl.disabled) ? estEl.value : a.estado_asig,
+      resolucion:  (resEl && !resEl.disabled) ? resEl.value : a.resolucion,
+    };
+  });
   if (!asigs[asigIdx]) return;
   asigs[asigIdx] = { ...asigs[asigIdx], _bloqueada: !asigs[asigIdx]._bloqueada };
   await updateSolicitud(solId, { asignaturas: asigs });
-  // Re-render solo la fila para no perder cambios pendientes en otras filas
   openSolicitudDetail(solId);
 }
 
@@ -12036,11 +12044,14 @@ async function showBatchImportModal(results) {
   document.body.appendChild(modal);
 
   modal.querySelector('#confirmBatchBtn').onclick = async () => {
+    // Leer selects ANTES de remover el modal (si se eliminan primero, getElementById devuelve null)
+    const gradosElegidos = results.map((r, i) =>
+      document.getElementById(`batch-grado-${i}`)?.value || r.detectedGrado);
     modal.remove();
     const ids = [];
     for (let i = 0; i < results.length; i++) {
       const r = results[i];
-      const gSel = document.getElementById(`batch-grado-${i}`)?.value || r.detectedGrado;
+      const gSel = gradosElegidos[i];
       r.personalData.titulacion_destino = GRADO_OPT[gSel] || r.personalData.titulacion_destino;
       const id = await dbAdd('solicitudes', { personalData:r.personalData, asignaturas:r.asignaturas, clasificacion:'comision', estado:'comision', fecha_procesado:new Date().toISOString(), convocatoria_id:null, importado_excel:r.fileName });
       ids.push(id);
