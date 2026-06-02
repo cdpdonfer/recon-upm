@@ -11911,16 +11911,17 @@ async function importFromExcel(file) {
             <h3 style="font-size:16px;font-weight:700;margin-bottom:12px">Validación de asignaturas</h3>
             ${msgHtml}
             <div style="display:flex;gap:10px;justify-content:flex-end">
-              <button class="btn btn-secondary" onclick="this.closest('div').parentElement.remove();document.getElementById('import-xl-modal').style.display='flex'">Volver a revisar</button>
-              <button class="btn btn-primary" onclick="this.closest('div').parentElement.remove();document.dispatchEvent(new CustomEvent('importConfirmed'))">Continuar importación</button>
+              <button class="btn btn-secondary" onclick="this.closest('div').parentElement.remove();document.dispatchEvent(new CustomEvent('importConfirmed',{detail:'cancel'}))">Cancelar importación</button>
+              <button class="btn btn-primary" onclick="this.closest('div').parentElement.remove();document.dispatchEvent(new CustomEvent('importConfirmed',{detail:'ok'}))">Continuar importación</button>
             </div>
           </div>`;
         modal.style.display = 'none';
         document.body.appendChild(confirmModal);
 
-        await new Promise(resolve => {
-          document.addEventListener('importConfirmed', resolve, { once: true });
+        const confirmed = await new Promise(resolve => {
+          document.addEventListener('importConfirmed', (e) => resolve(e.detail || 'ok'), { once: true });
         });
+        if (confirmed === 'cancel') { modal.remove(); return; }
       }
 
       modal.remove();
@@ -11946,13 +11947,13 @@ async function importFromExcel(file) {
                 <strong>${nomDup}</strong> ya tiene una solicitud registrada.
               </p>
               <div style="display:flex;gap:10px;justify-content:flex-end">
-                <button class="btn btn-secondary" onclick="this.parentElement.parentElement.parentElement.remove()">Cancelar</button>
+                <button class="btn btn-secondary" onclick="this.parentElement.parentElement.parentElement.remove();document.dispatchEvent(new CustomEvent('importChoice',{detail:'cancel'}))">Cancelar</button>
                 <button class="btn" onclick="this.parentElement.parentElement.parentElement.remove();document.dispatchEvent(new CustomEvent('importChoice',{detail:'update'}))" style="background:var(--blue);color:white;border:none">Actualizar</button>
                 <button class="btn btn-primary" onclick="this.parentElement.parentElement.parentElement.remove();document.dispatchEvent(new CustomEvent('importChoice',{detail:'new'}))">Crear nueva</button>
               </div>
             </div>`;
           document.body.appendChild(choiceModal);
-          document.addEventListener('importChoice', (e) => { resolve(e.detail); }, { once: true });
+          document.addEventListener('importChoice', (e) => resolve(e.detail || 'cancel'), { once: true });
         });
 
         if (action === 'update') {
