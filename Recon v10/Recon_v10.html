@@ -4491,6 +4491,7 @@ async function openSolicitudDetail(id) {
         <button class="btn btn-secondary btn-sm" onclick="addAsignaturaToSolicitud(${id})">＋ Añadir asignatura</button>
         <button class="btn btn-secondary btn-sm" onclick="recalcularSolicitud(${id})" title="Vuelve a cruzar todas las asignaturas con el plan y los precedentes">↺ Recalcular</button>
         <button class="btn btn-secondary btn-sm" id="ap-toggle-${id}" onclick="toggleApplyPrecPanel(${id})" title="Buscar y aplicar un precedente concreto a las asignaturas">🔍 Prec.</button>
+        <button class="btn btn-secondary btn-sm" onclick="buscarResolucionesSimilares(${id})" title="Buscar en otros expedientes resoluciones bloqueadas que coincidan con las asignaturas pendientes de este">📋 Importar resoluciones</button>
         <button class="btn btn-primary btn-sm" onclick="saveSolicitudDetail(${id})" style="margin-left:auto">Guardar cambios</button>
       </div>
       <div id="apply-prec-panel-${id}" style="display:none;background:var(--surface2);border-radius:6px;padding:8px 10px;margin-bottom:8px;border:1px solid var(--border)">
@@ -5343,6 +5344,158 @@ async function reEnrichSolicitudAsigs(sol, rows) {
   // Capturar diagnóstico de duda asociado a esta solicitud
   if (sol.id) window[`_enrichDiag_${sol.id}`] = window._lastEnrichDiag || null;
   return out;
+}
+
+// ── v10: Búsqueda inversa — desde un expediente pendiente, busca resoluciones ─
+// bloqueadas en otros expedientes que coincidan (mismo grado, univ≥0.6, tit≥0.6,
+// mismo codigo_upm, origen en común) para importarlas.
+async function buscarResolucionesSimilares(solId) {
+  const sol = await dbGet('solicitudes', solId);
+  if (!sol) return;
+
+  const gradoSol = detectGradoFromSol(sol);
+  const univSol  = sol.personalData?.universidad_origen || '';
+  const titSol   = norm(sol.personalData?.titulacion_origen || '');
+
+  const pendientes = (sol.asignaturas || []).filter(a =>
+    ['pendiente','en_duda','correo_enviado'].includes(a.estado_asig) && a.codigo_upm
+  );
+
+  if (!pendientes.length) {
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:9999;display:flex;align-items:center;justify-content:center';
+    ov.innerHTML = `<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);padding:24px;max-width:420px;width:100%">
+      <p style="font-size:13px;margin-bottom:16px">✓ Este expediente no tiene asignaturas pendientes de resolver.</p>
+      <div style="text-align:right"><button class="btn btn-secondary" onclick="this.closest('[style*=fixed]').remove()">Cerrar</button></div>
+    </div>`;
+    document.body.appendChild(ov);
+    return;
+  }
+
+  const todasSols = await getAllSolicitudes();
+  const matches = [];
+
+  for (const a of pendientes) {
+    const codigoUPM = String(a.codigo_upm).trim();
+    const origenesDst = (a.origen || []).filter(o => o.nombre_orig).map(o => norm(o.nombre_orig));
+
+    for (const src of todasSols) {
+      if (src.id === solId) continue;
+      if (detectGradoFromSol(src) !== gradoSol) continue;
+      if (univSimilarity(src.personalData?.universidad_origen || '', univSol) < 0.6) continue;
+      if (titSimilarity(norm(src.personalData?.titulacion_origen || ''), titSol) < 0.6) continue;
+
+      for (let si = 0; si < (src.asignaturas || []).length; si++) {
+        const sa = src.asignaturas[si];
+        if (!sa._bloqueada) continue;
+        if (String(sa.codigo_upm || '').trim() !== codigoUPM) continue;
+        if (!['favorable','desfavorable','normativa','transferida','no_equivalente','en_duda'].includes(sa.estado_asig)) continue;
+
+        const origenesSrc = (sa.origen || []).filter(o => o.nombre_orig).map(o => norm(o.nombre_orig));
+        const hayComun = origenesDst.length === 0 || origenesSrc.length === 0
+          ? true  // sin orígenes → coincide por código UPM
+          : origenesDst.some(od => origenesSrc.some(os => asigSimilarityStrict(od, os) >= ASIG_STRICT));
+        if (!hayComun) continue;
+
+        const dstIdx = sol.asignaturas.indexOf(a);
+        if (!matches.find(m => m.dstIdx === dstIdx)) {
+          const alumnoSrc = `${src.personalData?.apellidos||''} ${src.personalData?.nombre||''}`.trim();
+          matches.push({ dstIdx, dstAsig: a, srcSol: src, srcIdx: si, srcAsig: sa, alumnoSrc });
+        }
+        break;
+      }
+    }
+  }
+
+  if (!matches.length) {
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:9999;display:flex;align-items:center;justify-content:center';
+    ov.innerHTML = `<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);padding:24px;max-width:420px;width:100%">
+      <p style="font-size:13px;margin-bottom:4px;font-weight:600">Sin coincidencias</p>
+      <p style="font-size:12px;color:var(--tx2);margin-bottom:16px">No se encontraron resoluciones bloqueadas en otros expedientes que coincidan con las asignaturas pendientes de este.</p>
+      <div style="text-align:right"><button class="btn btn-secondary" onclick="this.closest('[style*=fixed]').remove()">Cerrar</button></div>
+    </div>`;
+    document.body.appendChild(ov);
+    return;
+  }
+
+  // Modal de selección
+  const nombreEstado = { automatico:'Automático', favorable:'Favorable', desfavorable:'Desfavorable',
+    en_duda:'En duda', normativa:'Normativa', transferida:'Transferida', no_equivalente:'No equivalente' };
+
+  const filas = matches.map((m, mi) => {
+    const pill = statePill(m.srcAsig.estado_asig);
+    const res  = m.srcAsig.resolucion ? ` — <em style="font-size:10px">${m.srcAsig.resolucion}</em>` : '';
+    return `<tr>
+      <td style="padding:6px 8px"><input type="checkbox" id="imp-chk-${mi}" checked></td>
+      <td style="padding:6px 8px;font-size:12px">${m.dstAsig.nombre_upm||'—'}</td>
+      <td style="padding:6px 8px;font-size:11px;color:var(--tx2)">${m.alumnoSrc||'—'}
+        <span style="font-size:10px;color:var(--tx3);display:block">${m.srcAsig.nombre_upm||''}</span></td>
+      <td style="padding:6px 8px">${pill}${res}</td>
+    </tr>`;
+  }).join('');
+
+  const overlay = document.createElement('div');
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;overflow-y:auto';
+  overlay.innerHTML = `
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);padding:24px;max-width:700px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4)">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+        <span style="font-size:20px">📋</span>
+        <h3 style="font-size:15px;font-weight:700;margin:0">Resoluciones similares encontradas</h3>
+      </div>
+      <p style="font-size:12px;color:var(--tx2);margin-bottom:14px">
+        Se encontraron <strong>${matches.length}</strong> resolución(es) bloqueadas en otros expedientes que coinciden con asignaturas pendientes de este. Marca las que quieres importar:
+      </p>
+      <div style="overflow-x:auto;margin-bottom:16px">
+        <table style="width:100%;border-collapse:collapse">
+          <thead><tr style="background:var(--surface2)">
+            <th style="padding:6px 8px;text-align:left;font-size:11px">
+              <input type="checkbox" id="imp-chk-all" checked
+                onchange="document.querySelectorAll('[id^=imp-chk-]:not(#imp-chk-all)').forEach(c=>c.checked=this.checked)">
+            </th>
+            <th style="padding:6px 8px;text-align:left;font-size:11px">Asignatura (este exp.)</th>
+            <th style="padding:6px 8px;text-align:left;font-size:11px">Fuente (expediente)</th>
+            <th style="padding:6px 8px;text-align:left;font-size:11px">Resolución</th>
+          </tr></thead>
+          <tbody>${filas}</tbody>
+        </table>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn btn-secondary" id="_imp-cancel">Cancelar</button>
+        <button class="btn btn-primary" id="_imp-apply">✓ Importar seleccionadas</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  overlay.querySelector('#_imp-cancel').onclick = () => overlay.remove();
+  overlay.querySelector('#_imp-apply').onclick = async () => {
+    const sel = matches.filter((m, mi) => document.getElementById(`imp-chk-${mi}`)?.checked);
+    overlay.remove();
+    if (!sel.length) return;
+
+    const s = await dbGet('solicitudes', solId);
+    if (!s) return;
+    const newAsig = (s.asignaturas || []).map((a, i) => {
+      const m = sel.find(x => x.dstIdx === i);
+      if (!m) return a;
+      return {
+        ...a,
+        estado_asig:    m.srcAsig.estado_asig,
+        resolucion:     m.srcAsig.resolucion || '',
+        motivacion:     m.srcAsig.motivacion || a.motivacion || '',
+        _resolucionRef: { solId: m.srcSol.id, asigIdx: m.srcIdx },
+      };
+    });
+    const newClasif = autoClassify(newAsig);
+    await updateSolicitud(solId, { asignaturas: newAsig, clasificacion: newClasif, estado: newClasif });
+    openSolicitudDetail(solId);
+
+    const toast = document.createElement('div');
+    toast.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:9999;background:var(--green);color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,.3)';
+    toast.textContent = `✓ ${sel.length} resolución(es) importadas de otros expedientes`;
+    document.body.appendChild(toast);
+    setTimeout(() => toast.remove(), 3200);
+  };
 }
 
 // ── v10: Búsqueda de casos similares para propagación de resoluciones ──────
