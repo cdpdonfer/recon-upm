@@ -11057,6 +11057,26 @@ async function _confirmarInformeAsign(filenameEnc) {
   toast.textContent = `✓ Informe guardado · ${cambios.length} asignatura(s) actualizadas`;
   document.body.appendChild(toast);
   setTimeout(() => toast.remove(), 3000);
+
+  // v10: ofrecer propagación para cada asig a la que se aplicó el informe
+  for (const c of cambios) {
+    const asigIdx = (s.asignaturas||[]).findIndex(a => a.codigo_upm === c.codigo_upm);
+    if (asigIdx < 0) continue;
+    const asigAplicada = newAsig[asigIdx];
+    if (!asigAplicada) continue;
+    const candidatos = await buscarCasosSimilares(solId, asigIdx, {
+      soloEstados: ['pendiente','en_duda','correo_enviado'],
+    });
+    if (candidatos.length) {
+      mostrarModalPropagacion(
+        candidatos,
+        asigAplicada.estado_asig,
+        asigAplicada.resolucion,
+        (seleccionados) => aplicarPropagacion(seleccionados, solId, asigIdx, asigAplicada.estado_asig, asigAplicada.resolucion)
+      );
+      break; // un modal a la vez — el gestor decide uno por uno
+    }
+  }
 }
 
 // Compatibilidad con nombre antiguo (usado en corregirInforme)
