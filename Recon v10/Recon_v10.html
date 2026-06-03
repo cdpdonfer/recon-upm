@@ -2696,11 +2696,11 @@ function enrichPrec(rows) {
   });
 
   // ── Marcar visualmente orígenes repetidos (NO cambiar estado automáticamente) ──
-  // El gestor resuelve los conflictos desde la pestaña "⚠ Conflictos de origen".
-  // Solo marcamos _yaUsada para el badge rojo visual en la vista de origen.
-  const _origenVisto = {}; // norm(nombre_orig) -> primer índice automático que lo usa
+  // v10: rastreamos tanto favorables (automatico) como desfavorables (Transfer)
+  // para tacharlos en verde o rojo cuando el mismo origen aparece en otra fila.
+  const _origenVisto = {}; // norm(nombre_orig) -> primer índice que lo usa
   result.forEach((r, idx) => {
-    if (r.estado_asig !== 'automatico') return;
+    if (!['automatico', 'desfavorable'].includes(r.estado_asig)) return;
     (r.origen || []).forEach(o => {
       const k = norm(o.nombre_orig || '');
       if (k && !(k in _origenVisto)) _origenVisto[k] = idx;
