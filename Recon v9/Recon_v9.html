@@ -5341,6 +5341,111 @@ async function buscarCasosSimilares(solId, asigIdx, { soloEstados = null } = {})
   return candidatos;
 }
 
+// ── v10: Modal de confirmación de propagación ────────────────────────────────
+// candidatos: resultado de buscarCasosSimilares
+// estadoFuente / resolucionFuente: valores a propagar
+// onConfirmar(seleccionados): callback con el array de {sol,asigIdx} seleccionados
+function mostrarModalPropagacion(candidatos, estadoFuente, resolucionFuente, onConfirmar) {
+  if (!candidatos.length) return;
+
+  const nombreEstado = {
+    automatico: 'Automático', favorable: 'Favorable', desfavorable: 'Desfavorable',
+    en_duda: 'En duda', pendiente: 'Pendiente', normativa: 'Normativa',
+    transferida: 'Transferida', no_equivalente: 'No equivalente', correo_enviado: 'Correo enviado',
+  };
+
+  const filas = candidatos.map((c, ci) => {
+    const alumno = `${c.sol.personalData?.apellidos||''} ${c.sol.personalData?.nombre||''}`.trim() || '—';
+    const asigNom = c.asig.nombre_upm || '—';
+    const estadoLabel = nombreEstado[c.asig.estado_asig] || c.asig.estado_asig || '—';
+    if (c.tieneResolucion) {
+      return `<tr style="background:rgba(251,191,36,.07)">
+        <td style="padding:6px 8px"><input type="checkbox" id="prop-chk-${ci}" disabled></td>
+        <td style="padding:6px 8px;font-size:12px">${alumno}</td>
+        <td style="padding:6px 8px;font-size:12px">${asigNom}</td>
+        <td style="padding:6px 8px;font-size:11px">
+          <span style="color:var(--amber)">⚠ Ya tiene resolución: ${estadoLabel} — revisar manualmente</span>
+        </td>
+      </tr>`;
+    }
+    return `<tr>
+      <td style="padding:6px 8px"><input type="checkbox" id="prop-chk-${ci}" checked></td>
+      <td style="padding:6px 8px;font-size:12px">${alumno}</td>
+      <td style="padding:6px 8px;font-size:12px">${asigNom}</td>
+      <td style="padding:6px 8px">${statePill(c.asig.estado_asig||'pendiente')}</td>
+    </tr>`;
+  }).join('');
+
+  const resDesc = resolucionFuente ? ` — "${resolucionFuente}"` : '';
+  const overlay = document.createElement('div');
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;overflow-y:auto';
+  overlay.innerHTML = `
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);padding:24px;max-width:680px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4)">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+        <span style="font-size:20px">📋</span>
+        <h3 style="font-size:15px;font-weight:700;margin:0">Casos similares encontrados</h3>
+      </div>
+      <p style="font-size:13px;color:var(--tx2);margin-bottom:14px">
+        La resolución <strong>${nombreEstado[estadoFuente] || estadoFuente}${resDesc}</strong>
+        se puede aplicar a ${candidatos.filter(c=>!c.tieneResolucion).length} expediente(s) similares.
+        Marca los que quieres actualizar:
+      </p>
+      <div style="overflow-x:auto;margin-bottom:16px">
+        <table style="width:100%;border-collapse:collapse">
+          <thead><tr style="background:var(--surface2)">
+            <th style="padding:6px 8px;text-align:left;font-size:11px;font-weight:600">
+              <input type="checkbox" id="prop-chk-all" checked
+                onchange="document.querySelectorAll('[id^=prop-chk-]:not(#prop-chk-all):not(:disabled)').forEach(c=>c.checked=this.checked)">
+            </th>
+            <th style="padding:6px 8px;text-align:left;font-size:11px;font-weight:600">Alumno/a</th>
+            <th style="padding:6px 8px;text-align:left;font-size:11px;font-weight:600">Asignatura</th>
+            <th style="padding:6px 8px;text-align:left;font-size:11px;font-weight:600">Estado actual</th>
+          </tr></thead>
+          <tbody>${filas}</tbody>
+        </table>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn btn-secondary" id="_prop-cancel">Cancelar</button>
+        <button class="btn btn-primary" id="_prop-apply">✓ Aplicar seleccionados</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  overlay.querySelector('#_prop-cancel').onclick = () => overlay.remove();
+  overlay.querySelector('#_prop-apply').onclick = () => {
+    const seleccionados = candidatos.filter((c, ci) => {
+      const chk = document.getElementById(`prop-chk-${ci}`);
+      return chk && chk.checked && !chk.disabled;
+    });
+    overlay.remove();
+    if (seleccionados.length) onConfirmar(seleccionados);
+  };
+}
+
+// ── v10: Aplica una resolución propagada a una lista de candidatos ───────────
+async function aplicarPropagacion(seleccionados, solFuenteId, asigFuenteIdx, estadoFuente, resolucionFuente) {
+  for (const c of seleccionados) {
+    const s = await dbGet('solicitudes', c.sol.id);
+    if (!s) continue;
+    const newAsigs = (s.asignaturas || []).map((a, i) => {
+      if (i !== c.asigIdx) return a;
+      return {
+        ...a,
+        estado_asig:    estadoFuente,
+        resolucion:     resolucionFuente || '',
+        _resolucionRef: { solId: solFuenteId, asigIdx: asigFuenteIdx },
+      };
+    });
+    const newClasif = autoClassify(newAsigs);
+    await updateSolicitud(c.sol.id, { asignaturas: newAsigs, clasificacion: newClasif, estado: newClasif });
+  }
+  const toast = document.createElement('div');
+  toast.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:9999;background:var(--green);color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,.3)';
+  toast.textContent = `✓ Resolución propagada a ${seleccionados.length} expediente(s)`;
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), 3200);
+}
+
 async function toggleBloqueada(solId, asigIdx) {
   const s = await dbGet('solicitudes', solId);
   if (!s) return;
