@@ -5460,9 +5460,29 @@ async function toggleBloqueada(solId, asigIdx) {
     };
   });
   if (!asigs[asigIdx]) return;
-  asigs[asigIdx] = { ...asigs[asigIdx], _bloqueada: !asigs[asigIdx]._bloqueada };
+  const nuevoBloqueado = !asigs[asigIdx]._bloqueada;
+  asigs[asigIdx] = { ...asigs[asigIdx], _bloqueada: nuevoBloqueado };
   await updateSolicitud(solId, { asignaturas: asigs });
   openSolicitudDetail(solId);
+
+  // v10: al bloquear con estado manual → buscar y ofrecer propagación
+  if (nuevoBloqueado) {
+    const asigBloqueada = asigs[asigIdx];
+    const estadosManual = ['favorable','desfavorable','normativa','transferida','no_equivalente','en_duda'];
+    if (estadosManual.includes(asigBloqueada.estado_asig)) {
+      const candidatos = await buscarCasosSimilares(solId, asigIdx, {
+        soloEstados: ['pendiente','en_duda','correo_enviado'],
+      });
+      if (candidatos.length) {
+        mostrarModalPropagacion(
+          candidatos,
+          asigBloqueada.estado_asig,
+          asigBloqueada.resolucion,
+          (seleccionados) => aplicarPropagacion(seleccionados, solId, asigIdx, asigBloqueada.estado_asig, asigBloqueada.resolucion)
+        );
+      }
+    }
+  }
 }
 
 async function recalcularSolicitud(id) {
