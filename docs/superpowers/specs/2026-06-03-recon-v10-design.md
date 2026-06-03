@@ -83,7 +83,8 @@ Cuando el gestor pone 🔒 en una asignatura con `estado_asig` manual (favorable
    - Mismo `codigo_upm` destino
    - Al menos un origen en común (match por nombre con `asigSimilarity` ≥ umbral `ASIG_CONFIRM`)
    - `_bloqueada !== true` (no tocar asignaturas ya bloqueadas)
-   - `estado_asig` en `['pendiente', 'en_duda']` (solo las no resueltas)
+   - `estado_asig` en `['pendiente', 'en_duda', 'correo_enviado']` (no resueltas o en espera)
+   - Si `estado_asig` ya es `favorable` o `desfavorable` (pero no bloqueada): incluir en la tabla del modal con aviso visual "⚠ Ya tiene resolución — revisar" en lugar de marcar para aplicación automática
 3. Si hay coincidencias: abrir **modal de confirmación** con:
    - Tabla de coincidencias: alumno, asignatura, estado actual
    - Botón "Aplicar a todos" / "Cancelar"
@@ -146,7 +147,7 @@ Las funciones `buscarCasosSimilares` (Pilar 2) y `buscarCasosSimilaresInforme` (
 async function buscarCasosSimilares(solId, asigIdx, { soloEstados = null } = {})
 ```
 
-donde `soloEstados` filtra por estado (`null` = sin filtro, `['pendiente','en_duda']` para candado, `['correo_enviado','pendiente']` para informe).
+donde `soloEstados` filtra por estado de aplicación automática (`['pendiente','en_duda','correo_enviado']`). Los estados `favorable`/`desfavorable` sin candado se incluyen en el modal como "⚠ Ya tiene resolución" (aviso, no aplicación automática).
 
 ---
 
@@ -160,12 +161,13 @@ donde `soloEstados` filtra por estado (`null` = sin filtro, `['pendiente','en_du
 │  para [asig UPM] en [N] solicitud(es) con el mismo   │
 │  caso. ¿Aplicar a todas?                            │
 │                                                      │
-│  ┌──────────────────┬────────────────┬────────────┐  │
-│  │ Alumno/a         │ Asignatura     │ Estado     │  │
-│  ├──────────────────┼────────────────┼────────────┤  │
-│  │ García López     │ Cálculo I      │ pendiente  │  │
-│  │ Martínez Pérez   │ Cálculo I      │ en_duda    │  │
-│  └──────────────────┴────────────────┴────────────┘  │
+│  ┌──────────────────┬────────────────┬──────────────────────────┐  │
+│  │ Alumno/a         │ Asignatura     │ Estado                   │  │
+│  ├──────────────────┼────────────────┼──────────────────────────┤  │
+│  │ García López     │ Cálculo I      │ pendiente          ☑    │  │
+│  │ Martínez Pérez   │ Cálculo I      │ en_duda            ☑    │  │
+│  │ Sánchez Ruiz     │ Cálculo I      │ ⚠ Ya tiene resolución   │  │
+│  └──────────────────┴────────────────┴──────────────────────────┘  │
 │                                                      │
 │            [Cancelar]    [Aplicar a todos]           │
 └─────────────────────────────────────────────────────┘
