@@ -2607,19 +2607,15 @@ function enrichPrec(rows) {
           ? blo.asigs_origen
           : (blo.asigs_reconocimiento || []).map(n => ({ nombre: n, tipo: 'Reconocimiento' }));
         for (const o of allOrigins) {
-          // v10: Reconocimiento usa umbral normal (0.45, fuzzy).
-          // Transferencia usa umbral estricto (0.80) + incluye palabras cortas (I/II)
-          // para evitar falsos desfavorables por similitud parcial de nombre.
-          const hitRec = precOrigs.find(pa =>
-            (pa.tipo || 'Reconocimiento') !== 'Transferencia' &&
-            asigSimilarity(pa.nombre, o.nombre_orig || '') >= ASIG_CONFIRM
-          );
-          if (hitRec) { origenReconoc = true; continue; }
-          const hitTrans = precOrigs.find(pa =>
-            (pa.tipo || '') === 'Transferencia' &&
+          // v10: AMBOS tipos usan asigSimilarityStrict (incluye I/II como palabras)
+          // para evitar que "Química I" matchee "Química II", "Física General" matchee
+          // "Física Mecánica", etc. Umbral 0.80 para ambos.
+          const hit = precOrigs.find(pa =>
             asigSimilarityStrict(pa.nombre, o.nombre_orig || '') >= ASIG_STRICT
           );
-          if (hitTrans) origenTransfer = true;
+          if (!hit) continue;
+          if ((hit.tipo || 'Reconocimiento') === 'Transferencia') origenTransfer = true;
+          else origenReconoc = true;
         }
       }
 
