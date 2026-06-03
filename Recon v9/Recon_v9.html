@@ -4835,13 +4835,19 @@ function buildPrecCell(a, id, i) {
       ? `<span style="color:var(--red)" title="${err}">🔒 Nº${a._forcedPrec} ⚠</span>`
       : `<span style="color:var(--amber)" title="Precedente forzado manualmente">🔒 Nº${a._forcedPrec}</span>`;
     return `${label}<button onclick="clearForcedPrec(${id},${i})" title="Quitar precedente forzado"
-      style="background:none;border:none;cursor:pointer;font-size:11px;color:var(--tx3);padding:0 2px;margin-left:4px;vertical-align:middle">✕</button>`;
+      style="background:none;border:none;cursor:pointer;font-size:11px;color:var(--tx3);padding:0 2px;margin-left:4px;vertical-align:middle">✕</button>
+${a._resolucionRef ? `<div style="font-size:10px;color:var(--blue);margin-top:3px;cursor:pointer"
+  onclick="event.stopPropagation();goToSolicitudDetail(${a._resolucionRef.solId})"
+  title="Ver expediente fuente">📎 Propagada desde otro expediente</div>` : ''}`;
   }
   const autoText = (a._precMatches||[]).map(p=>`Nº${p.numero}`).slice(0,3).join(', ') || '—';
   const scoreB = matchScoreBadge(a._matchScore, a._learnedPrec);
   return `<span style="color:var(--tx3)">${autoText}</span>${scoreB}<button onclick="openForcedPrecEditor(${id},${i})"
     title="Fijar precedente manualmente" style="background:none;border:none;cursor:pointer;font-size:12px;
-    color:var(--tx3);opacity:0.45;padding:0 2px;margin-left:4px;vertical-align:middle">✎</button>`;
+    color:var(--tx3);opacity:0.45;padding:0 2px;margin-left:4px;vertical-align:middle">✎</button>
+${a._resolucionRef ? `<div style="font-size:10px;color:var(--blue);margin-top:3px;cursor:pointer"
+  onclick="event.stopPropagation();goToSolicitudDetail(${a._resolucionRef.solId})"
+  title="Ver expediente fuente">📎 Propagada desde otro expediente</div>` : ''}`;
 }
 
 function openForcedPrecEditor(solId, asigIdx) {
