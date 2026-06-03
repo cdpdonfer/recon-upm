@@ -5382,8 +5382,9 @@ async function buscarResolucionesSimilares(solId) {
     for (const src of todasSols) {
       if (src.id === solId) continue;
       if (detectGradoFromSol(src) !== gradoSol) continue;
-      if (univSimilarity(src.personalData?.universidad_origen || '', univSol) < 0.6) continue;
-      if (titSimilarity(norm(src.personalData?.titulacion_origen || ''), titSol) < 0.6) continue;
+      // v10: misma universidad (≥0.85) y misma titulación (≥0.75)
+      if (univSimilarity(src.personalData?.universidad_origen || '', univSol) < 0.85) continue;
+      if (titSimilarity(norm(src.personalData?.titulacion_origen || ''), titSol) < 0.75) continue;
 
       for (let si = 0; si < (src.asignaturas || []).length; si++) {
         const sa = src.asignaturas[si];
@@ -5523,8 +5524,9 @@ async function buscarCasosSimilares(solId, asigIdx, { soloEstados = null } = {})
 
     const univSol = sol.personalData?.universidad_origen || '';
     const titSol  = norm(sol.personalData?.titulacion_origen || '');
-    if (univSimilarity(univSol, univFuente) < 0.6) continue;
-    if (titSimilarity(titSol, titFuente)   < 0.6) continue;
+    // v10: misma universidad (≥0.85) y misma titulación (≥0.75) — no mezclar instituciones distintas
+    if (univSimilarity(univSol, univFuente) < 0.85) continue;
+    if (titSimilarity(titSol, titFuente)   < 0.75) continue;
 
     for (let i = 0; i < (sol.asignaturas || []).length; i++) {
       const a = sol.asignaturas[i];
