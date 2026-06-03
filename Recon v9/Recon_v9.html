@@ -5283,6 +5283,64 @@ async function reEnrichSolicitudAsigs(sol, rows) {
   return out;
 }
 
+// ── v10: Búsqueda de casos similares para propagación de resoluciones ──────
+// Devuelve array de { sol, asigIdx, asig, aplicar, tieneResolucion }
+// soloEstados: si null, incluye todos; si array, filtra por estado_asig
+async function buscarCasosSimilares(solId, asigIdx, { soloEstados = null } = {}) {
+  const fuente = await dbGet('solicitudes', solId);
+  if (!fuente) return [];
+  const asigFuente = (fuente.asignaturas || [])[asigIdx];
+  if (!asigFuente || !asigFuente.codigo_upm) return [];
+
+  const gradoFuente = detectGradoFromSol(fuente);
+  const univFuente  = fuente.personalData?.universidad_origen || '';
+  const titFuente   = norm(fuente.personalData?.titulacion_origen || '');
+  const codigoUPM   = String(asigFuente.codigo_upm).trim();
+  const origenesFuente = (asigFuente.origen || []).filter(o => o.nombre_orig).map(o => norm(o.nombre_orig));
+
+  const todasSols = await getAllSolicitudes();
+  const candidatos = [];
+
+  for (const sol of todasSols) {
+    if (sol.id === solId) continue; // no comparar consigo misma
+    const gradoSol = detectGradoFromSol(sol);
+    if (gradoSol !== gradoFuente) continue;
+
+    const univSol = sol.personalData?.universidad_origen || '';
+    const titSol  = norm(sol.personalData?.titulacion_origen || '');
+    if (univSimilarity(univSol, univFuente) < 0.6) continue;
+    if (titSimilarity(titSol, titFuente)   < 0.6) continue;
+
+    for (let i = 0; i < (sol.asignaturas || []).length; i++) {
+      const a = sol.asignaturas[i];
+      if (!a || a._bloqueada) continue;
+      if (String(a.codigo_upm || '').trim() !== codigoUPM) continue;
+
+      // Al menos un origen en común
+      const origenesA = (a.origen || []).filter(o => o.nombre_orig).map(o => norm(o.nombre_orig));
+      const hayOrigenComun = origenesFuente.some(of =>
+        origenesA.some(oa => asigSimilarity(of, oa) >= ASIG_CONFIRM)
+      );
+      if (!hayOrigenComun) continue;
+
+      const estadoActual = a.estado_asig || 'pendiente';
+      const estadosLibres = ['pendiente', 'en_duda', 'correo_enviado'];
+      const estadosYaResueltos = ['favorable', 'desfavorable', 'normativa', 'transferida', 'no_equivalente'];
+
+      if (soloEstados && !soloEstados.includes(estadoActual) && !estadosYaResueltos.includes(estadoActual)) continue;
+
+      candidatos.push({
+        sol,
+        asigIdx: i,
+        asig: a,
+        aplicar: estadosLibres.includes(estadoActual),       // true → marcar para aplicar
+        tieneResolucion: estadosYaResueltos.includes(estadoActual), // true → mostrar aviso
+      });
+    }
+  }
+  return candidatos;
+}
+
 async function toggleBloqueada(solId, asigIdx) {
   const s = await dbGet('solicitudes', solId);
   if (!s) return;
