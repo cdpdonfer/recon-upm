@@ -2659,8 +2659,30 @@ function enrichPrec(rows) {
       _matchScore = parseFloat((_univScore * 0.6).toFixed(2));
     }
 
+    // v10: anotar cada origen con _precTipo (Reconocimiento/Transferencia/null)
+    // según lo que dice el precedente, para colorear correctamente en el render.
+    const origenAnotado = (row.origen || []).map(o => {
+      if (!o.nombre_orig) return o;
+      let precTipo = null;
+      outer: for (const p of porTit) {
+        const bloqs = (p.titulaciones || []).filter(t =>
+          univSimilarity(t.universidad, univOrigen) >= UNIV_DOUBT &&
+          titSimilarity(t.titulacion, titOrigen)    >= TIT_DOUBT
+        );
+        for (const blo of bloqs) {
+          const pOrigs = (blo.asigs_origen && blo.asigs_origen.length)
+            ? blo.asigs_origen
+            : (blo.asigs_reconocimiento || []).map(n => ({ nombre: n, tipo: 'Reconocimiento' }));
+          const hit = pOrigs.find(pa => asigSimilarityStrict(pa.nombre, o.nombre_orig) >= ASIG_STRICT);
+          if (hit) { precTipo = hit.tipo || 'Reconocimiento'; break outer; }
+        }
+      }
+      return precTipo ? { ...o, _precTipo: precTipo } : o;
+    });
+
     return {
       ...row,
+      origen:       origenAnotado,
       _precMatches: precsFinal,
       _precCount:   precsFinal.length,
       estado_asig:  estadoAsig,
@@ -4153,13 +4175,21 @@ async function openSolicitudDetail(id) {
           : o.nota
             ? `<span style="font-weight:600;color:${notaNum>=5?'var(--green)':'var(--red)'}">${o.nota}</span>`
             : (isDR ? `<span style="color:var(--tx3);font-style:italic;font-size:10px">Sin nota</span>` : '—');
-        // v10: rojo=transferida, verde=reconocida, tachado=ya usada en otro destino
+        // v10: color según lo que dice el PRECEDENTE (_precTipo), no el alumno
+        // Reconocimiento→verde, Transferencia→rojo, sin dato→gris neutro
+        const precTipo      = o._precTipo || null;
+        const isTransferPrec = precTipo === 'Transferencia';
+        const isReconPrec    = precTipo === 'Reconocimiento';
         const rowBgOrig = esSusp
           ? 'rgba(248,113,113,.15)'
-          : isTransfer ? 'rgba(248,113,113,.08)' : 'rgba(74,222,128,.06)';
+          : isTransferPrec ? 'rgba(248,113,113,.08)'
+          : isReconPrec   ? 'rgba(74,222,128,.06)'
+          : 'var(--bg)';
         const txOrig = esSusp
           ? 'color:var(--red);font-weight:500'
-          : isTransfer ? 'color:var(--red)' : 'color:var(--green)';
+          : isTransferPrec ? 'color:var(--red)'
+          : isReconPrec    ? 'color:var(--green)'
+          : 'color:var(--tx3)';
         const transferBadge = '';
         const usadaBadge = '';
         const usadaStyle = o._yaUsada
