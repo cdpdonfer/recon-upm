@@ -5762,15 +5762,46 @@ function goToSolicitudDetail(id) {
   openSolicitudDetail(id);
 }
 
-// v10: Recarga un informe ya guardado (permite subir nuevo fichero para la misma asig)
-function recargarInforme(solId, asigIdx) {
-  window._informePreselectedSolId  = solId;
-  window._informePreselectedAsigIdx = asigIdx;
-  // Hacer scroll al área de subida y abrir selector de archivo
-  const dz = document.getElementById('informe-dz');
-  const fi = document.getElementById('informe-file-in');
-  if (dz) dz.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  if (fi) setTimeout(() => fi.click(), 400);
+// v10: Reaplicar la decisión ya guardada de un informe al expediente del alumno
+async function recargarInforme(solId, asigIdx) {
+  const s = await dbGet('solicitudes', solId);
+  if (!s) return;
+  const a = (s.asignaturas||[])[asigIdx];
+  if (!a?._informe) return;
+
+  const dec = a._informe.decision;
+  const newEstado = dec === 'favorable' ? 'favorable'
+                  : dec === 'desfavorable' ? 'desfavorable'
+                  : 'en_duda';
+
+  const newAsig = (s.asignaturas||[]).map((x, i) =>
+    i !== asigIdx ? x : { ...x, estado_asig: newEstado, resolucion: dec, motivacion: a._informe.motivo || x.motivacion || '' }
+  );
+  const newClasif = autoClassify(newAsig);
+  await updateSolicitud(solId, { asignaturas: newAsig, clasificacion: newClasif, estado: newClasif });
+  renderInformes();
+
+  const toast = document.createElement('div');
+  toast.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:9999;background:var(--green);color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,.3)';
+  const alumno = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+  toast.textContent = `↺ Decisión reaplicada a ${alumno} — ${a.nombre_upm||'asignatura'}`;
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), 3000);
+}
+
+// v10: funciones de ordenación para la tabla de informes
+function sortInformes(key) {
+  if (window._informesSortKey === key) {
+    window._informesSortDir = (window._informesSortDir || 1) * -1;
+  } else {
+    window._informesSortKey = key;
+    window._informesSortDir = 1;
+  }
+  renderInformes();
+}
+function _infSortIcon(key) {
+  if (window._informesSortKey !== key) return '<span style="opacity:0.3">↕</span>';
+  return window._informesSortDir === 1 ? '↑' : '↓';
 }
 
 function cargarInformeDesdeSolicitud(solId) {
@@ -10477,8 +10508,18 @@ async function renderInformes() {
     (s.asignaturas||[]).forEach((a, ai) => {
       if (a._informe) allInformes.push({ ...a._informe, solId: s.id, asigIdx: ai,
         nombre_upm: a.nombre_upm, codigo_upm: a.codigo_upm,
+        ponente: a.ponente_pie || a.email_ponente || '—',
         alumno: `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim() });
     });
+  });
+
+  // Ordenar según columna activa
+  const sk = window._informesSortKey || 'alumno';
+  const sd = window._informesSortDir || 1;
+  allInformes.sort((a,b) => {
+    const va = String(a[sk]||'').toLowerCase();
+    const vb = String(b[sk]||'').toLowerCase();
+    return va < vb ? -sd : va > vb ? sd : 0;
   });
 
   const nFav   = allInformes.filter(i=>i.decision==='favorable').length;
@@ -10539,18 +10580,22 @@ async function renderInformes() {
       <div class="card-header"><h2>Todos los informes recibidos</h2><span class="badge b-blue">${allInformes.length}</span></div>
       <div class="table-wrap"><table>
         <thead><tr>
-          <th>Archivo</th><th>Alumno</th><th>Asignatura</th><th>Decisión</th><th>Fecha</th><th></th>
+          <th style="font-size:11px;white-space:nowrap;cursor:pointer" onclick="sortInformes('alumno')">Alumno/a ${_infSortIcon('alumno')}</th>
+          <th style="font-size:11px;white-space:nowrap;cursor:pointer" onclick="sortInformes('ponente')">Profesor ${_infSortIcon('ponente')}</th>
+          <th style="font-size:11px;white-space:nowrap;cursor:pointer" onclick="sortInformes('nombre_upm')">Asignatura ${_infSortIcon('nombre_upm')}</th>
+          <th style="font-size:11px;white-space:nowrap;cursor:pointer" onclick="sortInformes('decision')">Decisión ${_infSortIcon('decision')}</th>
+          <th style="font-size:11px">Fecha</th><th></th>
         </tr></thead><tbody>
           ${allInformes.map(inf=>`<tr>
-            <td style="font-size:11px;color:var(--tx2)">${inf.filename||'—'}</td>
-            <td>${inf.alumno||'—'}</td>
+            <td><a href="#" onclick="event.preventDefault();goToSolicitudDetail(${inf.solId})" style="color:var(--blue);font-size:12px">${inf.alumno||'—'}</a></td>
+            <td style="font-size:11px;color:var(--tx2)">${inf.ponente||'—'}</td>
             <td style="font-size:12px">${inf.nombre_upm||'—'}</td>
             <td>${statePill(inf.decision==='favorable'?'favorable':inf.decision==='desfavorable'?'desfavorable':'pendiente')}</td>
             <td style="font-size:11px;color:var(--tx3)">${formatDate(inf.fecha)||'—'}</td>
-            <td style="display:flex;gap:4px">
+            <td style="display:flex;gap:4px;flex-wrap:wrap">
               <button class="btn btn-secondary btn-sm" onclick="toggleInformeMotivo(this,'${encodeURIComponent(inf.motivo||'')}')">Ver motivo</button>
               <button class="btn btn-secondary btn-sm" onclick="corregirInforme(${inf.solId},${inf.asigIdx})">Corregir</button>
-              <button class="btn btn-secondary btn-sm" onclick="recargarInforme(${inf.solId},${inf.asigIdx})" title="Subir nuevo informe para esta asignatura">🔄 Recargar</button>
+              <button class="btn btn-secondary btn-sm" onclick="recargarInforme(${inf.solId},${inf.asigIdx})" title="Reaplicar la decisión guardada al expediente del alumno">↺ Reaplicar</button>
             </td>
           </tr>
           <tr id="motivo-row-${inf.solId}-${inf.asigIdx}" style="display:none">
