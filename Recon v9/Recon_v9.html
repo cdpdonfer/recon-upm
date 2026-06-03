@@ -2572,6 +2572,7 @@ function enrichPrec(rows) {
     let estadoAsig = 'pendiente';
     let resolucion = '';
     const precsFinal = [];
+    let origenReconocSinDestino = false; // v10: origen existe en prec pero destino no coincide
 
     for (const p of porTit) {
       // ¿El destino UPM figura textualmente en las reconocidas de este precedente?
@@ -2600,11 +2601,16 @@ function enrichPrec(rows) {
       }
 
       if (destinoReconocido && origenReconoc) {
-        estadoAsig = hayDuda ? 'en_duda' : 'automatico';
-        resolucion = hayDuda ? '' : 'Favorable';
+        // v10: hayDuda solo degrada si similitud muy baja (<0.5); por encima → automatico
+        const esConfianza = !hayDuda || (_univScore >= 0.5 && _titScore >= 0.5);
+        estadoAsig = esConfianza ? 'automatico' : 'en_duda';
+        resolucion = esConfianza ? 'Favorable' : '';
         precsFinal.length = 0; precsFinal.push(p);
         console.log(`[enrichPrec]   "${row.nombre_upm}" (${codigoUPM}) -> ${estadoAsig} (Nº${p.numero})`);
         break; // favorable encontrado → no seguir buscando
+      }
+      if (origenReconoc && !destinoReconocido) {
+        origenReconocSinDestino = true; // v10: origen existe pero destino no coincide en este prec
       }
       if (origenTransfer) {
         estadoAsig = 'desfavorable';
@@ -2614,8 +2620,13 @@ function enrichPrec(rows) {
         // seguir buscando por si otro precedente lo reconoce favorablemente
       }
     }
-    if (estadoAsig === 'pendiente') {
-      console.log(`[enrichPrec]   "${row.nombre_upm}" (${codigoUPM}) -> pendiente (no figura textualmente en precedente)`);
+    if (estadoAsig === 'pendiente' && origenReconocSinDestino) {
+      // v10: el origen existía en un precedente como Reconocimiento, pero el destino UPM no coincidió
+      // → en_duda para revisión humana (no pendiente de informe)
+      estadoAsig = 'en_duda';
+      console.log(`[enrichPrec]   "${row.nombre_upm}" (${codigoUPM}) -> en_duda (origen en prec pero destino no coincide)`);
+    } else if (estadoAsig === 'pendiente') {
+      console.log(`[enrichPrec]   "${row.nombre_upm}" (${codigoUPM}) -> pendiente (no figura en ningún precedente)`);
     }
 
     // v9 MEJORA 4: score de confianza del match (0-1, null si pendiente)
