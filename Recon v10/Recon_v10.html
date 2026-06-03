@@ -4153,11 +4153,18 @@ async function openSolicitudDetail(id) {
           : o.nota
             ? `<span style="font-weight:600;color:${notaNum>=5?'var(--green)':'var(--red)'}">${o.nota}</span>`
             : (isDR ? `<span style="color:var(--tx3);font-style:italic;font-size:10px">Sin nota</span>` : '—');
-        const rowBgOrig = esSusp ? 'rgba(248,113,113,.15)' : (isTransfer ? 'rgba(251,191,36,.08)' : 'var(--bg)');
-        const txOrig    = esSusp ? 'color:var(--red);font-weight:500' : (isTransfer ? 'color:var(--amber)' : 'color:var(--tx3)');
-        const transferBadge = isTransfer ? ` <span style="font-size:9px;background:var(--amber);color:black;padding:1px 4px;border-radius:3px;font-weight:600;margin-left:4px">TRANSFERENCIA</span>` : '';
-        const usadaBadge = o._yaUsada ? ` <span style="font-size:9px;background:var(--red);color:#fff;padding:1px 4px;border-radius:3px;font-weight:600;margin-left:4px" title="Esta asignatura de origen ya se usó en otro destino reconocido favorablemente">⚠ YA USADA</span>` : '';
-        const usadaStyle = o._yaUsada ? 'color:var(--red);text-decoration:line-through' : txOrig;
+        // v10: rojo=transferida, verde=reconocida, tachado=ya usada en otro destino
+        const rowBgOrig = esSusp
+          ? 'rgba(248,113,113,.15)'
+          : isTransfer ? 'rgba(248,113,113,.08)' : 'rgba(74,222,128,.06)';
+        const txOrig = esSusp
+          ? 'color:var(--red);font-weight:500'
+          : isTransfer ? 'color:var(--red)' : 'color:var(--green)';
+        const transferBadge = '';
+        const usadaBadge = '';
+        const usadaStyle = o._yaUsada
+          ? `${txOrig};text-decoration:line-through;opacity:0.6`
+          : txOrig;
         return `<tr style="background:${o._yaUsada?'rgba(248,113,113,.12)':rowBgOrig};font-size:11px;display:none${esSusp?';border-left:3px solid var(--red)':''}" id="orig-row-${id}-${i}-${oi}" class="orig-row-hoverable">
           <td colspan="2" style="padding:4px 8px 4px 32px;${usadaStyle}">${esSusp?'⛔ ':''}${oi+1}) ${o.codigo_orig?`<span class="code" style="font-size:10px">${o.codigo_orig}</span> `:''}${o.nombre_orig}${o.tipo_orig?` <span style="font-size:10px;color:var(--tx3);font-style:italic">(${o.tipo_orig})</span>`:''}<span style="color:var(--tx3)">${transferBadge}</span>${usadaBadge}</td>
           <td style="text-align:center">${nota}</td>
