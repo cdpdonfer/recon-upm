@@ -323,7 +323,7 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
 <!-- ── PASSWORD SCREEN ── -->
 <div id="pwd-screen">
   <div id="pwd-box">
-    <h1>🔒 ReconUPM v10</h1>
+    <h1>🔒 ReconUPM v9.5</h1>
     <p>Reconocimiento de Créditos · UPM ETSII</p>
     <input id="pwd-input" type="password" placeholder="Contraseña"
            onkeydown="if(event.key==='Enter')checkPassword()">
@@ -2572,7 +2572,6 @@ function enrichPrec(rows) {
     let estadoAsig = 'pendiente';
     let resolucion = '';
     const precsFinal = [];
-    let origenReconocSinDestino = false; // v10: origen existe en prec pero destino no coincide
 
     for (const p of porTit) {
       // ¿El destino UPM figura textualmente en las reconocidas de este precedente?
@@ -2601,16 +2600,11 @@ function enrichPrec(rows) {
       }
 
       if (destinoReconocido && origenReconoc) {
-        // v10: hayDuda solo degrada si similitud muy baja (<0.5); por encima → automatico
-        const esConfianza = !hayDuda || (_univScore >= 0.5 && _titScore >= 0.5);
-        estadoAsig = esConfianza ? 'automatico' : 'en_duda';
-        resolucion = esConfianza ? 'Favorable' : '';
+        estadoAsig = hayDuda ? 'en_duda' : 'automatico';
+        resolucion = hayDuda ? '' : 'Favorable';
         precsFinal.length = 0; precsFinal.push(p);
         console.log(`[enrichPrec]   "${row.nombre_upm}" (${codigoUPM}) -> ${estadoAsig} (Nº${p.numero})`);
         break; // favorable encontrado → no seguir buscando
-      }
-      if (origenReconoc && !destinoReconocido) {
-        origenReconocSinDestino = true; // v10: origen existe pero destino no coincide en este prec
       }
       if (origenTransfer) {
         estadoAsig = 'desfavorable';
@@ -2620,13 +2614,8 @@ function enrichPrec(rows) {
         // seguir buscando por si otro precedente lo reconoce favorablemente
       }
     }
-    if (estadoAsig === 'pendiente' && origenReconocSinDestino) {
-      // v10: el origen existía en un precedente como Reconocimiento, pero el destino UPM no coincidió
-      // → en_duda para revisión humana (no pendiente de informe)
-      estadoAsig = 'en_duda';
-      console.log(`[enrichPrec]   "${row.nombre_upm}" (${codigoUPM}) -> en_duda (origen en prec pero destino no coincide)`);
-    } else if (estadoAsig === 'pendiente') {
-      console.log(`[enrichPrec]   "${row.nombre_upm}" (${codigoUPM}) -> pendiente (no figura en ningún precedente)`);
+    if (estadoAsig === 'pendiente') {
+      console.log(`[enrichPrec]   "${row.nombre_upm}" (${codigoUPM}) -> pendiente (no figura textualmente en precedente)`);
     }
 
     // v9 MEJORA 4: score de confianza del match (0-1, null si pendiente)
@@ -4835,19 +4824,13 @@ function buildPrecCell(a, id, i) {
       ? `<span style="color:var(--red)" title="${err}">🔒 Nº${a._forcedPrec} ⚠</span>`
       : `<span style="color:var(--amber)" title="Precedente forzado manualmente">🔒 Nº${a._forcedPrec}</span>`;
     return `${label}<button onclick="clearForcedPrec(${id},${i})" title="Quitar precedente forzado"
-      style="background:none;border:none;cursor:pointer;font-size:11px;color:var(--tx3);padding:0 2px;margin-left:4px;vertical-align:middle">✕</button>
-${a._resolucionRef ? `<div style="font-size:10px;color:var(--blue);margin-top:3px;cursor:pointer"
-  onclick="event.stopPropagation();goToSolicitudDetail(${a._resolucionRef.solId})"
-  title="Ver expediente fuente">📎 Propagada desde otro expediente</div>` : ''}`;
+      style="background:none;border:none;cursor:pointer;font-size:11px;color:var(--tx3);padding:0 2px;margin-left:4px;vertical-align:middle">✕</button>`;
   }
   const autoText = (a._precMatches||[]).map(p=>`Nº${p.numero}`).slice(0,3).join(', ') || '—';
   const scoreB = matchScoreBadge(a._matchScore, a._learnedPrec);
   return `<span style="color:var(--tx3)">${autoText}</span>${scoreB}<button onclick="openForcedPrecEditor(${id},${i})"
     title="Fijar precedente manualmente" style="background:none;border:none;cursor:pointer;font-size:12px;
-    color:var(--tx3);opacity:0.45;padding:0 2px;margin-left:4px;vertical-align:middle">✎</button>
-${a._resolucionRef ? `<div style="font-size:10px;color:var(--blue);margin-top:3px;cursor:pointer"
-  onclick="event.stopPropagation();goToSolicitudDetail(${a._resolucionRef.solId})"
-  title="Ver expediente fuente">📎 Propagada desde otro expediente</div>` : ''}`;
+    color:var(--tx3);opacity:0.45;padding:0 2px;margin-left:4px;vertical-align:middle">✎</button>`;
 }
 
 function openForcedPrecEditor(solId, asigIdx) {
@@ -5289,169 +5272,6 @@ async function reEnrichSolicitudAsigs(sol, rows) {
   return out;
 }
 
-// ── v10: Búsqueda de casos similares para propagación de resoluciones ──────
-// Devuelve array de { sol, asigIdx, asig, aplicar, tieneResolucion }
-// soloEstados: si null, incluye todos; si array, filtra por estado_asig
-async function buscarCasosSimilares(solId, asigIdx, { soloEstados = null } = {}) {
-  const fuente = await dbGet('solicitudes', solId);
-  if (!fuente) return [];
-  const asigFuente = (fuente.asignaturas || [])[asigIdx];
-  if (!asigFuente || !asigFuente.codigo_upm) return [];
-
-  const gradoFuente = detectGradoFromSol(fuente);
-  const univFuente  = fuente.personalData?.universidad_origen || '';
-  const titFuente   = norm(fuente.personalData?.titulacion_origen || '');
-  const codigoUPM   = String(asigFuente.codigo_upm).trim();
-  const origenesFuente = (asigFuente.origen || []).filter(o => o.nombre_orig).map(o => norm(o.nombre_orig));
-
-  const todasSols = await getAllSolicitudes();
-  const candidatos = [];
-
-  for (const sol of todasSols) {
-    if (sol.id === solId) continue; // no comparar consigo misma
-    const gradoSol = detectGradoFromSol(sol);
-    if (gradoSol !== gradoFuente) continue;
-
-    const univSol = sol.personalData?.universidad_origen || '';
-    const titSol  = norm(sol.personalData?.titulacion_origen || '');
-    if (univSimilarity(univSol, univFuente) < 0.6) continue;
-    if (titSimilarity(titSol, titFuente)   < 0.6) continue;
-
-    for (let i = 0; i < (sol.asignaturas || []).length; i++) {
-      const a = sol.asignaturas[i];
-      if (!a || a._bloqueada) continue;
-      if (String(a.codigo_upm || '').trim() !== codigoUPM) continue;
-
-      // Al menos un origen en común
-      const origenesA = (a.origen || []).filter(o => o.nombre_orig).map(o => norm(o.nombre_orig));
-      const hayOrigenComun = origenesFuente.some(of =>
-        origenesA.some(oa => asigSimilarity(of, oa) >= ASIG_CONFIRM)
-      );
-      if (!hayOrigenComun) continue;
-
-      const estadoActual = a.estado_asig || 'pendiente';
-      const estadosLibres = ['pendiente', 'en_duda', 'correo_enviado'];
-      const estadosYaResueltos = ['favorable', 'desfavorable', 'normativa', 'transferida', 'no_equivalente'];
-
-      if (soloEstados && !soloEstados.includes(estadoActual) && !estadosYaResueltos.includes(estadoActual)) continue;
-
-      candidatos.push({
-        sol,
-        asigIdx: i,
-        asig: a,
-        aplicar: estadosLibres.includes(estadoActual),       // true → marcar para aplicar
-        tieneResolucion: estadosYaResueltos.includes(estadoActual), // true → mostrar aviso
-      });
-    }
-  }
-  return candidatos;
-}
-
-// ── v10: Modal de confirmación de propagación ────────────────────────────────
-// candidatos: resultado de buscarCasosSimilares
-// estadoFuente / resolucionFuente: valores a propagar
-// onConfirmar(seleccionados): callback con el array de {sol,asigIdx} seleccionados
-function mostrarModalPropagacion(candidatos, estadoFuente, resolucionFuente, onConfirmar) {
-  if (!candidatos.length) return;
-
-  const nombreEstado = {
-    automatico: 'Automático', favorable: 'Favorable', desfavorable: 'Desfavorable',
-    en_duda: 'En duda', pendiente: 'Pendiente', normativa: 'Normativa',
-    transferida: 'Transferida', no_equivalente: 'No equivalente', correo_enviado: 'Correo enviado',
-  };
-
-  const filas = candidatos.map((c, ci) => {
-    const alumno = `${c.sol.personalData?.apellidos||''} ${c.sol.personalData?.nombre||''}`.trim() || '—';
-    const asigNom = c.asig.nombre_upm || '—';
-    const estadoLabel = nombreEstado[c.asig.estado_asig] || c.asig.estado_asig || '—';
-    if (c.tieneResolucion) {
-      return `<tr style="background:rgba(251,191,36,.07)">
-        <td style="padding:6px 8px"><input type="checkbox" id="prop-chk-${ci}" disabled></td>
-        <td style="padding:6px 8px;font-size:12px">${alumno}</td>
-        <td style="padding:6px 8px;font-size:12px">${asigNom}</td>
-        <td style="padding:6px 8px;font-size:11px">
-          <span style="color:var(--amber)">⚠ Ya tiene resolución: ${estadoLabel} — revisar manualmente</span>
-        </td>
-      </tr>`;
-    }
-    return `<tr>
-      <td style="padding:6px 8px"><input type="checkbox" id="prop-chk-${ci}" checked></td>
-      <td style="padding:6px 8px;font-size:12px">${alumno}</td>
-      <td style="padding:6px 8px;font-size:12px">${asigNom}</td>
-      <td style="padding:6px 8px">${statePill(c.asig.estado_asig||'pendiente')}</td>
-    </tr>`;
-  }).join('');
-
-  const resDesc = resolucionFuente ? ` — "${resolucionFuente}"` : '';
-  const overlay = document.createElement('div');
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;overflow-y:auto';
-  overlay.innerHTML = `
-    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);padding:24px;max-width:680px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4)">
-      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
-        <span style="font-size:20px">📋</span>
-        <h3 style="font-size:15px;font-weight:700;margin:0">Casos similares encontrados</h3>
-      </div>
-      <p style="font-size:13px;color:var(--tx2);margin-bottom:14px">
-        La resolución <strong>${nombreEstado[estadoFuente] || estadoFuente}${resDesc}</strong>
-        se puede aplicar a ${candidatos.filter(c=>!c.tieneResolucion).length} expediente(s) similares.
-        Marca los que quieres actualizar:
-      </p>
-      <div style="overflow-x:auto;margin-bottom:16px">
-        <table style="width:100%;border-collapse:collapse">
-          <thead><tr style="background:var(--surface2)">
-            <th style="padding:6px 8px;text-align:left;font-size:11px;font-weight:600">
-              <input type="checkbox" id="prop-chk-all" checked
-                onchange="document.querySelectorAll('[id^=prop-chk-]:not(#prop-chk-all):not(:disabled)').forEach(c=>c.checked=this.checked)">
-            </th>
-            <th style="padding:6px 8px;text-align:left;font-size:11px;font-weight:600">Alumno/a</th>
-            <th style="padding:6px 8px;text-align:left;font-size:11px;font-weight:600">Asignatura</th>
-            <th style="padding:6px 8px;text-align:left;font-size:11px;font-weight:600">Estado actual</th>
-          </tr></thead>
-          <tbody>${filas}</tbody>
-        </table>
-      </div>
-      <div style="display:flex;gap:8px;justify-content:flex-end">
-        <button class="btn btn-secondary" id="_prop-cancel">Cancelar</button>
-        <button class="btn btn-primary" id="_prop-apply">✓ Aplicar seleccionados</button>
-      </div>
-    </div>`;
-  document.body.appendChild(overlay);
-
-  overlay.querySelector('#_prop-cancel').onclick = () => overlay.remove();
-  overlay.querySelector('#_prop-apply').onclick = () => {
-    const seleccionados = candidatos.filter((c, ci) => {
-      const chk = document.getElementById(`prop-chk-${ci}`);
-      return chk && chk.checked && !chk.disabled;
-    });
-    overlay.remove();
-    if (seleccionados.length) onConfirmar(seleccionados);
-  };
-}
-
-// ── v10: Aplica una resolución propagada a una lista de candidatos ───────────
-async function aplicarPropagacion(seleccionados, solFuenteId, asigFuenteIdx, estadoFuente, resolucionFuente) {
-  for (const c of seleccionados) {
-    const s = await dbGet('solicitudes', c.sol.id);
-    if (!s) continue;
-    const newAsigs = (s.asignaturas || []).map((a, i) => {
-      if (i !== c.asigIdx) return a;
-      return {
-        ...a,
-        estado_asig:    estadoFuente,
-        resolucion:     resolucionFuente || '',
-        _resolucionRef: { solId: solFuenteId, asigIdx: asigFuenteIdx },
-      };
-    });
-    const newClasif = autoClassify(newAsigs);
-    await updateSolicitud(c.sol.id, { asignaturas: newAsigs, clasificacion: newClasif, estado: newClasif });
-  }
-  const toast = document.createElement('div');
-  toast.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:9999;background:var(--green);color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,.3)';
-  toast.textContent = `✓ Resolución propagada a ${seleccionados.length} expediente(s)`;
-  document.body.appendChild(toast);
-  setTimeout(() => toast.remove(), 3200);
-}
-
 async function toggleBloqueada(solId, asigIdx) {
   const s = await dbGet('solicitudes', solId);
   if (!s) return;
@@ -5466,29 +5286,9 @@ async function toggleBloqueada(solId, asigIdx) {
     };
   });
   if (!asigs[asigIdx]) return;
-  const nuevoBloqueado = !asigs[asigIdx]._bloqueada;
-  asigs[asigIdx] = { ...asigs[asigIdx], _bloqueada: nuevoBloqueado };
+  asigs[asigIdx] = { ...asigs[asigIdx], _bloqueada: !asigs[asigIdx]._bloqueada };
   await updateSolicitud(solId, { asignaturas: asigs });
   openSolicitudDetail(solId);
-
-  // v10: al bloquear con estado manual → buscar y ofrecer propagación
-  if (nuevoBloqueado) {
-    const asigBloqueada = asigs[asigIdx];
-    const estadosManual = ['favorable','desfavorable','normativa','transferida','no_equivalente','en_duda'];
-    if (estadosManual.includes(asigBloqueada.estado_asig)) {
-      const candidatos = await buscarCasosSimilares(solId, asigIdx, {
-        soloEstados: ['pendiente','en_duda','correo_enviado'],
-      });
-      if (candidatos.length) {
-        mostrarModalPropagacion(
-          candidatos,
-          asigBloqueada.estado_asig,
-          asigBloqueada.resolucion,
-          (seleccionados) => aplicarPropagacion(seleccionados, solId, asigIdx, asigBloqueada.estado_asig, asigBloqueada.resolucion)
-        );
-      }
-    }
-  }
 }
 
 async function recalcularSolicitud(id) {
@@ -5704,17 +5504,6 @@ function goToSolicitudDetail(id) {
   if (sec) sec.style.display = 'block';
   if (nav) nav.classList.add('active');
   openSolicitudDetail(id);
-}
-
-// v10: Recarga un informe ya guardado (permite subir nuevo fichero para la misma asig)
-function recargarInforme(solId, asigIdx) {
-  window._informePreselectedSolId  = solId;
-  window._informePreselectedAsigIdx = asigIdx;
-  // Hacer scroll al área de subida y abrir selector de archivo
-  const dz = document.getElementById('informe-dz');
-  const fi = document.getElementById('informe-file-in');
-  if (dz) dz.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  if (fi) setTimeout(() => fi.click(), 400);
 }
 
 function cargarInformeDesdeSolicitud(solId) {
@@ -10428,7 +10217,7 @@ async function renderInformes() {
   const nFav   = allInformes.filter(i=>i.decision==='favorable').length;
   const nDesf  = allInformes.filter(i=>i.decision==='desfavorable').length;
   const nDuda  = allInformes.filter(i=>i.decision==='duda').length;
-  const nPend  = solicitudes.flatMap(s=>(s.asignaturas||[])).filter(a=>a.estado_asig==='correo_enviado').length;
+  const nPend  = solicitudes.flatMap(s=>(s.asignaturas||[])).filter(a=>a.estado_asig==='pendiente').length;
 
   // Store for filterInformes access
   // v9: datos accesibles solo localmente, no se exponen en window para reducir superficie de datos
@@ -10494,7 +10283,6 @@ async function renderInformes() {
             <td style="display:flex;gap:4px">
               <button class="btn btn-secondary btn-sm" onclick="toggleInformeMotivo(this,'${encodeURIComponent(inf.motivo||'')}')">Ver motivo</button>
               <button class="btn btn-secondary btn-sm" onclick="corregirInforme(${inf.solId},${inf.asigIdx})">Corregir</button>
-              <button class="btn btn-secondary btn-sm" onclick="recargarInforme(${inf.solId},${inf.asigIdx})" title="Subir nuevo informe para esta asignatura">🔄 Recargar</button>
             </td>
           </tr>
           <tr id="motivo-row-${inf.solId}-${inf.asigIdx}" style="display:none">
@@ -10612,7 +10400,6 @@ function filterInformes(tipo) {
           <td style="display:flex;gap:4px">
             <button class="btn btn-secondary btn-sm" onclick="toggleInformeMotivo(this,'${encodeURIComponent(inf.motivo||'')}')">Ver motivo</button>
             <button class="btn btn-secondary btn-sm" onclick="corregirInforme(${inf.solId},${inf.asigIdx})">Corregir</button>
-            <button class="btn btn-secondary btn-sm" onclick="recargarInforme(${inf.solId},${inf.asigIdx})" title="Subir nuevo informe para esta asignatura">🔄 Recargar</button>
           </td>
         </tr>
         <tr id="fp-motivo-row-${inf.solId}-${inf.asigIdx}" style="display:none">
@@ -10812,10 +10599,8 @@ async function openInformeAsignModal(filename, parsed) {
 
   // ── Auto-match solicitud ──────────────────────────────────────────────────
   // If called from solicitud detail, honour the pre-selected solicitud
-  let autoSolId    = window._informePreselectedSolId   || null;
-  let autoAsigIdx  = window._informePreselectedAsigIdx ?? -1;
-  window._informePreselectedSolId   = null; // consume
-  window._informePreselectedAsigIdx = null; // consume
+  let autoSolId = window._informePreselectedSolId || null;
+  window._informePreselectedSolId = null; // consume it
   if (!autoSolId && dni) {
     const byDni = solicitudes.find(s => (s.personalData?.pasaporte_nie_dni||'').trim() === dni.trim());
     if (byDni) autoSolId = byDni.id;
@@ -10852,10 +10637,7 @@ async function openInformeAsignModal(filename, parsed) {
   const rowsHtml = asignaturas.map((det, ri) => {
     // Auto-match asignatura destino por código o nombre
     let autoIdx = -1;
-    // v10: si viene de recargarInforme, preseleccionar la asig exacta
-    if (autoSol && autoAsigIdx >= 0 && ri === 0) {
-      autoIdx = autoAsigIdx;
-    } else if (autoSol) {
+    if (autoSol) {
       if (det.codigo_destino) {
         autoIdx = (autoSol.asignaturas||[]).findIndex(a =>
           String(a.codigo_upm||'').trim() === String(det.codigo_destino).trim());
@@ -11081,26 +10863,6 @@ async function _confirmarInformeAsign(filenameEnc) {
   toast.textContent = `✓ Informe guardado · ${cambios.length} asignatura(s) actualizadas`;
   document.body.appendChild(toast);
   setTimeout(() => toast.remove(), 3000);
-
-  // v10: ofrecer propagación para cada asig a la que se aplicó el informe
-  for (const c of cambios) {
-    const asigIdx = (s.asignaturas||[]).findIndex(a => a.codigo_upm === c.codigo_upm);
-    if (asigIdx < 0) continue;
-    const asigAplicada = newAsig[asigIdx];
-    if (!asigAplicada) continue;
-    const candidatos = await buscarCasosSimilares(solId, asigIdx, {
-      soloEstados: ['pendiente','en_duda','correo_enviado'],
-    });
-    if (candidatos.length) {
-      mostrarModalPropagacion(
-        candidatos,
-        asigAplicada.estado_asig,
-        asigAplicada.resolucion,
-        (seleccionados) => aplicarPropagacion(seleccionados, solId, asigIdx, asigAplicada.estado_asig, asigAplicada.resolucion)
-      );
-      break; // un modal a la vez — el gestor decide uno por uno
-    }
-  }
 }
 
 // Compatibilidad con nombre antiguo (usado en corregirInforme)
