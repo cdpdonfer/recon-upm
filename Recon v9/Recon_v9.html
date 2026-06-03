@@ -5700,6 +5700,17 @@ function goToSolicitudDetail(id) {
   openSolicitudDetail(id);
 }
 
+// v10: Recarga un informe ya guardado (permite subir nuevo fichero para la misma asig)
+function recargarInforme(solId, asigIdx) {
+  window._informePreselectedSolId  = solId;
+  window._informePreselectedAsigIdx = asigIdx;
+  // Hacer scroll al área de subida y abrir selector de archivo
+  const dz = document.getElementById('informe-dz');
+  const fi = document.getElementById('informe-file-in');
+  if (dz) dz.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (fi) setTimeout(() => fi.click(), 400);
+}
+
 function cargarInformeDesdeSolicitud(solId) {
   // Stores the solicitud to pre-select, navigates to Informes section and triggers file picker
   window._informePreselectedSolId = solId;
@@ -10411,7 +10422,7 @@ async function renderInformes() {
   const nFav   = allInformes.filter(i=>i.decision==='favorable').length;
   const nDesf  = allInformes.filter(i=>i.decision==='desfavorable').length;
   const nDuda  = allInformes.filter(i=>i.decision==='duda').length;
-  const nPend  = solicitudes.flatMap(s=>(s.asignaturas||[])).filter(a=>a.estado_asig==='pendiente').length;
+  const nPend  = solicitudes.flatMap(s=>(s.asignaturas||[])).filter(a=>a.estado_asig==='correo_enviado').length;
 
   // Store for filterInformes access
   // v9: datos accesibles solo localmente, no se exponen en window para reducir superficie de datos
@@ -10477,6 +10488,7 @@ async function renderInformes() {
             <td style="display:flex;gap:4px">
               <button class="btn btn-secondary btn-sm" onclick="toggleInformeMotivo(this,'${encodeURIComponent(inf.motivo||'')}')">Ver motivo</button>
               <button class="btn btn-secondary btn-sm" onclick="corregirInforme(${inf.solId},${inf.asigIdx})">Corregir</button>
+              <button class="btn btn-secondary btn-sm" onclick="recargarInforme(${inf.solId},${inf.asigIdx})" title="Subir nuevo informe para esta asignatura">🔄 Recargar</button>
             </td>
           </tr>
           <tr id="motivo-row-${inf.solId}-${inf.asigIdx}" style="display:none">
@@ -10594,6 +10606,7 @@ function filterInformes(tipo) {
           <td style="display:flex;gap:4px">
             <button class="btn btn-secondary btn-sm" onclick="toggleInformeMotivo(this,'${encodeURIComponent(inf.motivo||'')}')">Ver motivo</button>
             <button class="btn btn-secondary btn-sm" onclick="corregirInforme(${inf.solId},${inf.asigIdx})">Corregir</button>
+            <button class="btn btn-secondary btn-sm" onclick="recargarInforme(${inf.solId},${inf.asigIdx})" title="Subir nuevo informe para esta asignatura">🔄 Recargar</button>
           </td>
         </tr>
         <tr id="fp-motivo-row-${inf.solId}-${inf.asigIdx}" style="display:none">
@@ -10793,8 +10806,10 @@ async function openInformeAsignModal(filename, parsed) {
 
   // ── Auto-match solicitud ──────────────────────────────────────────────────
   // If called from solicitud detail, honour the pre-selected solicitud
-  let autoSolId = window._informePreselectedSolId || null;
-  window._informePreselectedSolId = null; // consume it
+  let autoSolId    = window._informePreselectedSolId   || null;
+  let autoAsigIdx  = window._informePreselectedAsigIdx ?? -1;
+  window._informePreselectedSolId   = null; // consume
+  window._informePreselectedAsigIdx = null; // consume
   if (!autoSolId && dni) {
     const byDni = solicitudes.find(s => (s.personalData?.pasaporte_nie_dni||'').trim() === dni.trim());
     if (byDni) autoSolId = byDni.id;
@@ -10831,7 +10846,10 @@ async function openInformeAsignModal(filename, parsed) {
   const rowsHtml = asignaturas.map((det, ri) => {
     // Auto-match asignatura destino por código o nombre
     let autoIdx = -1;
-    if (autoSol) {
+    // v10: si viene de recargarInforme, preseleccionar la asig exacta
+    if (autoSol && autoAsigIdx >= 0 && ri === 0) {
+      autoIdx = autoAsigIdx;
+    } else if (autoSol) {
       if (det.codigo_destino) {
         autoIdx = (autoSol.asignaturas||[]).findIndex(a =>
           String(a.codigo_upm||'').trim() === String(det.codigo_destino).trim());
