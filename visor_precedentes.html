@@ -70,6 +70,7 @@
     border-radius: 8px; font-size: .9rem; transition: border .2s;
   }
   .campo input:focus, .campo select:focus { outline: none; border-color: var(--azul-l); }
+  .campo select { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .acciones-busqueda { display: flex; gap: .75rem; align-items: center; margin-top: 1.2rem; flex-wrap: wrap; }
   #barra-resultados {
     background: white; border-radius: 10px;
@@ -159,20 +160,20 @@
     <div id="form-origen">
       <div class="campos">
         <div class="campo">
+          <label>Grado destino</label>
+          <select id="filtro-grado-origen" onchange="cascadaGrado()"><option value="">Todos los grados</option></select>
+        </div>
+        <div class="campo">
           <label>Universidad de origen</label>
-          <input type="text" id="filtro-universidad" placeholder="Ej: Ecole Polytechnique..." oninput="actualizarSugerencias(this,'universidades')">
+          <select id="filtro-universidad" onchange="cascadaUniversidad()"><option value="">Todas las universidades</option></select>
         </div>
         <div class="campo">
           <label>Titulación de origen</label>
-          <input type="text" id="filtro-titulacion" placeholder="Ej: Ingeniería Mecánica..." oninput="actualizarSugerencias(this,'titulaciones')">
+          <select id="filtro-titulacion" onchange="cascadaTitulacion()"><option value="">Todas las titulaciones</option></select>
         </div>
         <div class="campo">
           <label>Asignatura de origen</label>
-          <input type="text" id="filtro-asig-origen" placeholder="Ej: Calculo, Algebra...">
-        </div>
-        <div class="campo">
-          <label>Grado destino</label>
-          <select id="filtro-grado-origen"><option value="">Todos</option></select>
+          <select id="filtro-asig-origen"><option value="">Todas las asignaturas</option></select>
         </div>
       </div>
     </div>
@@ -299,19 +300,27 @@ function inicializarDB(datos) {
 }
 
 // ════════════════════════════════════════════════════════
-// ÍNDICES
+// ÍNDICES EN CASCADA
 // ════════════════════════════════════════════════════════
-const IDX = { universidades: new Set(), titulaciones: new Set(), grados: new Set() };
+// IDX_CASCADA: grado -> universidad -> titulacion -> Set<asig_origen>
+let IDX_CASCADA = {};
+let IDX_UNIVS_TOTAL = new Set();
+let IDX_GRADOS = new Set();
 
 function construirIndices() {
-  IDX.universidades.clear(); IDX.titulaciones.clear(); IDX.grados.clear();
+  IDX_CASCADA = {};
+  IDX_UNIVS_TOTAL.clear();
+  IDX_GRADOS.clear();
   DB.forEach(r => {
-    IDX.universidades.add(r.universidad_origen);
-    IDX.titulaciones.add(r.titulacion_origen);
-    IDX.grados.add(r.grado_destino.codigo);
-    r.universidad_origen_norm = norm(r.universidad_origen);
-    r.titulacion_origen_norm = norm(r.titulacion_origen);
-    r.mapeos.forEach(m => { m.asig_origen_norm = norm(m.asig_origen); });
+    const g = r.grado_destino.codigo;
+    const u = r.universidad_origen;
+    const t = r.titulacion_origen;
+    IDX_GRADOS.add(g);
+    IDX_UNIVS_TOTAL.add(u);
+    if (!IDX_CASCADA[g]) IDX_CASCADA[g] = {};
+    if (!IDX_CASCADA[g][u]) IDX_CASCADA[g][u] = {};
+    if (!IDX_CASCADA[g][u][t]) IDX_CASCADA[g][u][t] = new Set();
+    r.mapeos.forEach(m => { if (m.asig_origen) IDX_CASCADA[g][u][t].add(m.asig_origen); });
   });
 }
 
@@ -331,7 +340,7 @@ function mostrarStats() {
     if(m.revisar) rev++;
   }));
   document.getElementById('stat-total').textContent = DB.length;
-  document.getElementById('stat-univs').textContent = IDX.universidades.size;
+  document.getElementById('stat-univs').textContent = IDX_UNIVS_TOTAL.size;
   document.getElementById('stat-reconocidas').textContent = rec;
   document.getElementById('stat-transferidas').textContent = tra;
   document.getElementById('stat-revisar').textContent = rev;
@@ -339,42 +348,116 @@ function mostrarStats() {
 }
 
 // ════════════════════════════════════════════════════════
-// SELECTS Y AUTOCOMPLETADO
+// SELECTS EN CASCADA
 // ════════════════════════════════════════════════════════
 function rellenarSelectsGrado() {
-  const grados = [...IDX.grados].sort();
-  ['filtro-grado-origen','filtro-grado-destino'].forEach(id => {
-    const sel = document.getElementById(id);
-    sel.innerHTML = '<option value="">Todos</option>';
-    grados.forEach(g => {
-      const r = DB.find(r => r.grado_destino.codigo === g);
-      sel.innerHTML += `<option value="${g}">${g} — ${r ? r.grado_destino.nombre : g}</option>`;
+  const grados = [...IDX_GRADOS].sort();
+  // Select grado en form-origen
+  const selG = document.getElementById('filtro-grado-origen');
+  selG.innerHTML = '<option value="">Todos los grados</option>';
+  grados.forEach(g => {
+    const r = DB.find(r => r.grado_destino.codigo === g);
+    selG.innerHTML += `<option value="${g}">${g} — ${r ? r.grado_destino.nombre : g}</option>`;
+  });
+  // Select grado en form-destino
+  const selGD = document.getElementById('filtro-grado-destino');
+  selGD.innerHTML = '<option value="">Todos</option>';
+  grados.forEach(g => {
+    const r = DB.find(r => r.grado_destino.codigo === g);
+    selGD.innerHTML += `<option value="${g}">${g} — ${r ? r.grado_destino.nombre : g}</option>`;
+  });
+  // Poblar universidades (todas, sin filtro de grado)
+  poblarUniversidades('');
+}
+
+function poblarUniversidades(grado) {
+  const sel = document.getElementById('filtro-universidad');
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">Todas las universidades</option>';
+  let univs;
+  if (grado && IDX_CASCADA[grado]) {
+    univs = Object.keys(IDX_CASCADA[grado]).sort((a,b) => norm(a).localeCompare(norm(b)));
+  } else {
+    univs = [...IDX_UNIVS_TOTAL].sort((a,b) => norm(a).localeCompare(norm(b)));
+  }
+  univs.forEach(u => {
+    const opt = document.createElement('option');
+    opt.value = u; opt.textContent = u;
+    sel.appendChild(opt);
+  });
+  sel.value = prev && univs.includes(prev) ? prev : '';
+  poblarTitulaciones(grado, sel.value);
+}
+
+function poblarTitulaciones(grado, univ) {
+  const sel = document.getElementById('filtro-titulacion');
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">Todas las titulaciones</option>';
+  let tits = [];
+  if (univ) {
+    const gradosABuscar = grado ? [grado] : Object.keys(IDX_CASCADA);
+    const set = new Set();
+    gradosABuscar.forEach(g => {
+      if (IDX_CASCADA[g] && IDX_CASCADA[g][univ]) {
+        Object.keys(IDX_CASCADA[g][univ]).forEach(t => set.add(t));
+      }
+    });
+    tits = [...set].sort((a,b) => norm(a).localeCompare(norm(b)));
+  } else if (grado && IDX_CASCADA[grado]) {
+    const set = new Set();
+    Object.values(IDX_CASCADA[grado]).forEach(u => Object.keys(u).forEach(t => set.add(t)));
+    tits = [...set].sort((a,b) => norm(a).localeCompare(norm(b)));
+  }
+  tits.forEach(t => {
+    const opt = document.createElement('option');
+    opt.value = t; opt.textContent = t;
+    sel.appendChild(opt);
+  });
+  sel.value = prev && tits.includes(prev) ? prev : '';
+  poblarAsignaturas(grado, document.getElementById('filtro-universidad').value, sel.value);
+}
+
+function poblarAsignaturas(grado, univ, tit) {
+  const sel = document.getElementById('filtro-asig-origen');
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">Todas las asignaturas</option>';
+  const set = new Set();
+  const gradosABuscar = grado ? [grado] : Object.keys(IDX_CASCADA);
+  gradosABuscar.forEach(g => {
+    if (!IDX_CASCADA[g]) return;
+    const univsABuscar = univ ? [univ] : Object.keys(IDX_CASCADA[g]);
+    univsABuscar.forEach(u => {
+      if (!IDX_CASCADA[g][u]) return;
+      const titsABuscar = tit ? [tit] : Object.keys(IDX_CASCADA[g][u]);
+      titsABuscar.forEach(t => {
+        if (IDX_CASCADA[g][u][t]) IDX_CASCADA[g][u][t].forEach(a => set.add(a));
+      });
     });
   });
+  [...set].sort((a,b) => norm(a).localeCompare(norm(b))).forEach(a => {
+    const opt = document.createElement('option');
+    opt.value = a; opt.textContent = a;
+    sel.appendChild(opt);
+  });
+  sel.value = prev && set.has(prev) ? prev : '';
 }
 
-function actualizarSugerencias(input, tipo) {
-  const q = norm(input.value);
-  if (!q) { cerrarSug(input); return; }
-  const src = tipo==='universidades' ? [...IDX.universidades] : [...IDX.titulaciones];
-  const matches = src.filter(s => norm(s).includes(q)).slice(0,8);
-  if (!matches.length) { cerrarSug(input); return; }
-  let ul = document.getElementById('sug-'+input.id);
-  if (!ul) {
-    ul = document.createElement('ul');
-    ul.id = 'sug-'+input.id;
-    ul.style.cssText = 'position:absolute;background:white;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.15);z-index:999;list-style:none;padding:.3rem 0;max-height:200px;overflow-y:auto;width:'+input.offsetWidth+'px;top:100%;left:0';
-    input.parentElement.style.position='relative';
-    input.parentElement.appendChild(ul);
-  }
-  ul.innerHTML = matches.map(s =>
-    `<li onclick="selSug('${input.id}',this)" style="padding:.5rem .9rem;cursor:pointer;font-size:.87rem" onmouseover="this.style.background='#ebf8ff'" onmouseout="this.style.background=''">${s}</li>`
-  ).join('');
+// Manejadores de cambio en cascada
+function cascadaGrado() {
+  const g = document.getElementById('filtro-grado-origen').value;
+  poblarUniversidades(g);
 }
-
-function selSug(id, li) { document.getElementById(id).value = li.textContent; cerrarSug(document.getElementById(id)); }
-function cerrarSug(el) { const u=document.getElementById('sug-'+el.id); if(u) u.remove(); }
-document.addEventListener('click', e => { document.querySelectorAll('[id^="sug-"]').forEach(l => { if(!l.contains(e.target)) l.remove(); }); });
+function cascadaUniversidad() {
+  const g = document.getElementById('filtro-grado-origen').value;
+  const u = document.getElementById('filtro-universidad').value;
+  poblarTitulaciones(g, u);
+}
+function cascadaTitulacion() {
+  const g = document.getElementById('filtro-grado-origen').value;
+  const u = document.getElementById('filtro-universidad').value;
+  const t = document.getElementById('filtro-titulacion').value;
+  poblarAsignaturas(g, u, t);
+}
 
 // ════════════════════════════════════════════════════════
 // BÚSQUEDA
@@ -392,15 +475,15 @@ function buscar() {
   let res = DB;
 
   if (MODO === 'origen') {
-    const qU = norm(document.getElementById('filtro-universidad').value);
-    const qT = norm(document.getElementById('filtro-titulacion').value);
-    const qA = norm(document.getElementById('filtro-asig-origen').value);
+    const qU = document.getElementById('filtro-universidad').value;
+    const qT = document.getElementById('filtro-titulacion').value;
+    const qA = document.getElementById('filtro-asig-origen').value;
     const qG = document.getElementById('filtro-grado-origen').value;
     res = DB.filter(r => {
       if (qG && r.grado_destino.codigo !== qG) return false;
-      if (qU && !r.universidad_origen_norm.includes(qU)) return false;
-      if (qT && !r.titulacion_origen_norm.includes(qT)) return false;
-      if (qA && !r.mapeos.some(m => m.asig_origen_norm && m.asig_origen_norm.includes(qA))) return false;
+      if (qU && r.universidad_origen !== qU) return false;
+      if (qT && r.titulacion_origen !== qT) return false;
+      if (qA && !r.mapeos.some(m => m.asig_origen === qA)) return false;
       if (soloRev && !r.mapeos.some(m => m.revisar)) return false;
       return true;
     });
@@ -425,8 +508,10 @@ function buscar() {
 }
 
 function limpiar() {
-  ['filtro-universidad','filtro-titulacion','filtro-asig-origen','filtro-asig-destino'].forEach(id => { const el=document.getElementById(id); if(el) el.value=''; });
-  ['filtro-grado-origen','filtro-grado-destino','filtro-estado'].forEach(id => { const el=document.getElementById(id); if(el) el.value=''; });
+  document.getElementById('filtro-grado-origen').value = '';
+  poblarUniversidades('');
+  ['filtro-asig-destino'].forEach(id => { const el=document.getElementById(id); if(el) el.value=''; });
+  ['filtro-grado-destino','filtro-estado'].forEach(id => { const el=document.getElementById(id); if(el) el.value=''; });
   document.getElementById('chk-revision').checked = false;
   RESULTADOS = [];
   document.getElementById('tabla-wrapper').classList.remove('visible');
