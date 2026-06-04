@@ -28,8 +28,8 @@
         {"codigo": "55001020", "nombre": "MECANICA DE FLUIDOS"},
         {"codigo": "55001021", "nombre": "TRANSFERENCIA DE CALOR Y MATERIA"},
         {"codigo": "55001022", "nombre": "QUIMICA ANALITICA"},
-        {"codigo": "55001023", "nombre": "QUIMICA ORGANICA"},
-        {"codigo": "50001002", "nombre": "ALGEBRA"}
+        {"codigo": "55001023", "nombre": "QUIMICA ORGANICA (55001023)"},
+        {"codigo": "50001002", "nombre": "ALGEBRA (50001002)"}
       ]
     },
     {
@@ -44,7 +44,7 @@
         {"codigo": "55000630", "nombre": "CALCULO"},
         {"codigo": "55000631", "nombre": "FISICA II"},
         {"codigo": "55000632", "nombre": "ALGEBRA"},
-        {"codigo": "55000633", "nombre": "FISICA II"},
+        {"codigo": "55000633", "nombre": "FISICA II (55000633)"},
         {"codigo": "55000634", "nombre": "MATEMATICAS III"},
         {"codigo": "55000635", "nombre": "DIBUJO INDUSTRIAL"},
         {"codigo": "55000636", "nombre": "EMPRESA Y SU ENTORNO"},
@@ -54,15 +54,14 @@
         {"codigo": "55000640", "nombre": "ECUACIONES DIFERENCIALES"},
         {"codigo": "55000641", "nombre": "MECANICA"},
         {"codigo": "55000642", "nombre": "TERMODINAMICA"},
-        {"codigo": "55000643", "nombre": "ESTADISTICA"},
+        {"codigo": "55000643", "nombre": "ESTADISTICA (55000643)"},
         {"codigo": "55000644", "nombre": "FUNDAMENTOS DE ELECTRONICA"},
         {"codigo": "55000645", "nombre": "CALCULO NUMERICO"},
         {"codigo": "55000646", "nombre": "MECANICA DE FLUIDOS"},
         {"codigo": "55000647", "nombre": "RESISTENCIA DE MATERIALES"},
         {"codigo": "55000648", "nombre": "AUTOMATICA"},
         {"codigo": "55000649", "nombre": "ROBOTICA"},
-        {"codigo": "55000650", "nombre": "VISION ARTIFICIAL"},
-        {"codigo": "5000635", "nombre": "LA EMPRESA Y SU ENTORNO"}
+        {"codigo": "55000650", "nombre": "VISION ARTIFICIAL"}
       ]
     },
     {
@@ -81,7 +80,7 @@
         {"codigo": "55000009", "nombre": "ESTADISTICA"},
         {"codigo": "55000010", "nombre": "EMPRESA Y SU ENTORNO"},
         {"codigo": "55000011", "nombre": "FUNDAMENTOS DE ELECTRONICA"},
-        {"codigo": "55000012", "nombre": "ESTADISTICA"},
+        {"codigo": "55000012", "nombre": "ESTADISTICA (55000012)"},
         {"codigo": "55000013", "nombre": "TERMODINAMICA I"},
         {"codigo": "55000014", "nombre": "MECANICA"},
         {"codigo": "55000015", "nombre": "RESISTENCIA DE MATERIALES"},
@@ -91,7 +90,7 @@
         {"codigo": "55000019", "nombre": "AUTOMATICA"},
         {"codigo": "55000020", "nombre": "MECANICA DE FLUIDOS"},
         {"codigo": "55000021", "nombre": "AMPLIACION DE CALCULO"},
-        {"codigo": "50001002", "nombre": "ALGEBRA"},
+        {"codigo": "50001002", "nombre": "ALGEBRA (50001002)"},
         {"codigo": "53001234", "nombre": "SIDERURGIA"}
       ]
     }
