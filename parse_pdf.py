@@ -125,19 +125,32 @@ RE_ASIG_DEST_SIMPLE = re.compile(
 )
 
 
-def _parsear_header_tit(lineas_header: list[str]) -> tuple[str, str]:
-    """Extrae universidad y titulación de las líneas del encabezado de una titulación."""
-    texto = ' '.join(lineas_header).strip()
-    # Quitar paréntesis externos si los hay
-    texto = texto.strip('()')
-    # Formato esperado: "INSTITUCIÓN - UNIVERSIDAD - TITULACIÓN"
+def _parsear_header_tit(lineas_header: list[str]) -> tuple[str, str, str]:
+    """
+    Extrae universidad, centro y titulación del encabezado de una titulación.
+
+    Formato del PDF: (UNIVERSIDAD - CENTRO/ESCUELA - TITULACIÓN)
+      - P0: Universidad o institución principal (siempre la más amplia)
+      - P1: Centro, escuela o campus específico
+      - P2+: Titulación / grado
+
+    Devuelve: (universidad, centro, titulacion)
+    """
+    texto = ' '.join(lineas_header).strip().strip('()')
     partes = [p.strip() for p in texto.split(' - ')]
     if len(partes) >= 3:
-        return partes[1], ' - '.join(partes[2:])
+        universidad = partes[0]
+        centro      = partes[1]
+        titulacion  = ' - '.join(partes[2:])
     elif len(partes) == 2:
-        return partes[0], partes[1]
+        universidad = partes[0]
+        centro      = partes[0]   # mismo valor: no hay distinción
+        titulacion  = partes[1]
     else:
-        return texto, ''
+        universidad = texto
+        centro      = texto
+        titulacion  = ''
+    return universidad.strip(), centro.strip(), titulacion.strip()
 
 
 def parsear_bloque_origen(texto_origen: str) -> list[dict]:
@@ -153,11 +166,12 @@ def parsear_bloque_origen(texto_origen: str) -> list[dict]:
     def guardar_titulacion():
         if not header_actual:
             return
-        univ, tit = _parsear_header_tit(header_actual)
+        univ, centro, tit = _parsear_header_tit(header_actual)
         if univ:
             titulaciones.append({
-                "universidad": univ.strip(),
-                "titulacion":  tit.strip(),
+                "universidad":  univ.strip(),
+                "centro":       centro.strip(),
+                "titulacion":   tit.strip(),
                 "asigs_origen": list(asigs_actuales),
             })
 
@@ -310,6 +324,7 @@ def construir_registros(registros_raw: list[dict], codigo_grado: str, offset: in
 
         for tit in raw["titulaciones"]:
             universidad = tit["universidad"]
+            centro      = tit.get("centro", universidad)
             titulacion  = tit["titulacion"]
             asigs_info  = tit["asigs_origen"]  # [{nombre, tipo}]
 
@@ -362,6 +377,8 @@ def construir_registros(registros_raw: list[dict], codigo_grado: str, offset: in
                 "grado_destino":         {"codigo": codigo_grado, "nombre": nombre_grado},
                 "universidad_origen":    universidad,
                 "universidad_origen_norm": normalizar(universidad),
+                "centro_origen":         centro,
+                "centro_origen_norm":    normalizar(centro),
                 "titulacion_origen":     titulacion,
                 "titulacion_origen_norm": normalizar(titulacion),
                 "generacion":            "legacy",

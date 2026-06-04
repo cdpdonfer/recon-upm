@@ -314,13 +314,18 @@ function construirIndices() {
   DB.forEach(r => {
     const g = r.grado_destino.codigo;
     const u = r.universidad_origen;
-    const t = r.titulacion_origen;
+    // Mostrar centro entre paréntesis si difiere de la universidad
+    const tLabel = r.centro_origen && r.centro_origen !== r.universidad_origen
+      ? `${r.titulacion_origen} (${r.centro_origen})`
+      : r.titulacion_origen;
     IDX_GRADOS.add(g);
     IDX_UNIVS_TOTAL.add(u);
     if (!IDX_CASCADA[g]) IDX_CASCADA[g] = {};
     if (!IDX_CASCADA[g][u]) IDX_CASCADA[g][u] = {};
-    if (!IDX_CASCADA[g][u][t]) IDX_CASCADA[g][u][t] = new Set();
-    r.mapeos.forEach(m => { if (m.asig_origen) IDX_CASCADA[g][u][t].add(m.asig_origen); });
+    if (!IDX_CASCADA[g][u][tLabel]) IDX_CASCADA[g][u][tLabel] = new Set();
+    r.mapeos.forEach(m => { if (m.asig_origen) IDX_CASCADA[g][u][tLabel].add(m.asig_origen); });
+    // Guardar la label en el registro para usarla en búsqueda
+    r._titulacion_label = tLabel;
   });
 }
 
@@ -482,7 +487,7 @@ function buscar() {
     res = DB.filter(r => {
       if (qG && r.grado_destino.codigo !== qG) return false;
       if (qU && r.universidad_origen !== qU) return false;
-      if (qT && r.titulacion_origen !== qT) return false;
+      if (qT && r._titulacion_label !== qT) return false;
       if (qA && !r.mapeos.some(m => m.asig_origen === qA)) return false;
       if (soloRev && !r.mapeos.some(m => m.revisar)) return false;
       return true;
@@ -579,7 +584,10 @@ function renderDetalle(r) {
       return `<div class="mapeo-fila" data-idx="${idx}"><span class="chip chip-transferida">🔄</span><span class="mapeo-origen">${m.asig_origen}</span><span class="mapeo-flecha">→</span><span style="color:#718096;font-size:.85rem">transferida</span>${conf}${editBtn}</div>`;
     }
   }).join('');
-  return `<div class="detalle-box"><h4>📋 ${r.id} ${chip} <small style="font-weight:400;color:#718096;margin-left:.5rem">Fuente: ${r.fuente} · ${r.fecha_ingesta}</small></h4>${mapeos}</div>`;
+  const centroInfo = r.centro_origen && r.centro_origen !== r.universidad_origen
+    ? `<span style="color:#718096"> · Centro: ${r.centro_origen}</span>` : '';
+  const cursoInfo = r.curso_academico ? `<span style="color:#718096"> · Curso: ${r.curso_academico}</span>` : '';
+  return `<div class="detalle-box"><h4>📋 ${r.id} ${chip}${cursoInfo}${centroInfo}<br><small style="font-weight:400;color:#718096">Fuente: ${r.fuente} · Ingesta: ${r.fecha_ingesta}</small></h4>${mapeos}</div>`;
 }
 
 // ════════════════════════════════════════════════════════
