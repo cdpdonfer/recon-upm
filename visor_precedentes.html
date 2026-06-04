@@ -472,7 +472,7 @@ function renderTabla(res) {
 // ════════════════════════════════════════════════════════
 function toggleDetalle(btn, id) {
   const tr = btn.closest('tr');
-  const nxt = tr.nextSibling;
+  const nxt = tr.nextElementSibling;
   if (nxt && nxt.classList && nxt.classList.contains('fila-detalle')) { nxt.remove(); btn.textContent='▶ Ver'; return; }
   btn.textContent = '▼ Cerrar';
   const r = DB.find(x => x.id===id);
