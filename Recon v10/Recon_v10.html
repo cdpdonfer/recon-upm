@@ -426,6 +426,10 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
     <svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
     Informes
   </button>
+  <button class="nav-item" id="nav-resoluciones" onclick="showSection('resoluciones')">
+    <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="9" y1="7" x2="15" y2="7"/><line x1="9" y1="11" x2="15" y2="11"/><line x1="9" y1="15" x2="12" y2="15"/></svg>
+    Resoluciones
+  </button>
   <div class="nav-section">Análisis</div>
   <button class="nav-item" id="nav-estadisticas" onclick="showSection('estadisticas')">
     <svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
@@ -448,6 +452,7 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
   <div id="sec-convocatorias" class="section-content" style="display:none"></div>
   <div id="sec-correos"       class="section-content" style="display:none"></div>
   <div id="sec-informes"      class="section-content" style="display:none"></div>
+  <div id="sec-resoluciones"  class="section-content" style="display:none"></div>
   <div id="sec-estadisticas"  class="section-content" style="display:none"></div>
   <div id="sec-admin"         class="section-content" style="display:none"></div>
   <div id="sec-config"        class="section-content" style="display:none"></div>
@@ -1618,6 +1623,7 @@ function showSection(name) {
     convocatorias:  renderConvocatorias,
     correos:        renderCorreos,
     informes:       renderInformes,
+    resoluciones:   renderResoluciones,
     estadisticas:   renderEstadisticas,
     admin:          renderAdmin,
     config:         renderConfig,
@@ -11391,6 +11397,299 @@ async function corregirInforme(solId, asigIdx) {
   await updateSolicitud(solId, { asignaturas: newAsig, clasificacion: autoClassify(newAsig), estado: autoClassify(newAsig) });
   renderInformes();
 }
+// ── RESOLUCIONES — Panel de base de conocimiento ────────────────────────────
+async function renderResoluciones() {
+  const sec = document.getElementById('sec-resoluciones');
+  sec.innerHTML = `<div style="padding:40px;text-align:center;color:var(--tx3)"><div class="spin"></div><div style="margin-top:8px">Cargando resoluciones…</div></div>`;
+
+  const solicitudes = await getAllSolicitudes();
+
+  // Recopilar todas las resoluciones aprendidas
+  const rows = [];
+  solicitudes.forEach(s => {
+    const alumno     = `${s.personalData?.apellidos||''} ${s.personalData?.nombre||''}`.trim();
+    const univ       = s.personalData?.universidad_origen || '—';
+    const tit        = s.personalData?.titulacion_origen  || '—';
+    const grado      = detectGradoFromSol(s) || '—';
+    (s.asignaturas||[]).forEach((a, ai) => {
+      const tieneGestor  = a._bloqueada && ['favorable','desfavorable','normativa','transferida','no_equivalente','en_duda'].includes(a.estado_asig);
+      const tieneInforme = !!a._informe;
+      if (!tieneGestor && !tieneInforme) return;
+      rows.push({
+        solId: s.id, asigIdx: ai,
+        alumno, univ, tit, grado,
+        codigo_upm: a.codigo_upm || '',
+        nombre_upm: a.nombre_upm || '',
+        origen:     (a.origen||[]).filter(o=>o.nombre_orig),
+        estado:     a.estado_asig || '',
+        resolucion: a.resolucion  || '',
+        motivacion: a.motivacion  || '',
+        bloqueada:  !!a._bloqueada,
+        informe:    a._informe || null,
+        ponente:    a.ponente_pie || a.email_ponente || '',
+      });
+    });
+  });
+
+  window._resolucionesAll = rows;
+
+  sec.innerHTML = `
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px">
+    <h2 style="font-size:18px;font-weight:700;margin:0">📚 Resoluciones aprendidas</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-secondary btn-sm" onclick="exportResolucionesExcel()">⬇ Excel</button>
+      <button class="btn btn-secondary btn-sm" onclick="exportResolucionesWord()">⬇ Word</button>
+    </div>
+  </div>
+
+  <!-- Filtros -->
+  <div class="card" style="margin-bottom:14px">
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;padding:4px 0">
+      <div>
+        <label class="form-label" style="font-size:11px">Plan de destino</label>
+        <select id="rf-grado" class="form-input" style="width:120px" onchange="filtrarResoluciones()">
+          <option value="">Todos</option>
+          <option value="05IQ">05IQ — Química</option>
+          <option value="05IR">05IR — Organización</option>
+          <option value="05TI">05TI — Tecnologías</option>
+        </select>
+      </div>
+      <div>
+        <label class="form-label" style="font-size:11px">Asignatura destino UPM</label>
+        <input id="rf-dest" class="form-input" style="width:200px" placeholder="Nombre o código…" oninput="filtrarResoluciones()">
+      </div>
+      <div>
+        <label class="form-label" style="font-size:11px">Asignatura origen</label>
+        <input id="rf-orig" class="form-input" style="width:180px" placeholder="Nombre…" oninput="filtrarResoluciones()">
+      </div>
+      <div>
+        <label class="form-label" style="font-size:11px">Titulación origen</label>
+        <input id="rf-tit" class="form-input" style="width:180px" placeholder="Nombre…" oninput="filtrarResoluciones()">
+      </div>
+      <div>
+        <label class="form-label" style="font-size:11px">Estado</label>
+        <select id="rf-estado" class="form-input" style="width:130px" onchange="filtrarResoluciones()">
+          <option value="">Todos</option>
+          <option value="favorable">Favorable</option>
+          <option value="desfavorable">Desfavorable</option>
+          <option value="normativa">Normativa</option>
+          <option value="transferida">Transferida</option>
+          <option value="en_duda">En duda</option>
+        </select>
+      </div>
+      <div>
+        <label class="form-label" style="font-size:11px">Fuente</label>
+        <select id="rf-fuente" class="form-input" style="width:130px" onchange="filtrarResoluciones()">
+          <option value="">Ambas</option>
+          <option value="gestor">🔒 Gestor</option>
+          <option value="informe">📄 Informe</option>
+        </select>
+      </div>
+      <button class="btn btn-secondary btn-sm" onclick="limpiarFiltrosResoluciones()" style="align-self:flex-end">✕ Limpiar</button>
+    </div>
+  </div>
+
+  <div id="resoluciones-tabla"></div>`;
+
+  filtrarResoluciones();
+}
+
+function limpiarFiltrosResoluciones() {
+  ['rf-grado','rf-dest','rf-orig','rf-tit','rf-estado','rf-fuente'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  filtrarResoluciones();
+}
+
+function filtrarResoluciones() {
+  const grado  = document.getElementById('rf-grado')?.value  || '';
+  const dest   = norm(document.getElementById('rf-dest')?.value  || '');
+  const orig   = norm(document.getElementById('rf-orig')?.value  || '');
+  const tit    = norm(document.getElementById('rf-tit')?.value   || '');
+  const estado = document.getElementById('rf-estado')?.value || '';
+  const fuente = document.getElementById('rf-fuente')?.value || '';
+
+  const rows = (window._resolucionesAll || []).filter(r => {
+    if (grado  && r.grado   !== grado)  return false;
+    if (estado && r.estado  !== estado) return false;
+    if (fuente === 'gestor'  && !r.bloqueada)  return false;
+    if (fuente === 'informe' && !r.informe)    return false;
+    if (dest   && !norm(r.nombre_upm).includes(dest) && !norm(r.codigo_upm).includes(dest)) return false;
+    if (orig   && !r.origen.some(o => norm(o.nombre_orig).includes(orig))) return false;
+    if (tit    && !norm(r.tit).includes(tit)) return false;
+    return true;
+  });
+
+  const contenedor = document.getElementById('resoluciones-tabla');
+  if (!contenedor) return;
+
+  if (!rows.length) {
+    contenedor.innerHTML = `<div class="card"><div style="padding:24px;text-align:center;color:var(--tx3);font-size:13px">
+      No hay resoluciones que coincidan con los filtros aplicados.</div></div>`;
+    return;
+  }
+
+  const filas = rows.map(r => {
+    const origHtml = r.origen.map(o => {
+      const tipo = o._precTipo || '';
+      const col  = tipo === 'Transferencia' ? 'var(--red)' : tipo === 'Reconocimiento' ? 'var(--green)' : 'var(--tx2)';
+      return `<div style="font-size:11px;color:${col}">${o.codigo_orig?`<span class="code" style="font-size:10px">${o.codigo_orig}</span> `:''}${o.nombre_orig}</div>`;
+    }).join('');
+
+    const porqueHtml = [
+      r.resolucion ? `<strong>${r.resolucion}</strong>` : '',
+      r.motivacion ? `<span style="color:var(--tx2)">${r.motivacion.substring(0,120)}${r.motivacion.length>120?'…':''}</span>` : '',
+      r.informe?.motivo ? `<span style="color:var(--tx3);font-style:italic">📄 ${r.informe.motivo.substring(0,120)}${r.informe.motivo.length>120?'…':''}</span>` : '',
+    ].filter(Boolean).join('<br>');
+
+    const fuenteBadges = [
+      r.bloqueada ? `<span style="font-size:10px;background:var(--amber);color:#000;padding:1px 5px;border-radius:3px;font-weight:600">🔒 Gestor</span>` : '',
+      r.informe   ? `<span style="font-size:10px;background:var(--blue);color:#fff;padding:1px 5px;border-radius:3px;font-weight:600">📄 Informe</span>` : '',
+    ].filter(Boolean).join(' ');
+
+    const estadoPill = statePill(r.estado);
+
+    return `<tr>
+      <td style="font-size:11px;white-space:nowrap">
+        ${r.grado ? `<span class="code" style="font-size:10px">${r.grado}</span>` : ''}
+      </td>
+      <td>
+        ${r.codigo_upm?`<span class="code" style="font-size:10px">${r.codigo_upm}</span> `:''}
+        <span style="font-size:12px;font-weight:500">${r.nombre_upm||'—'}</span>
+      </td>
+      <td>${origHtml||'<span style="color:var(--tx3)">—</span>'}</td>
+      <td style="font-size:11px;color:var(--tx2)">
+        <div>${r.univ}</div>
+        <div style="color:var(--tx3);font-style:italic">${r.tit}</div>
+      </td>
+      <td>${estadoPill}</td>
+      <td style="font-size:11px;max-width:240px;line-height:1.4">${porqueHtml||'—'}</td>
+      <td style="font-size:11px">${fuenteBadges}</td>
+      <td>
+        <a href="#" onclick="event.preventDefault();goToSolicitudDetail(${r.solId})"
+           style="color:var(--blue);font-size:12px;white-space:nowrap">${r.alumno||'—'}</a>
+        ${r.ponente?`<div style="font-size:10px;color:var(--tx3)">${r.ponente}</div>`:''}
+      </td>
+    </tr>`;
+  }).join('');
+
+  contenedor.innerHTML = `
+  <div class="card">
+    <div class="card-header">
+      <h2>Resultados</h2>
+      <span class="badge b-blue">${rows.length}</span>
+      <div style="margin-left:auto;display:flex;gap:6px">
+        <button class="btn btn-secondary btn-sm" onclick="exportResolucionesExcel(true)">⬇ Excel (filtrado)</button>
+        <button class="btn btn-secondary btn-sm" onclick="exportResolucionesWord(true)">⬇ Word (filtrado)</button>
+      </div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr>
+        <th style="font-size:11px">Plan</th>
+        <th style="font-size:11px">Asignatura UPM destino</th>
+        <th style="font-size:11px">Asignatura origen</th>
+        <th style="font-size:11px">Universidad / Titulación origen</th>
+        <th style="font-size:11px">Estado</th>
+        <th style="font-size:11px">Por qué</th>
+        <th style="font-size:11px">Fuente</th>
+        <th style="font-size:11px">Alumno/a</th>
+      </tr></thead>
+      <tbody>${filas}</tbody>
+    </table></div>
+  </div>`;
+}
+
+// ── Exportar resoluciones a Excel ────────────────────────────────────────────
+function exportResolucionesExcel(soloFiltrado = false) {
+  const rows = soloFiltrado ? _resolucionesFiltradasActuales() : (window._resolucionesAll || []);
+  if (!rows.length) { alert('No hay datos para exportar.'); return; }
+
+  const wb = XLSX.utils.book_new();
+  const data = [['Plan','Código UPM','Asignatura UPM','Asignatura Origen','Cód. Origen','Universidad Origen','Titulación Origen','Estado','Resolución','Motivación','Motivo Informe','Ponente','Alumno/a','Fuente']];
+  rows.forEach(r => {
+    const origs = r.origen.length ? r.origen : [{}];
+    origs.forEach(o => {
+      data.push([
+        r.grado, r.codigo_upm, r.nombre_upm,
+        o.nombre_orig||'', o.codigo_orig||'',
+        r.univ, r.tit,
+        r.estado, r.resolucion, r.motivacion,
+        r.informe?.motivo||'',
+        r.ponente, r.alumno,
+        [r.bloqueada?'Gestor':'', r.informe?'Informe':''].filter(Boolean).join('+'),
+      ]);
+    });
+  });
+  const ws = XLSX.utils.aoa_to_sheet(data);
+  ws['!cols'] = [6,8,22,22,8,22,20,12,14,30,30,20,20,10].map(w=>({wch:w}));
+  XLSX.utils.book_append_sheet(wb, ws, 'Resoluciones');
+  XLSX.writeFile(wb, `resoluciones-${new Date().toISOString().slice(0,10)}.xlsx`);
+}
+
+// ── Exportar resoluciones a Word (DOCX) ──────────────────────────────────────
+async function exportResolucionesWord(soloFiltrado = false) {
+  const rows = soloFiltrado ? _resolucionesFiltradasActuales() : (window._resolucionesAll || []);
+  if (!rows.length) { alert('No hay datos para exportar.'); return; }
+
+  const { Document, Paragraph, Table, TableRow, TableCell, TextRun,
+          HeadingLevel, AlignmentType, WidthType, BorderStyle, Packer } = docx;
+
+  const headerCells = ['Plan','Asig. UPM','Origen','Univ./Titulación','Estado','Por qué','Alumno/a'].map(txt =>
+    new TableCell({ children:[new Paragraph({children:[new TextRun({text:txt,bold:true,size:18})],alignment:AlignmentType.CENTER})],
+      shading:{fill:'2563EB'}, width:{size:1,type:WidthType.AUTO} })
+  );
+
+  const colorEstado = { favorable:'22C55E', desfavorable:'EF4444', normativa:'3B82F6',
+    transferida:'F97316', en_duda:'F59E0B', pendiente:'94A3B8' };
+
+  const dataRows = rows.map(r => {
+    const origText = r.origen.map(o=>`${o.codigo_orig?o.codigo_orig+' ':''}${o.nombre_orig}`).join('\n') || '—';
+    const porQueText = [r.resolucion, r.motivacion, r.informe?.motivo?`[Informe] ${r.informe.motivo}`:''].filter(Boolean).join('\n');
+    return new TableRow({ children:[
+      new TableCell({children:[new Paragraph({children:[new TextRun({text:r.grado||'—',size:16})]})]}),
+      new TableCell({children:[new Paragraph({children:[new TextRun({text:`${r.codigo_upm||''} ${r.nombre_upm||''}`.trim(),size:16})]}),]}),
+      new TableCell({children:[new Paragraph({children:[new TextRun({text:origText,size:16})]})]}),
+      new TableCell({children:[new Paragraph({children:[new TextRun({text:`${r.univ}\n${r.tit}`,size:16})]})]}),
+      new TableCell({children:[new Paragraph({children:[new TextRun({text:r.estado||'',size:16,color:colorEstado[r.estado]||'000000',bold:true})]})]}),
+      new TableCell({children:[new Paragraph({children:[new TextRun({text:porQueText||'—',size:16})]})]}),
+      new TableCell({children:[new Paragraph({children:[new TextRun({text:r.alumno||'—',size:16})]})]}),
+    ]});
+  });
+
+  const doc = new Document({ sections:[{ children:[
+    new Paragraph({text:'Resoluciones aprendidas — ReconUPM v10', heading:HeadingLevel.HEADING_1}),
+    new Paragraph({text:`Exportado el ${new Date().toLocaleDateString('es-ES')} · ${rows.length} registro(s)`, spacing:{after:300}}),
+    new Table({ rows:[new TableRow({children:headerCells, tableHeader:true}), ...dataRows],
+      width:{size:100,type:WidthType.PERCENTAGE} }),
+  ]}]});
+
+  const blob = await Packer.toBlob(doc);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `resoluciones-${new Date().toISOString().slice(0,10)}.docx`;
+  a.click(); URL.revokeObjectURL(a.href);
+}
+
+function _resolucionesFiltradasActuales() {
+  const grado  = document.getElementById('rf-grado')?.value  || '';
+  const dest   = norm(document.getElementById('rf-dest')?.value  || '');
+  const orig   = norm(document.getElementById('rf-orig')?.value  || '');
+  const tit    = norm(document.getElementById('rf-tit')?.value   || '');
+  const estado = document.getElementById('rf-estado')?.value || '';
+  const fuente = document.getElementById('rf-fuente')?.value || '';
+  return (window._resolucionesAll || []).filter(r => {
+    if (grado  && r.grado   !== grado)  return false;
+    if (estado && r.estado  !== estado) return false;
+    if (fuente === 'gestor'  && !r.bloqueada)  return false;
+    if (fuente === 'informe' && !r.informe)    return false;
+    if (dest   && !norm(r.nombre_upm).includes(dest) && !norm(r.codigo_upm).includes(dest)) return false;
+    if (orig   && !r.origen.some(o => norm(o.nombre_orig).includes(orig))) return false;
+    if (tit    && !norm(r.tit).includes(tit)) return false;
+    return true;
+  });
+}
+
 async function renderEstadisticas() {
   const sec = document.getElementById('sec-estadisticas');
   const [solicitudes, convocatorias] = await Promise.all([getAllSolicitudes(), getAllConvocatorias()]);
