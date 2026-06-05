@@ -120,6 +120,48 @@
   }
   .btn-resumen { background: #553c9a; color: white; }
   .btn-resumen.activo { background: #44337a; }
+
+  /* ── Modal de edición masiva ── */
+  #modal-overlay {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,.5); z-index: 9000;
+    align-items: center; justify-content: center;
+  }
+  #modal-overlay.visible { display: flex; }
+  #modal-box {
+    background: white; border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.3);
+    width: min(700px, 95vw); max-height: 85vh; display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  #modal-header {
+    background: var(--azul); color: white; padding: 1rem 1.5rem;
+    display: flex; justify-content: space-between; align-items: center; flex-shrink: 0;
+  }
+  #modal-header h3 { font-size: 1rem; margin: 0; }
+  #modal-body { padding: 1.2rem 1.5rem; overflow-y: auto; flex: 1; }
+  #modal-footer {
+    padding: .9rem 1.5rem; border-top: 1px solid var(--borde);
+    display: flex; gap: .6rem; align-items: center; flex-shrink: 0; flex-wrap: wrap;
+  }
+  .modal-tabla { width: 100%; border-collapse: collapse; font-size: .86rem; margin-top: .8rem; }
+  .modal-tabla th { background: #f7fafc; padding: .5rem .7rem; text-align: left; font-size: .8rem; color: #4a5568; }
+  .modal-tabla td { padding: .5rem .7rem; border-bottom: 1px solid var(--borde); vertical-align: middle; }
+  .modal-tabla tr:hover td { background: #ebf8ff; }
+  .modal-cb { width: 17px; height: 17px; cursor: pointer; accent-color: var(--azul); }
+  .btn-modal-all   { background: var(--azul); color: white; border: none; border-radius: 7px; padding: .55rem 1.1rem; font-size: .87rem; cursor: pointer; font-weight: 600; }
+  .btn-modal-ok    { background: var(--verde); color: white; border: none; border-radius: 7px; padding: .55rem 1.1rem; font-size: .87rem; cursor: pointer; font-weight: 600; }
+  .btn-modal-cancel{ background: #e53e3e; color: white; border: none; border-radius: 7px; padding: .55rem 1.1rem; font-size: .87rem; cursor: pointer; font-weight: 600; }
+  .btn-modal-none  { background: #718096; color: white; border: none; border-radius: 7px; padding: .55rem 1.1rem; font-size: .87rem; cursor: pointer; }
+  .edit-inline-select {
+    border: 1.5px solid var(--azul-l); border-radius: 6px; font-size: .84rem;
+    padding: .3rem .5rem; min-width: 200px; max-width: 300px;
+  }
+  .btn-edit-row {
+    background: none; border: 1px solid #bee3f8; border-radius: 5px;
+    padding: .2rem .55rem; font-size: .78rem; cursor: pointer; color: var(--azul-l);
+    white-space: nowrap;
+  }
+  .btn-edit-row:hover { background: #ebf8ff; }
   .acciones-busqueda { display: flex; gap: .75rem; align-items: center; margin-top: 1.2rem; flex-wrap: wrap; }
   #barra-resultados {
     background: white; border-radius: 10px;
@@ -352,6 +394,23 @@
     <p>No hay precedentes para esta combinación. En reconv11 se activará el flujo de solicitud de informe al profesor.</p>
   </div>
 
+</div>
+
+<!-- Modal edición masiva -->
+<div id="modal-overlay">
+  <div id="modal-box">
+    <div id="modal-header">
+      <h3 id="modal-titulo">Edición de mapeo</h3>
+      <button onclick="cerrarModal()" style="background:none;border:none;color:white;font-size:1.3rem;cursor:pointer;line-height:1">✕</button>
+    </div>
+    <div id="modal-body"></div>
+    <div id="modal-footer">
+      <button class="btn-modal-all"    onclick="modalSelAll(true)">☑ Seleccionar todos</button>
+      <button class="btn-modal-none"   onclick="modalSelAll(false)">☐ Deseleccionar todos</button>
+      <button class="btn-modal-ok"     onclick="modalAplicar()">✅ Aplicar selección</button>
+      <button class="btn-modal-cancel" onclick="cerrarModal()">✖ Cancelar</button>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -1009,30 +1068,32 @@ function toggleResumenDetalle(fila, tipo, keyValue) {
   const tr = document.createElement('tr');
   tr.className = 'resumen-sub';
   tr.innerHTML = `<td colspan="5" style="padding:0;border-top:2px solid ${colorBorde}">
-    <div style="max-height:320px;overflow-y:auto">
-    <table style="width:100%;font-size:.82rem;border-collapse:collapse;background:${colorFondo}">
-      <thead>
-        <tr style="background:${colorBorde}">
-          <th style="padding:.4rem .6rem;text-align:left;white-space:nowrap">Nº Prec.</th>
-          <th style="padding:.4rem .6rem;text-align:left">Universidad origen</th>
-          <th style="padding:.4rem .6rem;text-align:left">Titulación</th>
-          <th style="padding:.4rem .6rem;text-align:left">Curso</th>
-          <th style="padding:.4rem .6rem;text-align:left">Asig. origen</th>
-          ${tipo==='reconocida' ? '<th style="padding:.4rem .6rem;text-align:left">Asig. destino</th>' : ''}
-          <th style="padding:.4rem .6rem;text-align:left">Tipo</th>
-        </tr>
-      </thead>
+    <div style="max-height:380px;overflow-y:auto">
+    <table class="sub-edit-tabla" style="width:100%;font-size:.82rem;border-collapse:collapse;background:${colorFondo}">
+      <thead><tr style="background:${colorBorde}">
+        <th style="padding:.4rem .6rem;white-space:nowrap">Nº Prec.</th>
+        <th style="padding:.4rem .6rem">Universidad</th>
+        <th style="padding:.4rem .6rem">Titulación</th>
+        <th style="padding:.4rem .6rem">Curso</th>
+        <th style="padding:.4rem .6rem">Asig. origen</th>
+        ${tipo==='reconocida' ? '<th style="padding:.4rem .6rem">Asig. destino</th>' : ''}
+        <th style="padding:.4rem .6rem">Tipo</th>
+        <th style="padding:.4rem .6rem"></th>
+      </tr></thead>
       <tbody>
-        ${filas.map(f => `<tr style="border-bottom:1px solid ${colorBorde}">
+        ${filas.map((f,i) => `<tr data-rid="${f._r.id}" data-midx="${f._r.mapeos.indexOf(f._m)}" style="border-bottom:1px solid ${colorBorde}">
           <td style="padding:.3rem .6rem;font-family:monospace;white-space:nowrap;font-size:.78rem">${f.ref}</td>
-          <td style="padding:.3rem .6rem;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${f.universidad}${f.centro && f.centro!==f.universidad?' · '+f.centro:''}">${f.universidad}</td>
-          <td style="padding:.3rem .6rem;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.78rem" title="${f.titulacion}">${f.titulacion}</td>
+          <td style="padding:.3rem .6rem;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${f.universidad}">${f.universidad}</td>
+          <td style="padding:.3rem .6rem;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.78rem" title="${f.titulacion}">${f.titulacion}</td>
           <td style="padding:.3rem .6rem;font-size:.78rem;white-space:nowrap">${f.curso}</td>
           <td style="padding:.3rem .6rem;font-weight:600;color:${tipo==='transferida'?'#c53030':'inherit'}">${f.asig_orig}</td>
           ${tipo==='reconocida' ? `<td style="padding:.3rem .6rem;color:var(--verde);font-size:.78rem">${f.asig_dest}</td>` : ''}
           <td style="padding:.3rem .6rem">
             <span class="chip ${f.tipo_mapeo==='relacional'?'chip-relacional':f.tipo_mapeo==='validado'?'chip-validado':'chip-inferido'}" style="font-size:.7rem">${f.tipo_mapeo}</span>
-            ${f.revisar} ${f.confianza?`<span style="color:#a0aec0;font-size:.72rem">${f.confianza}</span>`:''}
+            ${f.revisar}${f.confianza?` <span style="color:#a0aec0;font-size:.72rem">${f.confianza}</span>`:''}
+          </td>
+          <td style="padding:.3rem .4rem;white-space:nowrap">
+            <button class="btn-edit-row" onclick="abrirEdicionFila('${f._r.id}',${f._r.mapeos.indexOf(f._m)},'${f._r.grado_destino.codigo}')">✏️ Editar</button>
           </td>
         </tr>`).join('')}
       </tbody>
@@ -1041,6 +1102,176 @@ function toggleResumenDetalle(fila, tipo, keyValue) {
   </td>`;
   fila.insertAdjacentElement('afterend', tr);
 }
+
+// ════════════════════════════════════════════════════════
+// EDICIÓN DESDE RESUMEN + MODAL BULK
+// ════════════════════════════════════════════════════════
+
+let _mc = null; // modal correction state
+
+function abrirEdicionFila(registroId, mapeoIdx, codigoGrado) {
+  const r = DB.find(x => x.id === registroId);
+  if (!r) return;
+  const m = r.mapeos[mapeoIdx];
+  if (!m) return;
+  const asigsDest = obtenerAsigsDest(codigoGrado);
+  const opts = asigsDest.map(a =>
+    '<option value="' + a.codigo + '"' + (m.asig_destino && m.asig_destino.codigo === a.codigo ? ' selected' : '') + '>' +
+    a.nombre + ' [' + a.codigo + ']</option>'
+  ).join('');
+
+  _mc = { registroId, mapeoIdx, codigoGrado,
+    asigOrigenNorm: norm(m.asig_origen || ''),
+    estadoActual: m.estado,
+    codigoDestinoActual: m.asig_destino ? m.asig_destino.codigo : null };
+
+  document.getElementById('modal-titulo').textContent = '✏️ Editar: "' + (m.asig_origen || '—') + '"';
+  document.getElementById('modal-body').innerHTML =
+    '<p style="margin-bottom:.8rem;color:#4a5568;font-size:.9rem">' +
+    '<strong>' + numRef(r) + '</strong> &middot; ' + r.universidad_origen + '<br>' +
+    'Origen: <strong>' + (m.asig_origen || '—') + '</strong> &middot; Estado: <em>' + m.estado + '</em>' +
+    (m.confianza ? ' &middot; confianza: ' + Math.round(m.confianza * 100) + '%' : '') +
+    '</p>' +
+    '<label style="display:block;font-size:.85rem;font-weight:600;margin-bottom:.4rem">Nueva asignatura destino:</label>' +
+    '<select id="edit-modal-dest" style="width:100%;padding:.55rem .8rem;border:1.5px solid var(--azul-l);border-radius:8px;font-size:.9rem">' +
+    '<option value="">❌ Marcar como TRANSFERIDA</option>' + opts + '</select>' +
+    '<p id="modal-aviso" style="margin-top:.8rem;color:#744210;background:#fefcbf;border-radius:6px;padding:.6rem .9rem;font-size:.84rem;display:none"></p>';
+
+  function actualizarAviso() {
+    const idents = encontrarCasosIdenticos(_mc.asigOrigenNorm, _mc.codigoDestinoActual, _mc.estadoActual)
+      .filter(c => !(c.r.id === registroId && c.idx === mapeoIdx));
+    const av = document.getElementById('modal-aviso');
+    if (idents.length) {
+      av.style.display = '';
+      av.textContent = '⚠️ Hay ' + idents.length + ' caso' + (idents.length > 1 ? 's' : '') +
+        ' idéntico' + (idents.length > 1 ? 's' : '') + ' más con este mismo mapeo inferido.';
+    } else { av.style.display = 'none'; }
+  }
+  document.getElementById('edit-modal-dest').addEventListener('change', actualizarAviso);
+  actualizarAviso();
+
+  document.getElementById('modal-footer').innerHTML =
+    '<button class="btn-modal-ok"     onclick="modalAplicarUno()">✅ Solo a este</button>' +
+    '<button class="btn-modal-all"    onclick="abrirModalIdenticos()">⚡ Casos idénticos...</button>' +
+    '<button class="btn-modal-cancel" onclick="cerrarModal()">✖ Cancelar</button>';
+
+  document.getElementById('modal-overlay').classList.add('visible');
+}
+
+function modalAplicarUno() {
+  if (!_mc) return;
+  const cod = document.getElementById('edit-modal-dest').value;
+  aplicarCorreccion(_mc.registroId, _mc.mapeoIdx, cod, _mc.codigoGrado);
+  cerrarModal();
+  if (RESUMEN_VISIBLE) renderResumen();
+  mostrarStats();
+}
+
+function abrirModalIdenticos() {
+  if (!_mc) return;
+  const nuevoCodigo = document.getElementById('edit-modal-dest') ? document.getElementById('edit-modal-dest').value : '';
+  _mc.nuevoCodigo = nuevoCodigo;
+  const asigsDest = obtenerAsigsDest(_mc.codigoGrado);
+  const nuevaDest = nuevoCodigo
+    ? ((asigsDest.find(a => a.codigo === nuevoCodigo) || {}).nombre || nuevoCodigo)
+    : '❌ TRANSFERIDA';
+  const casos = encontrarCasosIdenticos(_mc.asigOrigenNorm, _mc.codigoDestinoActual, _mc.estadoActual);
+  _mc.casos = casos;
+  const r0 = DB.find(x => x.id === _mc.registroId);
+  const m0 = r0 ? r0.mapeos[_mc.mapeoIdx] : null;
+  document.getElementById('modal-titulo').textContent =
+    '⚡ ' + casos.length + ' casos idénticos: "' + (m0 ? m0.asig_origen : '') + '" → ' + nuevaDest;
+
+  const rows = casos.map(function(c, i) {
+    const esSelf = c.r.id === _mc.registroId && c.idx === _mc.mapeoIdx;
+    return '<tr>' +
+      '<td style="text-align:center;padding:.4rem .5rem">' +
+      '<input type="checkbox" class="modal-cb" id="mcb-' + i + '" ' + (esSelf ? 'checked disabled title="Registro editado"' : 'checked') + '></td>' +
+      '<td style="padding:.4rem .6rem;font-family:monospace;font-size:.8rem;white-space:nowrap">' + numRef(c.r) + '</td>' +
+      '<td style="padding:.4rem .6rem;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + c.r.universidad_origen + '">' + c.r.universidad_origen + '</td>' +
+      '<td style="padding:.4rem .6rem;font-size:.78rem;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + c.r.titulacion_origen + '">' + c.r.titulacion_origen + '</td>' +
+      '<td style="padding:.4rem .6rem;font-size:.78rem">' + (c.r.curso_academico || '') + '</td>' +
+      '<td style="padding:.4rem .6rem;font-weight:600">' + c.m.asig_origen + '</td>' +
+      '</tr>';
+  }).join('');
+
+  document.getElementById('modal-body').innerHTML =
+    '<p style="color:#4a5568;font-size:.88rem;margin-bottom:.8rem">Corrección: <strong>' + (m0 ? m0.asig_origen : '') +
+    '</strong> → <strong style="color:var(--verde)">' + nuevaDest + '</strong></p>' +
+    '<table class="modal-tabla"><thead><tr>' +
+    '<th style="width:36px">✓</th><th>Nº Prec.</th><th>Universidad</th><th>Titulación</th><th>Curso</th><th>Asig. origen</th>' +
+    '</tr></thead><tbody>' + rows + '</tbody></table>';
+
+  document.getElementById('modal-footer').innerHTML =
+    '<button class="btn-modal-all"    onclick="modalSelAll(true)">☑ Todos</button>' +
+    '<button class="btn-modal-none"   onclick="modalSelAll(false)">☐ Ninguno</button>' +
+    '<button class="btn-modal-ok"     onclick="modalAplicar()">✅ Aplicar selección</button>' +
+    '<button class="btn-modal-cancel" onclick="cerrarModal()">✖ Cancelar</button>';
+}
+
+function encontrarCasosIdenticos(asigOrigenNorm, codigoDestino, estadoActual) {
+  const casos = [];
+  RESULTADOS.forEach(function(r) {
+    r.mapeos.forEach(function(m, idx) {
+      if (norm(m.asig_origen || '') === asigOrigenNorm
+          && (codigoDestino ? (m.asig_destino && m.asig_destino.codigo === codigoDestino) : !m.asig_destino)
+          && m.estado === estadoActual) {
+        casos.push({ r, m, idx });
+      }
+    });
+  });
+  return casos;
+}
+
+function modalSelAll(estado) {
+  document.querySelectorAll('.modal-cb:not(:disabled)').forEach(function(cb) { cb.checked = estado; });
+}
+
+function modalAplicar() {
+  if (!_mc || !_mc.casos) { cerrarModal(); return; }
+  var aplicados = 0;
+  _mc.casos.forEach(function(c, i) {
+    const cb = document.getElementById('mcb-' + i);
+    if (cb && cb.checked) { aplicarCorreccion(c.r.id, c.idx, _mc.nuevoCodigo, _mc.codigoGrado); aplicados++; }
+  });
+  cerrarModal();
+  document.querySelectorAll('.resumen-sub').forEach(function(s) { s.remove(); });
+  document.querySelectorAll('.resumen-fila td:first-child').forEach(function(td) { if (td.textContent === '▼') td.textContent = '►'; });
+  if (RESUMEN_VISIBLE) renderResumen();
+  mostrarStats();
+  if (aplicados > 0) {
+    CAMBIOS_PENDIENTES['__bulk__'] = true;
+    document.getElementById('btn-guardar').style.display = '';
+  }
+}
+
+function aplicarCorreccion(registroId, mapeoIdx, nuevoCodigo, codigoGrado) {
+  const r = DB.find(function(x) { return x.id === registroId; });
+  if (!r) return;
+  const m = r.mapeos[mapeoIdx];
+  if (!m) return;
+  if (nuevoCodigo) {
+    const asig = obtenerAsigsDest(codigoGrado).find(function(a) { return a.codigo === nuevoCodigo; });
+    m.asig_destino = { codigo: (asig ? asig.codigo : nuevoCodigo), nombre: (asig ? asig.nombre : nuevoCodigo) };
+    m.estado = 'reconocida';
+  } else {
+    m.asig_destino = null;
+    m.estado = 'transferida';
+  }
+  m.tipo_mapeo = 'validado';
+  m.confianza  = 1.0;
+  delete m.revisar;
+  CAMBIOS_PENDIENTES[registroId] = true;
+}
+
+function cerrarModal() {
+  document.getElementById('modal-overlay').classList.remove('visible');
+  _mc = null;
+}
+
+document.addEventListener('click', function(e) {
+  if (e.target.id === 'modal-overlay') cerrarModal();
+});
 
 // ════════════════════════════════════════════════════════
 // COMBOBOX CON BÚSQUEDA
