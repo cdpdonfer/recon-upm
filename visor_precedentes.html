@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Visor de Precedentes — Recon</title>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.min.js"></script>
+<script src="https://unpkg.com/docx@8.5.0/build/index.min.js"></script>
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -976,46 +976,116 @@ function _calcularResumenDatos() {
 // ════════════════════════════════════════════════════════
 async function exportarWord() {
   if (!RESULTADOS.length) { alert('Realiza una búsqueda primero.'); return; }
-  if (typeof docx === 'undefined') { alert('Librería Word no cargada. Comprueba la conexión.'); return; }
-  const { Document, Paragraph, Table, TableRow, TableCell, TextRun, WidthType, HeadingLevel } = docx;
-  const children = [
+  if (typeof docx === 'undefined') { alert('Librería Word no cargada. Comprueba conexión a Internet.'); return; }
+
+  const { Document, Paragraph, Table, TableRow, TableCell, TextRun,
+          WidthType, HeadingLevel, BorderStyle, AlignmentType } = docx;
+
+  // Helper para crear celda con texto simple
+  const celda = (texto, negrita) => new TableCell({
+    children: [new Paragraph({ children: [new TextRun({ text: String(texto || ''), bold: !!negrita })] })],
+    margins: { top: 60, bottom: 60, left: 80, right: 80 }
+  });
+
+  const fecha = new Date().toLocaleDateString('es-ES');
+  const children = [];
+
+  // ── Cabecera del documento ──────────────────────────────────
+  children.push(
     new Paragraph({ text: 'Informe de Precedentes de Reconocimiento', heading: HeadingLevel.HEADING_1 }),
-    new Paragraph({ children: [new TextRun({ text: 'Fecha: '+new Date().toLocaleDateString('es-ES'), italics: true })] }),
+    new Paragraph({ children: [new TextRun({ text: 'Fecha: ' + fecha, italics: true, color: '718096' })] }),
     new Paragraph({ text: '' }),
-  ];
-  for (const r of RESULTADOS) {
-    const rec = r.mapeos.filter(m => m.estado==='reconocida');
-    const tra = r.mapeos.filter(m => m.estado==='transferida');
-    children.push(
-      new Paragraph({ text: 'Precedente '+numRef(r), heading: HeadingLevel.HEADING_2 }),
-      new Paragraph({ children: [new TextRun({text:'Universidad de origen: ',bold:true}), new TextRun(r.universidad_origen)] }),
-      new Paragraph({ children: [new TextRun({text:'Titulación de origen: ',bold:true}), new TextRun(r.titulacion_origen)] }),
-      new Paragraph({ children: [new TextRun({text:'Grado destino: ',bold:true}), new TextRun(r.grado_destino.nombre+' ('+r.grado_destino.codigo+')')] }),
-    );
-    if (rec.length) {
+  );
+
+  if (RESUMEN_VISIBLE) {
+    // ── Exportar RESUMEN (deduplicado) ─────────────────────────
+    const { mapaRec, mapaTra } = _calcularResumenDatos();
+    const filasRec = Object.values(mapaRec).sort((a, b) => b.count - a.count);
+
+    children.push(new Paragraph({ text: 'Resumen de reconocimientos', heading: HeadingLevel.HEADING_2 }));
+
+    if (filasRec.length) {
+      const filasCabRec = new TableRow({
+        children: ['Asig. destino', 'Código', 'Asignaturas de origen', 'Nº reconoc.'].map(t => celda(t, true)),
+        tableHeader: true
+      });
+      const filasRec2 = filasRec.map(d => {
+        const origenes = Object.values(d.origenes)
+          .sort((a, b) => b.cnt - a.cnt)
+          .map(o => o.cnt > 1 ? o.display + ' (×' + o.cnt + ')' : o.display)
+          .join(' · ');
+        return new TableRow({ children: [celda(d.nombre, true), celda(d.codigo), celda(origenes), celda(d.count)] });
+      });
       children.push(
-        new Paragraph({ text: 'Asignaturas reconocidas:', heading: HeadingLevel.HEADING_3 }),
-        new Table({ width:{size:100,type:WidthType.PERCENTAGE}, rows: [
-          new TableRow({ children: ['Origen','Destino','Código','Tipo'].map(t => new TableCell({children:[new Paragraph({children:[new TextRun({text:t,bold:true})]})]})) }),
-          ...rec.map(m => new TableRow({ children: [m.asig_origen, m.asig_destino?.nombre||'', m.asig_destino?.codigo||'', m.tipo_mapeo||''].map(t => new TableCell({children:[new Paragraph(t)]})) }))
-        ]}),
+        new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [filasCabRec, ...filasRec2] }),
+        new Paragraph({ text: '' })
       );
     }
-    if (tra.length) {
-      children.push(
-        new Paragraph({ text: 'Asignaturas transferidas:', heading: HeadingLevel.HEADING_3 }),
-        ...tra.map(m => new Paragraph({ children: [new TextRun({text:'• '+m.asig_origen, color:'744210'})] })),
-      );
+
+    const filasTraArr = Object.values(mapaTra).sort((a, b) => b.count - a.count);
+    if (filasTraArr.length) {
+      children.push(new Paragraph({ text: 'Asignaturas transferidas', heading: HeadingLevel.HEADING_2 }));
+      const cabTra = new TableRow({ children: ['Asignatura de origen', 'Nº veces'].map(t => celda(t, true)), tableHeader: true });
+      const filasTra = filasTraArr.map(t => new TableRow({ children: [celda(t.display), celda(t.count)] }));
+      children.push(new Table({ width: { size: 60, type: WidthType.PERCENTAGE }, rows: [cabTra, ...filasTra] }));
     }
-    children.push(new Paragraph({text:''}));
+
+  } else {
+    // ── Exportar RESULTADOS (un bloque por precedente) ─────────
+    for (const r of RESULTADOS) {
+      const rec = r.mapeos.filter(m => m.estado === 'reconocida');
+      const tra = r.mapeos.filter(m => m.estado === 'transferida');
+
+      children.push(
+        new Paragraph({ text: 'Precedente ' + numRef(r), heading: HeadingLevel.HEADING_2 }),
+        new Paragraph({ children: [new TextRun({ text: 'Universidad de origen: ', bold: true }), new TextRun({ text: r.universidad_origen })] }),
+        new Paragraph({ children: [new TextRun({ text: 'Titulación de origen: ', bold: true }), new TextRun({ text: r.titulacion_origen })] }),
+        new Paragraph({ children: [new TextRun({ text: 'Grado destino: ', bold: true }), new TextRun({ text: r.grado_destino.nombre + ' (' + r.grado_destino.codigo + ')' })] }),
+      );
+      if (r.curso_academico) {
+        children.push(new Paragraph({ children: [new TextRun({ text: 'Curso académico: ', bold: true }), new TextRun({ text: r.curso_academico })] }));
+      }
+
+      if (rec.length) {
+        children.push(new Paragraph({ text: 'Asignaturas reconocidas:', heading: HeadingLevel.HEADING_3 }));
+        const cabRec = new TableRow({ children: ['Origen', 'Destino', 'Código', 'Tipo'].map(t => celda(t, true)), tableHeader: true });
+        const filasR = rec.map(m => new TableRow({ children: [
+          celda(m.asig_origen || ''),
+          celda(m.asig_destino ? m.asig_destino.nombre : ''),
+          celda(m.asig_destino ? m.asig_destino.codigo : ''),
+          celda(m.tipo_mapeo || '')
+        ]}));
+        children.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [cabRec, ...filasR] }));
+      }
+
+      if (tra.length) {
+        children.push(new Paragraph({ text: 'Asignaturas transferidas:', heading: HeadingLevel.HEADING_3 }));
+        tra.forEach(m => {
+          if (m.asig_origen) {
+            children.push(new Paragraph({ children: [new TextRun({ text: '• ' + m.asig_origen, color: 'C53030' })] }));
+          }
+        });
+      }
+
+      children.push(new Paragraph({ text: '' }));
+    }
   }
-  const doc = new Document({ sections: [{ children }] });
-  const blob = await docx.Packer.toBlob(doc);
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `precedentes_${new Date().toISOString().slice(0,10)}.docx`;
-  a.click();
-  URL.revokeObjectURL(a.href);
+
+  try {
+    const doc  = new Document({ sections: [{ children }] });
+    const blob = await docx.Packer.toBlob(doc);
+    const nombre = RESUMEN_VISIBLE
+      ? 'resumen_precedentes_' + new Date().toISOString().slice(0, 10) + '.docx'
+      : 'precedentes_' + new Date().toISOString().slice(0, 10) + '.docx';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = nombre;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch (e) {
+    alert('Error al generar el Word:\n' + e.message);
+    console.error(e);
+  }
 }
 
 // ════════════════════════════════════════════════════════
