@@ -204,6 +204,7 @@
     <div class="tabs">
       <button class="tab activa" onclick="cambiarModo('origen')">🔍 Buscar desde Origen</button>
       <button class="tab" onclick="cambiarModo('destino')">🎯 Buscar desde Destino</button>
+      <button class="tab" onclick="cambiarModo('numero')">🔢 Buscar por Nº Precedente</button>
     </div>
 
     <div id="form-origen">
@@ -264,6 +265,35 @@
             <option value="reconocida">✅ Reconocida</option>
             <option value="transferida">🔄 Transferida</option>
           </select>
+        </div>
+      </div>
+    </div>
+
+    <div id="form-numero" style="display:none">
+      <div class="campos">
+        <div class="campo">
+          <label>Grado destino</label>
+          <div class="cb-wrap" id="cb-grado-numero">
+            <input class="cb-input" type="text" placeholder="Selecciona grado..." autocomplete="off" readonly>
+            <ul class="cb-list" hidden></ul>
+          </div>
+          <select id="filtro-grado-numero" style="display:none"><option value="">Todos los grados</option></select>
+        </div>
+        <div class="campo">
+          <label>Número de precedente</label>
+          <input type="number" id="filtro-num-prec" placeholder="Ej: 34" min="1"
+            style="width:100%;padding:.6rem .9rem;border:1.5px solid var(--borde);border-radius:8px;font-size:.9rem"
+            onkeydown="if(event.key==='Enter') buscar()">
+        </div>
+        <div class="campo">
+          <label>Rango (desde — hasta)</label>
+          <div style="display:flex;gap:.5rem;align-items:center">
+            <input type="number" id="filtro-num-desde" placeholder="Desde" min="1"
+              style="width:100%;padding:.6rem .9rem;border:1.5px solid var(--borde);border-radius:8px;font-size:.9rem">
+            <span style="color:#718096">—</span>
+            <input type="number" id="filtro-num-hasta" placeholder="Hasta" min="1"
+              style="width:100%;padding:.6rem .9rem;border:1.5px solid var(--borde);border-radius:8px;font-size:.9rem">
+          </div>
         </div>
       </div>
     </div>
@@ -557,9 +587,11 @@ function cascadaTitulacion() {
 // ════════════════════════════════════════════════════════
 function cambiarModo(modo) {
   MODO = modo;
-  document.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('activa', (modo==='origen'&&i===0)||(modo==='destino'&&i===1)));
+  document.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('activa',
+    (modo==='origen'&&i===0)||(modo==='destino'&&i===1)||(modo==='numero'&&i===2)));
   document.getElementById('form-origen').style.display  = modo==='origen'  ? '' : 'none';
   document.getElementById('form-destino').style.display = modo==='destino' ? '' : 'none';
+  document.getElementById('form-numero').style.display  = modo==='numero'  ? '' : 'none';
 }
 
 function buscar() {
@@ -580,7 +612,7 @@ function buscar() {
       if (soloRev && !r.mapeos.some(m => m.revisar)) return false;
       return true;
     });
-  } else {
+  } else if (MODO === 'destino') {
     const qG = document.getElementById('filtro-grado-destino').value;
     const qA = norm(document.getElementById('filtro-asig-destino').value);
     const qE = document.getElementById('filtro-estado').value;
@@ -594,6 +626,22 @@ function buscar() {
         return true;
       });
     });
+  } else {
+    // ── Modo NÚMERO ──────────────────────────────────────
+    const qG     = document.getElementById('filtro-grado-numero').value;
+    const qN     = parseInt(document.getElementById('filtro-num-prec').value) || null;
+    const qDesde = parseInt(document.getElementById('filtro-num-desde').value) || null;
+    const qHasta = parseInt(document.getElementById('filtro-num-hasta').value) || null;
+    res = DB.filter(r => {
+      if (qG && r.grado_destino.codigo !== qG) return false;
+      const n = r.num_reconocimiento;
+      if (qN     && n !== qN)      return false;
+      if (qDesde && n < qDesde)    return false;
+      if (qHasta && n > qHasta)    return false;
+      return true;
+    });
+    // Ordenar por nº de precedente ascendente
+    res.sort((a,b) => (a.num_reconocimiento||0) - (b.num_reconocimiento||0));
   }
 
   RESULTADOS = res;
@@ -607,8 +655,12 @@ function limpiar() {
     const el = document.getElementById(id); if(el) el.value='';
   });
   document.getElementById('filtro-asig-destino').value = '';
+  // Reset inputs modo número
+  ['filtro-num-prec','filtro-num-desde','filtro-num-hasta'].forEach(id => {
+    const el = document.getElementById(id); if(el) el.value = '';
+  });
   // Reset comboboxes visibles
-  ['cb-grado-origen','cb-universidad','cb-titulacion','cb-asig-origen','cb-grado-destino'].forEach(resetCombobox);
+  ['cb-grado-origen','cb-universidad','cb-titulacion','cb-asig-origen','cb-grado-destino','cb-grado-numero'].forEach(resetCombobox);
   poblarUniversidades('');
   document.getElementById('chk-revision').checked = false;
   RESULTADOS = [];
@@ -1099,6 +1151,11 @@ function initTodosComboboxes() {
   initCombobox('cb-titulacion',     'filtro-titulacion',     'Todas las titulaciones');
   initCombobox('cb-asig-origen',    'filtro-asig-origen',    'Todas las asignaturas');
   initCombobox('cb-grado-destino',  'filtro-grado-destino',  'Todos los grados');
+  initCombobox('cb-grado-numero',   'filtro-grado-numero',   'Todos los grados');
+  // Poblar el select de grados del modo número (mismo contenido que los otros)
+  const selN = document.getElementById('filtro-grado-numero');
+  const selO = document.getElementById('filtro-grado-origen');
+  selN.innerHTML = selO.innerHTML;
 }
 
 // ════════════════════════════════════════════════════════
