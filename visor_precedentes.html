@@ -953,6 +953,12 @@ function initTodosComboboxes() {
 // ════════════════════════════════════════════════════════
 let RESUMEN_VISIBLE = false;
 
+/** Normaliza a mayúsculas sin tildes para mostrar en resumen */
+function normDisplay(t) {
+  if (!t) return '';
+  return t.toUpperCase().normalize('NFD').replace(/\p{Mn}/gu, '').trim();
+}
+
 function toggleResumen() {
   RESUMEN_VISIBLE = !RESUMEN_VISIBLE;
   const btn = document.getElementById('btn-resumen');
@@ -964,101 +970,130 @@ function toggleResumen() {
 }
 
 function renderResumen() {
-  const panel = document.getElementById('panel-resumen');
-  const head  = document.getElementById('resumen-head');
-  const body  = document.getElementById('resumen-body');
+  const panel  = document.getElementById('panel-resumen');
+  const head   = document.getElementById('resumen-head');
+  const body   = document.getElementById('resumen-body');
   const titulo = document.getElementById('resumen-titulo');
   const footer = document.getElementById('resumen-footer');
 
-  // ── Modo DESTINO: agrupar por asig_origen → cuántas veces fue reconocida como X
+  /*
+   * Lógica común para ambos modos:
+   * - Agrupa por asig_destino (código) → lista de orígenes deduplicados
+   * - Orígenes se deduplicán por su forma normalizada (calculo = cálculo = CALCULO)
+   * - Transferidas separadas al final en rojo
+   */
+
+  // Filtros activos del modo actual
+  const qA_dest = MODO === 'destino' ? norm(document.getElementById('filtro-asig-destino').value) : '';
+  const qE      = document.getElementById('filtro-estado')?.value || '';
+  const qU      = document.getElementById('filtro-universidad').value;
+  const qT      = document.getElementById('filtro-titulacion').value;
+
+  // ── Etiqueta del resumen ──────────────────────────────
   if (MODO === 'destino') {
-    const qA  = norm(document.getElementById('filtro-asig-destino').value);
-    const qE  = document.getElementById('filtro-estado').value;
-    const asigDestLabel = qA ? `"${document.getElementById('filtro-asig-destino').value}"` : 'todos los destinos';
-    titulo.textContent = `📈 Resumen: qué se reconoce como ${asigDestLabel}`;
-
-    // Agregar: asig_origen → { count, universidades, as: Set<nombre_destino> }
-    const mapa = {};
-    RESULTADOS.forEach(r => {
-      r.mapeos.forEach(m => {
-        if (!m.asig_origen) return;
-        if (qA && m.asig_destino && !norm(m.asig_destino.nombre).includes(qA)) return;
-        if (qA && !m.asig_destino) return;
-        if (qE && m.estado !== qE) return;
-        const key = m.asig_origen;
-        if (!mapa[key]) mapa[key] = { count: 0, univs: new Set(), destinos: new Set() };
-        mapa[key].count++;
-        mapa[key].univs.add(r.universidad_origen);
-        if (m.asig_destino) mapa[key].destinos.add(m.asig_destino.nombre);
-      });
-    });
-
-    const filas = Object.entries(mapa)
-      .sort((a, b) => b[1].count - a[1].count);
-    const maxCount = filas[0]?.[1]?.count || 1;
-
-    head.innerHTML = `<tr>
-      <th>Asignatura de origen</th>
-      <th class="sortable" style="width:160px">Nº reconocimientos ▼</th>
-      <th style="width:130px">Universidades</th>
-      <th>Reconocida como</th>
-    </tr>`;
-
-    body.innerHTML = filas.map(([nombre, d]) => `
-      <tr>
-        <td><strong>${nombre}</strong></td>
-        <td>
-          <span class="barra-cuenta" style="width:${Math.round(d.count/maxCount*80)}px"></span>
-          <strong>${d.count}</strong>
-        </td>
-        <td>${d.univs.size} univ.</td>
-        <td style="font-size:.82rem;color:var(--verde)">${[...d.destinos].slice(0,3).join(', ')}${d.destinos.size>3?' …':''}</td>
-      </tr>`).join('');
-
-    const totalRec = filas.reduce((s,[,d]) => s + d.count, 0);
-    footer.textContent = `${filas.length} asignaturas de origen distintas · ${totalRec} reconocimientos totales en ${RESULTADOS.length} precedentes`;
-
-  // ── Modo ORIGEN: agrupar por asig_destino → cuántos precedentes la reconocen
+    const label = qA_dest ? `"${document.getElementById('filtro-asig-destino').value}"` : 'todos los destinos';
+    titulo.textContent = `📈 Resumen: orígenes que se reconocen como ${label}`;
   } else {
-    const qU = document.getElementById('filtro-universidad').value;
-    const qT = document.getElementById('filtro-titulacion').value;
-    titulo.textContent = `📈 Resumen: qué se reconoce${qU ? ' de ' + qU : ''}${qT ? ' / ' + qT.split(' (')[0] : ''}`;
-
-    const mapa = {};
-    RESULTADOS.forEach(r => {
-      r.mapeos.forEach(m => {
-        if (m.estado !== 'reconocida' || !m.asig_destino) return;
-        const key = m.asig_destino.nombre;
-        if (!mapa[key]) mapa[key] = { count: 0, codigo: m.asig_destino.codigo, origenes: new Set() };
-        mapa[key].count++;
-        if (m.asig_origen) mapa[key].origenes.add(m.asig_origen);
-      });
-    });
-
-    const filas = Object.entries(mapa).sort((a, b) => b[1].count - a[1].count);
-    const maxCount = filas[0]?.[1]?.count || 1;
-
-    head.innerHTML = `<tr>
-      <th>Asignatura destino reconocida</th>
-      <th style="width:50px">Cód.</th>
-      <th class="sortable" style="width:160px">Nº veces ▼</th>
-      <th>Asignaturas origen más frecuentes</th>
-    </tr>`;
-
-    body.innerHTML = filas.map(([nombre, d]) => `
-      <tr>
-        <td><strong>${nombre}</strong></td>
-        <td style="font-size:.8rem;color:#718096">${d.codigo}</td>
-        <td>
-          <span class="barra-cuenta" style="width:${Math.round(d.count/maxCount*80)}px"></span>
-          <strong>${d.count}</strong>
-        </td>
-        <td style="font-size:.82rem;color:var(--verde)">${[...d.origenes].slice(0,4).join(', ')}${d.origenes.size>4?' …':''}</td>
-      </tr>`).join('');
-
-    const totalRec = filas.reduce((s,[,d]) => s + d.count, 0);
-    footer.textContent = `${filas.length} asignaturas destino distintas reconocidas · ${totalRec} reconocimientos en ${RESULTADOS.length} precedentes`;
+    titulo.textContent = `📈 Resumen: qué se reconoce${qU ? ' · ' + qU : ''}${qT ? ' / ' + qT.slice(0,60) : ''}`;
   }
+
+  // ── Agregación: código_destino → { nombre, codigo, origenes{normOrig→display}, count } ──
+  const mapaRec  = {}; // reconocidas: agrupadas por código destino
+  const mapaTra  = {}; // transferidas: agrupadas por norm(origen)
+
+  RESULTADOS.forEach(r => {
+    r.mapeos.forEach(m => {
+      // Filtro adicional en modo destino
+      if (MODO === 'destino') {
+        if (qA_dest && m.asig_destino && !norm(m.asig_destino.nombre).includes(qA_dest)) return;
+        if (qA_dest && !m.asig_destino && m.estado === 'reconocida') return;
+      }
+      if (qE && m.estado !== qE) return;
+
+      if (m.estado === 'reconocida' && m.asig_destino) {
+        // ── Reconocida ──
+        const cod       = m.asig_destino.codigo;
+        const nombreD   = normDisplay(m.asig_destino.nombre);
+        if (!mapaRec[cod]) mapaRec[cod] = { nombre: nombreD, codigo: cod, origenes: {}, count: 0 };
+
+        // Deduplicar origen por forma normalizada
+        if (m.asig_origen) {
+          const normOrig = norm(m.asig_origen);
+          if (!mapaRec[cod].origenes[normOrig]) {
+            mapaRec[cod].origenes[normOrig] = { display: normDisplay(m.asig_origen), cnt: 0 };
+          }
+          mapaRec[cod].origenes[normOrig].cnt++;
+        }
+        mapaRec[cod].count++;
+
+      } else if (m.estado === 'transferida') {
+        // ── Transferida ──
+        if (m.asig_origen) {
+          const normOrig = norm(m.asig_origen);
+          if (!mapaTra[normOrig]) mapaTra[normOrig] = { display: normDisplay(m.asig_origen), count: 0 };
+          mapaTra[normOrig].count++;
+        }
+      }
+    });
+  });
+
+  // Ordenar reconocidas por count desc
+  const filasRec = Object.values(mapaRec).sort((a, b) => b.count - a.count);
+  const filasTraArr  = Object.values(mapaTra).sort((a, b) => b.count - a.count);
+  const maxCount = filasRec[0]?.count || 1;
+
+  // ── Cabecera ──────────────────────────────────────────
+  head.innerHTML = `<tr>
+    <th style="width:200px">Asig. destino reconocida</th>
+    <th style="width:80px">Código</th>
+    <th style="width:140px">Nº reconocimientos ▼</th>
+    <th>Asignaturas de origen (normalizadas)</th>
+  </tr>`;
+
+  // ── Filas reconocidas ─────────────────────────────────
+  const filasRecHtml = filasRec.map(d => {
+    // Orígenes ordenados por frecuencia, con su conteo si hay más de 1
+    const origenesOrdenados = Object.values(d.origenes)
+      .sort((a, b) => b.cnt - a.cnt);
+    const origTexto = origenesOrdenados
+      .map(o => o.cnt > 1 ? `${o.display} <em style="color:#a0aec0">(×${o.cnt})</em>` : o.display)
+      .join(' · ');
+    return `<tr>
+      <td><strong>${d.nombre}</strong></td>
+      <td style="font-size:.8rem;color:#718096;font-family:monospace">${d.codigo}</td>
+      <td>
+        <span class="barra-cuenta" style="width:${Math.round(d.count/maxCount*90)}px"></span>
+        <strong>${d.count}</strong>
+      </td>
+      <td style="font-size:.82rem;line-height:1.6">${origTexto}</td>
+    </tr>`;
+  }).join('');
+
+  // ── Separador + filas transferidas ───────────────────
+  let filasTraHtml = '';
+  if (filasTraArr.length && (!qE || qE === 'transferida')) {
+    filasTraHtml = `
+      <tr style="background:#fff5f5">
+        <td colspan="4" style="padding:.4rem .8rem;font-size:.8rem;font-weight:700;color:#c53030;border-top:2px solid #fed7d7">
+          🔴 TRANSFERIDAS — cursadas pero sin reconocimiento equivalente
+        </td>
+      </tr>` +
+      filasTraArr.map(t => `
+      <tr style="background:#fff5f5">
+        <td colspan="3" style="color:#c53030;font-weight:600">${t.display}</td>
+        <td style="color:#c53030;font-size:.82rem">× ${t.count} veces</td>
+      </tr>`).join('');
+  }
+
+  body.innerHTML = filasRecHtml + filasTraHtml;
+
+  // ── Pie ──────────────────────────────────────────────
+  const totalRec = filasRec.reduce((s, d) => s + d.count, 0);
+  const totalTra = filasTraArr.reduce((s, t) => s + t.count, 0);
+  footer.textContent =
+    `${filasRec.length} asignaturas destino reconocidas · ${totalRec} reconocimientos` +
+    (filasTraArr.length ? ` · ${filasTraArr.length} asignaturas transferidas (${totalTra} veces)` : '') +
+    ` — sobre ${RESULTADOS.length} precedentes`;
 
   panel.classList.add('visible');
 }
