@@ -410,6 +410,13 @@ function construirIndices() {
   });
 }
 
+/** Referencia legible del precedente: usa nº del PDF si existe, si no el ID interno */
+function numRef(r) {
+  return r.num_reconocimiento
+    ? `${r.grado_destino.codigo} Nº${r.num_reconocimiento}`
+    : r.id;
+}
+
 function norm(t) {
   if (!t) return '';
   return t.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu,'').replace(/[^a-z0-9\s]/g,' ').replace(/\s+/g,' ').trim();
@@ -636,7 +643,7 @@ function renderTabla(res) {
     const rev = r.mapeos.some(m => m.revisar);
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td data-label="ID"><code style="font-size:.8rem">${r.id}</code>${rev?'<span class="chip chip-revisar" style="margin-left:.3rem">⚠️</span>':''}</td>
+      <td data-label="ID"><code style="font-size:.8rem">${numRef(r)}</code>${rev?'<span class="chip chip-revisar" style="margin-left:.3rem">⚠️</span>':''}</td>
       <td data-label="Grado">${r.grado_destino.codigo}</td>
       <td data-label="Universidad">${r.universidad_origen}</td>
       <td data-label="Titulación">${r.titulacion_origen}</td>
@@ -677,7 +684,7 @@ function renderDetalle(r) {
   const centroInfo = r.centro_origen && r.centro_origen !== r.universidad_origen
     ? `<span style="color:#718096"> · Centro: ${r.centro_origen}</span>` : '';
   const cursoInfo = r.curso_academico ? `<span style="color:#718096"> · Curso: ${r.curso_academico}</span>` : '';
-  return `<div class="detalle-box"><h4>📋 ${r.id} ${chip}${cursoInfo}${centroInfo}<br><small style="font-weight:400;color:#718096">Fuente: ${r.fuente} · Ingesta: ${r.fecha_ingesta}</small></h4>${mapeos}</div>`;
+  return `<div class="detalle-box"><h4>📋 ${numRef(r)} ${chip}${cursoInfo}${centroInfo}<br><small style="font-weight:400;color:#718096">Fuente: ${r.fuente} · ${r.fecha_ingesta}</small></h4>${mapeos}</div>`;
 }
 
 // ════════════════════════════════════════════════════════
@@ -764,30 +771,93 @@ async function guardarCambios() {
 // ════════════════════════════════════════════════════════
 function exportarExcel() {
   if (!RESULTADOS.length) { alert('Realiza una búsqueda primero.'); return; }
-  const filas = [];
-  RESULTADOS.forEach(r => r.mapeos.forEach(m => {
-    filas.push({
-      'ID Precedente': r.id,
-      'Grado destino': r.grado_destino.codigo,
-      'Nombre grado': r.grado_destino.nombre,
-      'Universidad origen': r.universidad_origen,
-      'Titulación origen': r.titulacion_origen,
-      'Asignatura origen': m.asig_origen,
-      'Cód. destino': m.asig_destino?.codigo || '',
-      'Asignatura destino': m.asig_destino?.nombre || '',
-      'Estado': m.estado,
-      'Tipo mapeo': m.tipo_mapeo,
-      'Confianza (%)': m.confianza!=null ? Math.round(m.confianza*100) : '',
-      'Revisar': m.revisar ? 'SÍ' : '',
-      'Fuente': r.fuente,
-      'Fecha ingesta': r.fecha_ingesta,
-    });
-  }));
-  const ws = XLSX.utils.json_to_sheet(filas);
-  ws['!cols'] = [{wch:14},{wch:12},{wch:40},{wch:40},{wch:40},{wch:35},{wch:12},{wch:35},{wch:12},{wch:12},{wch:14},{wch:8},{wch:20},{wch:12}];
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Precedentes');
-  XLSX.writeFile(wb, `precedentes_${new Date().toISOString().slice(0,10)}.xlsx`);
+  const fecha = new Date().toISOString().slice(0,10);
+
+  if (RESUMEN_VISIBLE) {
+    // ── Exportar resumen deduplicado ───────────────────
+    const { mapaRec, mapaTra } = _calcularResumenDatos();
+
+    const filasRec = [];
+    Object.values(mapaRec).sort((a,b) => b.count - a.count).forEach(d => {
+      Object.values(d.origenes).sort((a,b) => b.cnt - a.cnt).forEach(o => {
+        filasRec.push({
+          'Asig. destino':      d.nombre,
+          'Código':             d.codigo,
+          'Asig. origen':       o.display,
+          'Nº reconocimientos': o.cnt,
+        });
+      });
+    });
+    const ws1 = XLSX.utils.json_to_sheet(filasRec);
+    ws1['!cols'] = [{wch:35},{wch:12},{wch:40},{wch:18}];
+    XLSX.utils.book_append_sheet(wb, ws1, 'Reconocidas');
+
+    if (Object.keys(mapaTra).length) {
+      const filasTraArr = Object.values(mapaTra).sort((a,b) => b.count - a.count)
+        .map(t => ({ 'Asig. origen (transferida)': t.display, 'Nº veces': t.count }));
+      const ws2 = XLSX.utils.json_to_sheet(filasTraArr);
+      ws2['!cols'] = [{wch:45},{wch:10}];
+      XLSX.utils.book_append_sheet(wb, ws2, 'Transferidas');
+    }
+    XLSX.writeFile(wb, `resumen_precedentes_${fecha}.xlsx`);
+
+  } else {
+    // ── Exportar resultados filtrados (un registro por mapeo) ─
+    const filas = [];
+    RESULTADOS.forEach(r => r.mapeos.forEach(m => {
+      filas.push({
+        'Nº Precedente':  numRef(r),
+        'Curso acad.':    r.curso_academico || '',
+        'Grado destino':  r.grado_destino.codigo,
+        'Universidad origen': r.universidad_origen,
+        'Centro origen':  r.centro_origen || '',
+        'Titulación origen': r.titulacion_origen,
+        'Asignatura origen': m.asig_origen || '',
+        'Cód. destino':   m.asig_destino?.codigo || '',
+        'Asignatura destino': m.asig_destino?.nombre || '',
+        'Estado':         m.estado,
+        'Tipo mapeo':     m.tipo_mapeo || '',
+        'Confianza (%)':  m.confianza != null ? Math.round(m.confianza*100) : '',
+        'Revisar':        m.revisar ? 'SÍ' : '',
+      });
+    }));
+    const ws = XLSX.utils.json_to_sheet(filas);
+    ws['!cols'] = [{wch:16},{wch:10},{wch:10},{wch:42},{wch:30},{wch:40},{wch:35},{wch:12},{wch:35},{wch:12},{wch:12},{wch:12},{wch:8}];
+    XLSX.utils.book_append_sheet(wb, ws, 'Precedentes');
+    XLSX.writeFile(wb, `precedentes_${fecha}.xlsx`);
+  }
+}
+
+/** Recalcula los datos del resumen (mismo algoritmo que renderResumen) */
+function _calcularResumenDatos() {
+  const qA_dest = MODO === 'destino' ? norm(document.getElementById('filtro-asig-destino').value) : '';
+  const qE = document.getElementById('filtro-estado')?.value || '';
+  const mapaRec = {}, mapaTra = {};
+  RESULTADOS.forEach(r => {
+    r.mapeos.forEach(m => {
+      if (MODO === 'destino') {
+        if (qA_dest && m.asig_destino && !norm(m.asig_destino.nombre).includes(qA_dest)) return;
+        if (qA_dest && !m.asig_destino && m.estado === 'reconocida') return;
+      }
+      if (qE && m.estado !== qE) return;
+      if (m.estado === 'reconocida' && m.asig_destino) {
+        const cod = m.asig_destino.codigo;
+        if (!mapaRec[cod]) mapaRec[cod] = { nombre: normDisplay(m.asig_destino.nombre), codigo: cod, origenes: {}, count: 0 };
+        if (m.asig_origen) {
+          const nk = norm(m.asig_origen);
+          if (!mapaRec[cod].origenes[nk]) mapaRec[cod].origenes[nk] = { display: normDisplay(m.asig_origen), cnt: 0 };
+          mapaRec[cod].origenes[nk].cnt++;
+        }
+        mapaRec[cod].count++;
+      } else if (m.estado === 'transferida' && m.asig_origen) {
+        const nk = norm(m.asig_origen);
+        if (!mapaTra[nk]) mapaTra[nk] = { display: normDisplay(m.asig_origen), count: 0 };
+        mapaTra[nk].count++;
+      }
+    });
+  });
+  return { mapaRec, mapaTra };
 }
 
 // ════════════════════════════════════════════════════════
@@ -806,7 +876,7 @@ async function exportarWord() {
     const rec = r.mapeos.filter(m => m.estado==='reconocida');
     const tra = r.mapeos.filter(m => m.estado==='transferida');
     children.push(
-      new Paragraph({ text: 'Precedente '+r.id, heading: HeadingLevel.HEADING_2 }),
+      new Paragraph({ text: 'Precedente '+numRef(r), heading: HeadingLevel.HEADING_2 }),
       new Paragraph({ children: [new TextRun({text:'Universidad de origen: ',bold:true}), new TextRun(r.universidad_origen)] }),
       new Paragraph({ children: [new TextRun({text:'Titulación de origen: ',bold:true}), new TextRun(r.titulacion_origen)] }),
       new Paragraph({ children: [new TextRun({text:'Grado destino: ',bold:true}), new TextRun(r.grado_destino.nombre+' ('+r.grado_destino.codigo+')')] }),
@@ -835,6 +905,89 @@ async function exportarWord() {
   a.download = `precedentes_${new Date().toISOString().slice(0,10)}.docx`;
   a.click();
   URL.revokeObjectURL(a.href);
+}
+
+// ════════════════════════════════════════════════════════
+// DETALLE EXPANDIBLE EN RESUMEN
+// ════════════════════════════════════════════════════════
+function toggleResumenDetalle(fila, tipo, keyValue) {
+  // Cerrar si ya estaba abierto
+  const sig = fila.nextElementSibling;
+  if (sig && sig.classList.contains('resumen-sub')) {
+    sig.remove();
+    fila.querySelector('td:first-child').textContent = '▶';
+    return;
+  }
+  fila.querySelector('td:first-child').textContent = '▼';
+
+  // Recoger registros que coincidan
+  const filas = [];
+  RESULTADOS.forEach(r => {
+    r.mapeos.forEach(m => {
+      const match = tipo === 'reconocida'
+        ? (m.estado === 'reconocida' && m.asig_destino?.codigo === keyValue)
+        : (m.estado === 'transferida' && m.asig_origen && norm(m.asig_origen) === keyValue);
+      if (!match) return;
+      filas.push({
+        ref:       numRef(r),
+        universidad: r.universidad_origen,
+        centro:    r.centro_origen || '',
+        titulacion: r.titulacion_origen,
+        curso:     r.curso_academico || '',
+        asig_orig: m.asig_origen || '—',
+        asig_dest: m.asig_destino ? `${m.asig_destino.nombre} [${m.asig_destino.codigo}]` : '—',
+        tipo_mapeo: m.tipo_mapeo || '',
+        confianza:  m.confianza != null ? Math.round(m.confianza * 100) + '%' : '',
+        revisar:    m.revisar ? '⚠️' : '',
+        _r: r, _m: m,
+      });
+    });
+  });
+
+  // Ordenar por nº de precedente numérico
+  filas.sort((a, b) => {
+    const na = parseInt(a.ref.replace(/\D+/g,'')) || 0;
+    const nb = parseInt(b.ref.replace(/\D+/g,'')) || 0;
+    return na - nb;
+  });
+
+  const colorFondo = tipo === 'transferida' ? '#fff5f5' : '#f0f9ff';
+  const colorBorde = tipo === 'transferida' ? '#fed7d7' : '#bee3f8';
+
+  const tr = document.createElement('tr');
+  tr.className = 'resumen-sub';
+  tr.innerHTML = `<td colspan="5" style="padding:0;border-top:2px solid ${colorBorde}">
+    <div style="max-height:320px;overflow-y:auto">
+    <table style="width:100%;font-size:.82rem;border-collapse:collapse;background:${colorFondo}">
+      <thead>
+        <tr style="background:${colorBorde}">
+          <th style="padding:.4rem .6rem;text-align:left;white-space:nowrap">Nº Prec.</th>
+          <th style="padding:.4rem .6rem;text-align:left">Universidad origen</th>
+          <th style="padding:.4rem .6rem;text-align:left">Titulación</th>
+          <th style="padding:.4rem .6rem;text-align:left">Curso</th>
+          <th style="padding:.4rem .6rem;text-align:left">Asig. origen</th>
+          ${tipo==='reconocida' ? '<th style="padding:.4rem .6rem;text-align:left">Asig. destino</th>' : ''}
+          <th style="padding:.4rem .6rem;text-align:left">Tipo</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${filas.map(f => `<tr style="border-bottom:1px solid ${colorBorde}">
+          <td style="padding:.3rem .6rem;font-family:monospace;white-space:nowrap;font-size:.78rem">${f.ref}</td>
+          <td style="padding:.3rem .6rem;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${f.universidad}${f.centro && f.centro!==f.universidad?' · '+f.centro:''}">${f.universidad}</td>
+          <td style="padding:.3rem .6rem;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.78rem" title="${f.titulacion}">${f.titulacion}</td>
+          <td style="padding:.3rem .6rem;font-size:.78rem;white-space:nowrap">${f.curso}</td>
+          <td style="padding:.3rem .6rem;font-weight:600;color:${tipo==='transferida'?'#c53030':'inherit'}">${f.asig_orig}</td>
+          ${tipo==='reconocida' ? `<td style="padding:.3rem .6rem;color:var(--verde);font-size:.78rem">${f.asig_dest}</td>` : ''}
+          <td style="padding:.3rem .6rem">
+            <span class="chip ${f.tipo_mapeo==='relacional'?'chip-relacional':f.tipo_mapeo==='validado'?'chip-validado':'chip-inferido'}" style="font-size:.7rem">${f.tipo_mapeo}</span>
+            ${f.revisar} ${f.confianza?`<span style="color:#a0aec0;font-size:.72rem">${f.confianza}</span>`:''}
+          </td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+    </div>
+  </td>`;
+  fila.insertAdjacentElement('afterend', tr);
 }
 
 // ════════════════════════════════════════════════════════
@@ -1044,6 +1197,7 @@ function renderResumen() {
 
   // ── Cabecera ──────────────────────────────────────────
   head.innerHTML = `<tr>
+    <th style="width:32px"></th>
     <th style="width:200px">Asig. destino reconocida</th>
     <th style="width:80px">Código</th>
     <th style="width:140px">Nº reconocimientos ▼</th>
@@ -1052,13 +1206,12 @@ function renderResumen() {
 
   // ── Filas reconocidas ─────────────────────────────────
   const filasRecHtml = filasRec.map(d => {
-    // Orígenes ordenados por frecuencia, con su conteo si hay más de 1
-    const origenesOrdenados = Object.values(d.origenes)
-      .sort((a, b) => b.cnt - a.cnt);
+    const origenesOrdenados = Object.values(d.origenes).sort((a, b) => b.cnt - a.cnt);
     const origTexto = origenesOrdenados
       .map(o => o.cnt > 1 ? `${o.display} <em style="color:#a0aec0">(×${o.cnt})</em>` : o.display)
       .join(' · ');
-    return `<tr>
+    return `<tr class="resumen-fila" data-tipo="reconocida" data-key="${d.codigo}" style="cursor:pointer" onclick="toggleResumenDetalle(this,'reconocida','${d.codigo}')">
+      <td style="text-align:center;color:var(--azul-l);font-size:.9rem">▶</td>
       <td><strong>${d.nombre}</strong></td>
       <td style="font-size:.8rem;color:#718096;font-family:monospace">${d.codigo}</td>
       <td>
@@ -1074,14 +1227,16 @@ function renderResumen() {
   if (filasTraArr.length && (!qE || qE === 'transferida')) {
     filasTraHtml = `
       <tr style="background:#fff5f5">
-        <td colspan="4" style="padding:.4rem .8rem;font-size:.8rem;font-weight:700;color:#c53030;border-top:2px solid #fed7d7">
+        <td colspan="5" style="padding:.4rem .8rem;font-size:.8rem;font-weight:700;color:#c53030;border-top:2px solid #fed7d7">
           🔴 TRANSFERIDAS — cursadas pero sin reconocimiento equivalente
         </td>
       </tr>` +
       filasTraArr.map(t => `
-      <tr style="background:#fff5f5">
-        <td colspan="3" style="color:#c53030;font-weight:600">${t.display}</td>
-        <td style="color:#c53030;font-size:.82rem">× ${t.count} veces</td>
+      <tr class="resumen-fila" style="background:#fff5f5;cursor:pointer" onclick="toggleResumenDetalle(this,'transferida','${norm(t.display)}')">
+        <td style="text-align:center;color:#c53030;font-size:.9rem">▶</td>
+        <td colspan="2" style="color:#c53030;font-weight:600">${t.display}</td>
+        <td style="color:#c53030">× ${t.count}</td>
+        <td></td>
       </tr>`).join('');
   }
 
