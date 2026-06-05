@@ -263,7 +263,7 @@
           <select id="filtro-estado">
             <option value="">Todos</option>
             <option value="reconocida">✅ Reconocida</option>
-            <option value="transferida">🔄 Transferida</option>
+            <option value="transferida">❌ Transferida</option>
           </select>
         </div>
       </div>
@@ -700,7 +700,7 @@ function renderTabla(res) {
       <td data-label="Universidad">${r.universidad_origen}</td>
       <td data-label="Titulación">${r.titulacion_origen}</td>
       <td data-label="Reconocidas">${rec.slice(0,3).map(m=>`<span class="chip chip-reconocida">✅ ${m.asig_destino?.nombre||''}</span>`).join(' ')}${rec.length>3?`<span style="font-size:.75rem;color:#718096"> +${rec.length-3}</span>`:''}</td>
-      <td data-label="Transferidas">${tra.length?`<span class="chip chip-transferida">🔄 ${tra.length}</span>`:'<span style="color:#718096;font-size:.8rem">—</span>'}</td>
+      <td data-label="Transferidas">${tra.length?`<span class="chip chip-transferida">❌ ${tra.length}</span>`:'<span style="color:#718096;font-size:.8rem">—</span>'}</td>
       <td data-label="Detalle"><button class="btn-detalle" onclick="toggleDetalle(this,'${r.id}')">▶ Ver</button></td>`;
     cuerpo.appendChild(tr);
   });
@@ -730,7 +730,7 @@ function renderDetalle(r) {
     if (m.estado==='reconocida') {
       return `<div class="mapeo-fila" data-idx="${idx}"><span class="chip chip-reconocida">✅</span><span class="mapeo-origen">${m.asig_origen}</span><span class="mapeo-flecha">→</span><span class="mapeo-destino">${m.asig_destino?.nombre} <small style="color:#718096">[${m.asig_destino?.codigo}]</small></span>${conf}${rev}${editBtn}</div>`;
     } else {
-      return `<div class="mapeo-fila" data-idx="${idx}"><span class="chip chip-transferida">🔄</span><span class="mapeo-origen">${m.asig_origen}</span><span class="mapeo-flecha">→</span><span style="color:#718096;font-size:.85rem">transferida</span>${conf}${editBtn}</div>`;
+      return `<div class="mapeo-fila" data-idx="${idx}"><span class="chip chip-transferida">❌</span><span class="mapeo-origen">${m.asig_origen}</span><span class="mapeo-flecha">→</span><span style="color:#718096;font-size:.85rem">transferida</span>${conf}${editBtn}</div>`;
     }
   }).join('');
   const centroInfo = r.centro_origen && r.centro_origen !== r.universidad_origen
