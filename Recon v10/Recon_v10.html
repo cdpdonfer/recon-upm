@@ -4198,27 +4198,36 @@ async function openSolicitudDetail(id) {
       const origDetalles = origs.map((o,oi) => {
         const notaNum = o.nota ? parseFloat(o.nota) : null;
         const esSusp  = hasCert && notaNum !== null && notaNum < 5;
-        const isTransfer = (o.tipo_orig || '').toLowerCase().includes('transfer');
         const nota = !hasCert ? '—'
           : o.nota
             ? `<span style="font-weight:600;color:${notaNum>=5?'var(--green)':'var(--red)'}">${o.nota}</span>`
             : (isDR ? `<span style="color:var(--tx3);font-style:italic;font-size:10px">Sin nota</span>` : '—');
-        // v10: color según lo que dice el PRECEDENTE (_precTipo), no el alumno
-        // Reconocimiento→verde, Transferencia→rojo, sin dato→gris neutro
-        const precTipo      = o._precTipo || null;
+        // v10: color según precedente (_precTipo) cuando existe;
+        // si no, según lo que el alumno declaró en su certificado (tipo_orig).
+        // Así nunca se pierde el indicador de Transferencia.
+        const precTipo       = o._precTipo || null;
         const isTransferPrec = precTipo === 'Transferencia';
         const isReconPrec    = precTipo === 'Reconocimiento';
+        // Transferencia declarada por el alumno aunque no haya precedente confirmado
+        const isTransferDoc  = !precTipo && (o.tipo_orig || '').toLowerCase().includes('transfer');
+        const isTransfer     = isTransferPrec || isTransferDoc;
+
         const rowBgOrig = esSusp
           ? 'rgba(248,113,113,.15)'
-          : isTransferPrec ? 'rgba(248,113,113,.08)'
-          : isReconPrec   ? 'rgba(74,222,128,.06)'
+          : isTransferPrec ? 'rgba(248,113,113,.10)'   // rojo confirmado por precedente
+          : isTransferDoc  ? 'rgba(251,191,36,.08)'    // ámbar declarado por alumno
+          : isReconPrec    ? 'rgba(74,222,128,.06)'
           : 'var(--bg)';
         const txOrig = esSusp
           ? 'color:var(--red);font-weight:500'
-          : isTransferPrec ? 'color:var(--red)'
+          : isTransferPrec ? 'color:var(--red)'        // rojo confirmado
+          : isTransferDoc  ? 'color:var(--amber)'      // ámbar declarado
           : isReconPrec    ? 'color:var(--green)'
           : 'color:var(--tx3)';
-        const transferBadge = '';
+        // Badge pequeño solo cuando la transferencia viene solo del alumno (sin confirmar por precedente)
+        const transferBadge = isTransferDoc
+          ? ` <span style="font-size:9px;background:var(--amber);color:#000;padding:1px 4px;border-radius:3px;font-weight:600" title="El alumno declara Transferencia en su certificado">T</span>`
+          : '';
         const usadaBadge = '';
         const usadaStyle = o._yaUsada
           ? `${txOrig};text-decoration:line-through;opacity:0.6`
