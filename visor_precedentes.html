@@ -1,0 +1,1615 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Visor de Precedentes — Recon</title>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+<script src="https://unpkg.com/docx@8.5.0/build/index.min.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --azul:    #1e3a5f;
+    --azul-l:  #2c5282;
+    --verde:   #276749;
+    --verde-l: #c6f6d5;
+    --amarillo-l: #fefcbf;
+    --rojo-l:  #fed7d7;
+    --gris:    #f7fafc;
+    --borde:   #e2e8f0;
+    --texto:   #2d3748;
+    --sombra:  0 2px 8px rgba(0,0,0,.10);
+  }
+  body { font-family: system-ui, sans-serif; color: var(--texto); background: var(--gris); }
+  header {
+    background: var(--azul); color: white; padding: 1rem 2rem;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  header h1 { font-size: 1.2rem; font-weight: 700; }
+  header span { font-size: .8rem; opacity: .7; }
+  .contenedor { max-width: 1400px; margin: 0 auto; padding: 1.5rem; }
+  #panel-carga {
+    background: white; border: 2px dashed var(--borde); border-radius: 12px;
+    padding: 3rem; text-align: center; margin-bottom: 1.5rem;
+  }
+  #panel-carga h2 { color: var(--azul); margin-bottom: 1rem; }
+  #panel-carga p  { color: #718096; margin-bottom: 1.5rem; }
+  .btn-primario {
+    background: var(--azul); color: white; border: none; border-radius: 8px;
+    padding: .7rem 1.5rem; font-size: 1rem; cursor: pointer; margin: .3rem;
+  }
+  .btn-primario:hover { background: var(--azul-l); }
+  .btn-secundario {
+    background: white; color: var(--azul); border: 2px solid var(--azul);
+    border-radius: 8px; padding: .65rem 1.4rem; font-size: 1rem; cursor: pointer; margin: .3rem;
+  }
+  #stats-db {
+    background: var(--azul); color: white;
+    border-radius: 10px; padding: 1rem 1.5rem; margin-bottom: 1.5rem;
+    display: none; gap: 2rem; align-items: center; flex-wrap: wrap;
+  }
+  #stats-db.visible { display: flex; }
+  .stat { text-align: center; }
+  .stat-num { font-size: 1.8rem; font-weight: 700; }
+  .stat-lbl { font-size: .75rem; opacity: .8; }
+  #panel-busqueda {
+    display: none; background: white; border-radius: 12px;
+    padding: 1.5rem; box-shadow: var(--sombra); margin-bottom: 1.5rem;
+  }
+  #panel-busqueda.visible { display: block; }
+  .tabs { display: flex; gap: 0; margin-bottom: 1.5rem; border-bottom: 2px solid var(--borde); }
+  .tab {
+    padding: .6rem 1.5rem; cursor: pointer; border: none; background: none;
+    font-size: .95rem; color: #718096; border-bottom: 3px solid transparent; margin-bottom: -2px;
+  }
+  .tab.activa { color: var(--azul); border-bottom-color: var(--azul); font-weight: 600; }
+  .campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 1rem; }
+  .campo label { display: block; font-size: .8rem; font-weight: 600; color: #4a5568; margin-bottom: .3rem; }
+  .campo input, .campo select {
+    width: 100%; padding: .6rem .9rem; border: 1.5px solid var(--borde);
+    border-radius: 8px; font-size: .9rem; transition: border .2s;
+  }
+  .campo input:focus, .campo select:focus { outline: none; border-color: var(--azul-l); }
+  .campo select { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ── Combobox con búsqueda ── */
+  .cb-wrap { position: relative; }
+  .cb-input {
+    width: 100%; padding: .6rem .9rem; border: 1.5px solid var(--borde);
+    border-radius: 8px; font-size: .9rem; transition: border .2s;
+    cursor: pointer; background: white;
+  }
+  .cb-input:focus { outline: none; border-color: var(--azul-l); cursor: text; }
+  .cb-input.has-value { font-weight: 600; color: var(--azul); }
+  .cb-list {
+    position: absolute; top: calc(100% + 4px); left: 0; right: 0;
+    background: white; border: 1.5px solid var(--azul-l); border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.15); z-index: 1000;
+    max-height: 260px; overflow-y: auto; list-style: none; padding: .3rem 0;
+  }
+  .cb-list li {
+    padding: .5rem .9rem; cursor: pointer; font-size: .88rem; line-height: 1.3;
+    border-bottom: 1px solid #f7fafc;
+  }
+  .cb-list li:last-child { border-bottom: none; }
+  .cb-list li:hover, .cb-list li.activo { background: #ebf8ff; }
+  .cb-list li.vacio { color: #a0aec0; font-style: italic; }
+  .cb-list li em { color: #a0aec0; font-style: normal; }
+  .cb-list .cb-match { background: #fefcbf; border-radius: 2px; }
+
+  /* ── Panel resumen ── */
+  #panel-resumen {
+    background: white; border-radius: 12px; box-shadow: var(--sombra);
+    padding: 1.2rem 1.5rem; margin-bottom: 1rem; display: none;
+  }
+  #panel-resumen.visible { display: block; }
+  #panel-resumen h3 { font-size: .95rem; color: var(--azul); margin-bottom: 1rem; font-weight: 700; }
+  .resumen-tabla { width: 100%; border-collapse: collapse; font-size: .86rem; }
+  .resumen-tabla th {
+    background: var(--azul); color: white; padding: .5rem .8rem;
+    text-align: left; font-weight: 600;
+  }
+  .resumen-tabla th.sortable { cursor: pointer; user-select: none; }
+  .resumen-tabla th.sortable:hover { background: var(--azul-l); }
+  .resumen-tabla td { padding: .45rem .8rem; border-bottom: 1px solid var(--borde); }
+  .resumen-tabla tr:hover td { background: #ebf8ff; }
+  .barra-cuenta {
+    display: inline-block; height: 10px; background: var(--azul-l);
+    border-radius: 4px; min-width: 4px; vertical-align: middle; margin-right: .4rem;
+    transition: width .3s;
+  }
+  .btn-resumen { background: #553c9a; color: white; }
+  .btn-resumen.activo { background: #44337a; }
+
+  /* ── Modal de edición masiva ── */
+  #modal-overlay {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,.5); z-index: 9000;
+    align-items: center; justify-content: center;
+  }
+  #modal-overlay.visible { display: flex; }
+  #modal-box {
+    background: white; border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.3);
+    width: min(700px, 95vw); max-height: 85vh; display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  #modal-header {
+    background: var(--azul); color: white; padding: 1rem 1.5rem;
+    display: flex; justify-content: space-between; align-items: center; flex-shrink: 0;
+  }
+  #modal-header h3 { font-size: 1rem; margin: 0; }
+  #modal-body { padding: 1.2rem 1.5rem; overflow-y: auto; flex: 1; }
+  #modal-footer {
+    padding: .9rem 1.5rem; border-top: 1px solid var(--borde);
+    display: flex; gap: .6rem; align-items: center; flex-shrink: 0; flex-wrap: wrap;
+  }
+  .modal-tabla { width: 100%; border-collapse: collapse; font-size: .86rem; margin-top: .8rem; }
+  .modal-tabla th { background: #f7fafc; padding: .5rem .7rem; text-align: left; font-size: .8rem; color: #4a5568; }
+  .modal-tabla td { padding: .5rem .7rem; border-bottom: 1px solid var(--borde); vertical-align: middle; }
+  .modal-tabla tr:hover td { background: #ebf8ff; }
+  .modal-cb { width: 17px; height: 17px; cursor: pointer; accent-color: var(--azul); }
+  .btn-modal-all   { background: var(--azul); color: white; border: none; border-radius: 7px; padding: .55rem 1.1rem; font-size: .87rem; cursor: pointer; font-weight: 600; }
+  .btn-modal-ok    { background: var(--verde); color: white; border: none; border-radius: 7px; padding: .55rem 1.1rem; font-size: .87rem; cursor: pointer; font-weight: 600; }
+  .btn-modal-cancel{ background: #e53e3e; color: white; border: none; border-radius: 7px; padding: .55rem 1.1rem; font-size: .87rem; cursor: pointer; font-weight: 600; }
+  .btn-modal-none  { background: #718096; color: white; border: none; border-radius: 7px; padding: .55rem 1.1rem; font-size: .87rem; cursor: pointer; }
+  .edit-inline-select {
+    border: 1.5px solid var(--azul-l); border-radius: 6px; font-size: .84rem;
+    padding: .3rem .5rem; min-width: 200px; max-width: 300px;
+  }
+  .btn-edit-row {
+    background: none; border: 1px solid #bee3f8; border-radius: 5px;
+    padding: .2rem .55rem; font-size: .78rem; cursor: pointer; color: var(--azul-l);
+    white-space: nowrap;
+  }
+  .btn-edit-row:hover { background: #ebf8ff; }
+  .acciones-busqueda { display: flex; gap: .75rem; align-items: center; margin-top: 1.2rem; flex-wrap: wrap; }
+  #barra-resultados {
+    background: white; border-radius: 10px;
+    padding: .8rem 1.2rem; box-shadow: var(--sombra); margin-bottom: 1rem;
+    display: none; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem;
+  }
+  #barra-resultados.visible { display: flex; }
+  .info-resultados { font-size: .9rem; color: #4a5568; }
+  .acciones-export { display: flex; gap: .5rem; flex-wrap: wrap; }
+  .btn-export { padding: .45rem 1rem; border-radius: 7px; border: none; cursor: pointer; font-size: .85rem; font-weight: 600; }
+  .btn-excel { background: #276749; color: white; }
+  .btn-word  { background: #2b6cb0; color: white; }
+  .btn-guardar-cambios { background: #d69e2e; color: white; display: none; }
+  #tabla-wrapper { background: white; border-radius: 12px; box-shadow: var(--sombra); overflow: hidden; display: none; }
+  #tabla-wrapper.visible { display: block; }
+  table { width: 100%; border-collapse: collapse; font-size: .87rem; }
+  thead th { background: var(--azul); color: white; padding: .75rem 1rem; text-align: left; font-weight: 600; white-space: nowrap; }
+  tbody tr { border-bottom: 1px solid var(--borde); }
+  tbody tr:hover { background: #ebf8ff; }
+  tbody td { padding: .65rem 1rem; vertical-align: top; }
+  .chip { display: inline-block; border-radius: 999px; padding: .15rem .65rem; font-size: .75rem; font-weight: 700; white-space: nowrap; }
+  .chip-reconocida  { background: var(--verde-l); color: #22543d; }
+  .chip-transferida { background: var(--amarillo-l); color: #744210; }
+  .chip-inferido    { background: #bee3f8; color: #2a4365; font-weight: 400; font-size: .7rem; }
+  .chip-validado    { background: var(--verde-l); color: #22543d; font-size: .7rem; }
+  .chip-relacional  { background: var(--verde-l); color: #22543d; font-size: .7rem; }
+  .chip-revisar     { background: #fbd38d; color: #7b341e; font-size: .7rem; }
+  .btn-detalle { background: none; border: 1px solid var(--borde); border-radius: 6px; padding: .3rem .7rem; font-size: .8rem; cursor: pointer; color: var(--azul-l); }
+  .btn-detalle:hover { background: #ebf8ff; }
+  .fila-detalle td { background: #f0f4f8; padding: 1rem 1.5rem; }
+  .detalle-box { border: 1px solid var(--borde); border-radius: 8px; background: white; padding: 1rem; }
+  .detalle-box h4 { font-size: .85rem; font-weight: 700; color: var(--azul); margin-bottom: .6rem; }
+  .mapeo-fila { display: flex; align-items: center; gap: .5rem; padding: .3rem 0; border-bottom: 1px solid var(--borde); font-size: .84rem; flex-wrap: wrap; }
+  .mapeo-fila:last-child { border-bottom: none; }
+  .mapeo-origen { font-weight: 600; min-width: 200px; }
+  .mapeo-flecha { color: #718096; }
+  .mapeo-destino { color: var(--verde); }
+  .mapeo-confianza { color: #718096; font-size: .75rem; }
+  .btn-editar-mapeo { background: none; border: 1px solid #bee3f8; border-radius: 5px; padding: .15rem .5rem; font-size: .75rem; cursor: pointer; color: var(--azul-l); display: none; }
+  body.modo-edicion .btn-editar-mapeo { display: inline-block; }
+  .edit-select { border: 1px solid var(--azul-l); border-radius: 5px; font-size: .8rem; padding: .2rem .4rem; }
+  .btn-confirmar-mapeo { background: var(--verde); color: white; border: none; border-radius: 5px; padding: .2rem .6rem; font-size: .75rem; cursor: pointer; }
+  .btn-rechazar-mapeo { background: #e53e3e; color: white; border: none; border-radius: 5px; padding: .2rem .6rem; font-size: .75rem; cursor: pointer; }
+  #sin-resultados { display: none; text-align: center; padding: 3rem; background: white; border-radius: 12px; box-shadow: var(--sombra); }
+  #sin-resultados.visible { display: block; }
+  #sin-resultados h3 { color: #e53e3e; margin-bottom: .5rem; }
+  #sin-resultados p  { color: #718096; }
+  @media (max-width: 768px) {
+    .contenedor { padding: .75rem; }
+    thead { display: none; }
+    tbody tr { display: block; border: 1px solid var(--borde); border-radius: 8px; margin-bottom: .75rem; }
+    tbody td { display: block; text-align: right; padding: .5rem .75rem; }
+    tbody td::before { content: attr(data-label); float: left; font-weight: 600; color: var(--azul); }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>📋 Visor de Precedentes de Reconocimiento</h1>
+  <span id="header-info">Sin base de datos cargada</span>
+</header>
+
+<div class="contenedor">
+
+  <div id="panel-carga">
+    <h2>Cargar base de datos de precedentes</h2>
+    <p>Selecciona el fichero <code>precedentes_db.json</code> para comenzar</p>
+    <button class="btn-primario" onclick="cargarViaFetch()">📡 Cargar automáticamente (servidor local)</button>
+    <button class="btn-secundario" onclick="cargarViaFilePicker()">📂 Seleccionar fichero manualmente</button>
+  </div>
+
+  <div id="stats-db">
+    <div class="stat"><div class="stat-num" id="stat-total">0</div><div class="stat-lbl">Precedentes</div></div>
+    <div class="stat"><div class="stat-num" id="stat-univs">0</div><div class="stat-lbl">Universidades</div></div>
+    <div class="stat"><div class="stat-num" id="stat-reconocidas">0</div><div class="stat-lbl">Asigs reconocidas</div></div>
+    <div class="stat"><div class="stat-num" id="stat-transferidas">0</div><div class="stat-lbl">Asigs transferidas</div></div>
+    <div class="stat"><div class="stat-num" id="stat-revisar">0</div><div class="stat-lbl">Por revisar ⚠️</div></div>
+  </div>
+
+  <div id="panel-busqueda">
+    <div class="tabs">
+      <button class="tab activa" onclick="cambiarModo('origen')">🔍 Buscar desde Origen</button>
+      <button class="tab" onclick="cambiarModo('destino')">🎯 Buscar desde Destino</button>
+      <button class="tab" onclick="cambiarModo('numero')">🔢 Buscar por Nº Precedente</button>
+    </div>
+
+    <div id="form-origen">
+      <div class="campos">
+        <div class="campo">
+          <label>Grado destino</label>
+          <div class="cb-wrap" id="cb-grado-origen">
+            <input class="cb-input" type="text" placeholder="Todos los grados" autocomplete="off" readonly>
+            <ul class="cb-list" hidden></ul>
+          </div>
+          <select id="filtro-grado-origen" onchange="cascadaGrado()" style="display:none"><option value="">Todos los grados</option></select>
+        </div>
+        <div class="campo">
+          <label>Universidad de origen</label>
+          <div class="cb-wrap" id="cb-universidad">
+            <input class="cb-input" type="text" placeholder="Todas las universidades" autocomplete="off">
+            <ul class="cb-list" hidden></ul>
+          </div>
+          <select id="filtro-universidad" onchange="cascadaUniversidad()" style="display:none"><option value="">Todas las universidades</option></select>
+        </div>
+        <div class="campo">
+          <label>Titulación de origen</label>
+          <div class="cb-wrap" id="cb-titulacion">
+            <input class="cb-input" type="text" placeholder="Todas las titulaciones" autocomplete="off">
+            <ul class="cb-list" hidden></ul>
+          </div>
+          <select id="filtro-titulacion" onchange="cascadaTitulacion()" style="display:none"><option value="">Todas las titulaciones</option></select>
+        </div>
+        <div class="campo">
+          <label>Asignatura de origen</label>
+          <div class="cb-wrap" id="cb-asig-origen">
+            <input class="cb-input" type="text" placeholder="Todas las asignaturas" autocomplete="off">
+            <ul class="cb-list" hidden></ul>
+          </div>
+          <select id="filtro-asig-origen" style="display:none"><option value="">Todas las asignaturas</option></select>
+        </div>
+      </div>
+    </div>
+
+    <div id="form-destino" style="display:none">
+      <div class="campos">
+        <div class="campo">
+          <label>Grado destino</label>
+          <div class="cb-wrap" id="cb-grado-destino">
+            <input class="cb-input" type="text" placeholder="Todos los grados" autocomplete="off" readonly>
+            <ul class="cb-list" hidden></ul>
+          </div>
+          <select id="filtro-grado-destino" style="display:none"><option value="">Todos</option></select>
+        </div>
+        <div class="campo">
+          <label>Asignatura de destino</label>
+          <input type="text" id="filtro-asig-destino" placeholder="Ej: Calculo I, Fisica General...">
+        </div>
+        <div class="campo">
+          <label>Estado</label>
+          <select id="filtro-estado">
+            <option value="">Todos</option>
+            <option value="reconocida">✅ Reconocida</option>
+            <option value="transferida">❌ Transferida</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div id="form-numero" style="display:none">
+      <div class="campos">
+        <div class="campo">
+          <label>Grado destino</label>
+          <div class="cb-wrap" id="cb-grado-numero">
+            <input class="cb-input" type="text" placeholder="Selecciona grado..." autocomplete="off" readonly>
+            <ul class="cb-list" hidden></ul>
+          </div>
+          <select id="filtro-grado-numero" style="display:none"><option value="">Todos los grados</option></select>
+        </div>
+        <div class="campo">
+          <label>Número de precedente</label>
+          <input type="number" id="filtro-num-prec" placeholder="Ej: 34" min="1"
+            style="width:100%;padding:.6rem .9rem;border:1.5px solid var(--borde);border-radius:8px;font-size:.9rem"
+            onkeydown="if(event.key==='Enter') buscar()">
+        </div>
+        <div class="campo">
+          <label>Rango (desde — hasta)</label>
+          <div style="display:flex;gap:.5rem;align-items:center">
+            <input type="number" id="filtro-num-desde" placeholder="Desde" min="1"
+              style="width:100%;padding:.6rem .9rem;border:1.5px solid var(--borde);border-radius:8px;font-size:.9rem">
+            <span style="color:#718096">—</span>
+            <input type="number" id="filtro-num-hasta" placeholder="Hasta" min="1"
+              style="width:100%;padding:.6rem .9rem;border:1.5px solid var(--borde);border-radius:8px;font-size:.9rem">
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="acciones-busqueda">
+      <button class="btn-primario" onclick="buscar()">🔍 Buscar</button>
+      <button class="btn-secundario" onclick="limpiar()">✖ Limpiar</button>
+      <label style="font-size:.85rem;color:#4a5568;cursor:pointer;margin-left:.5rem;">
+        <input type="checkbox" id="chk-revision" onchange="buscar()"> Solo mapeos a revisar ⚠️
+      </label>
+      <label style="font-size:.85rem;color:#4a5568;cursor:pointer;">
+        <input type="checkbox" id="chk-edicion" onchange="toggleModoEdicion(this.checked)"> ✏️ Modo revisión/edición
+      </label>
+    </div>
+  </div>
+
+  <div id="barra-resultados">
+    <div class="info-resultados"><span id="num-resultados">0</span> resultados</div>
+    <div class="acciones-export">
+      <button class="btn-export btn-resumen" id="btn-resumen" onclick="toggleResumen()">📈 Ver resumen</button>
+      <button class="btn-export btn-excel" onclick="exportarExcel()">📊 Excel</button>
+      <button class="btn-export btn-word"  onclick="exportarWord()">📝 Word</button>
+      <button class="btn-export btn-guardar-cambios" id="btn-guardar" onclick="guardarCambios()">💾 Guardar cambios</button>
+    </div>
+  </div>
+
+  <!-- Panel de resumen agregado -->
+  <div id="panel-resumen">
+    <h3 id="resumen-titulo">📈 Resumen</h3>
+    <table class="resumen-tabla">
+      <thead id="resumen-head"></thead>
+      <tbody id="resumen-body"></tbody>
+    </table>
+    <p id="resumen-footer" style="margin-top:.75rem;font-size:.82rem;color:#718096"></p>
+  </div>
+
+  <div id="tabla-wrapper">
+    <table id="tabla-resultados">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Grado</th>
+          <th data-label="Universidad">Universidad origen</th>
+          <th>Titulación origen</th>
+          <th>Reconocidas</th>
+          <th>Transferidas</th>
+          <th>Detalle</th>
+        </tr>
+      </thead>
+      <tbody id="cuerpo-tabla"></tbody>
+    </table>
+  </div>
+
+  <div id="sin-resultados">
+    <h3>⏳ Sin precedente encontrado</h3>
+    <p>No hay precedentes para esta combinación. En reconv11 se activará el flujo de solicitud de informe al profesor.</p>
+  </div>
+
+</div>
+
+<!-- Modal edición masiva -->
+<div id="modal-overlay">
+  <div id="modal-box">
+    <div id="modal-header">
+      <h3 id="modal-titulo">Edición de mapeo</h3>
+      <button onclick="cerrarModal()" style="background:none;border:none;color:white;font-size:1.3rem;cursor:pointer;line-height:1">✕</button>
+    </div>
+    <div id="modal-body"></div>
+    <div id="modal-footer">
+      <button class="btn-modal-all"    onclick="modalSelAll(true)">☑ Seleccionar todos</button>
+      <button class="btn-modal-none"   onclick="modalSelAll(false)">☐ Deseleccionar todos</button>
+      <button class="btn-modal-ok"     onclick="modalAplicar()">✅ Aplicar selección</button>
+      <button class="btn-modal-cancel" onclick="cerrarModal()">✖ Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ════════════════════════════════════════════════════════
+// ESTADO GLOBAL
+// ════════════════════════════════════════════════════════
+let DB = [];
+let RESULTADOS = [];
+let MODO = 'origen';
+let CAMBIOS_PENDIENTES = {};
+let FILE_HANDLE = null;
+
+// ════════════════════════════════════════════════════════
+// CARGA DE DATOS
+// ════════════════════════════════════════════════════════
+async function cargarViaFetch() {
+  try {
+    const resp = await fetch('precedentes_db.json');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    inicializarDB(await resp.json());
+  } catch(e) {
+    alert('No se pudo cargar automáticamente.\n\nUsa "Seleccionar fichero".\n\nError: ' + e.message);
+  }
+}
+
+async function cargarViaFilePicker() {
+  try {
+    if ('showOpenFilePicker' in window) {
+      const [handle] = await window.showOpenFilePicker({
+        types: [{ description: 'JSON', accept: {'application/json': ['.json']} }]
+      });
+      FILE_HANDLE = handle;
+      const file = await handle.getFile();
+      inicializarDB(JSON.parse(await file.text()));
+    } else {
+      const input = document.createElement('input');
+      input.type = 'file'; input.accept = '.json';
+      input.onchange = async e => inicializarDB(JSON.parse(await e.target.files[0].text()));
+      input.click();
+    }
+  } catch(e) {
+    if (e.name !== 'AbortError') alert('Error: ' + e.message);
+  }
+}
+
+function inicializarDB(datos) {
+  DB = datos;
+  CAMBIOS_PENDIENTES = {};
+  construirIndices();
+  mostrarStats();
+  rellenarSelectsGrado();
+  document.getElementById('panel-carga').style.display = 'none';
+  document.getElementById('panel-busqueda').classList.add('visible');
+  document.getElementById('barra-resultados').classList.add('visible');
+  document.getElementById('header-info').textContent = DB.length + ' precedentes cargados';
+  initTodosComboboxes();
+}
+
+// ════════════════════════════════════════════════════════
+// ÍNDICES EN CASCADA
+// ════════════════════════════════════════════════════════
+// IDX_CASCADA: grado -> universidad -> titulacion -> Set<asig_origen>
+let IDX_CASCADA = {};
+let IDX_UNIVS_TOTAL = new Set();
+let IDX_GRADOS = new Set();
+
+function construirIndices() {
+  IDX_CASCADA = {};
+  IDX_UNIVS_TOTAL.clear();
+  IDX_GRADOS.clear();
+  DB.forEach(r => {
+    const g = r.grado_destino.codigo;
+    const u = r.universidad_origen;
+    // Mostrar centro entre paréntesis si difiere de la universidad
+    const tLabel = r.centro_origen && r.centro_origen !== r.universidad_origen
+      ? `${r.titulacion_origen} (${r.centro_origen})`
+      : r.titulacion_origen;
+    IDX_GRADOS.add(g);
+    IDX_UNIVS_TOTAL.add(u);
+    if (!IDX_CASCADA[g]) IDX_CASCADA[g] = {};
+    if (!IDX_CASCADA[g][u]) IDX_CASCADA[g][u] = {};
+    if (!IDX_CASCADA[g][u][tLabel]) IDX_CASCADA[g][u][tLabel] = new Set();
+    r.mapeos.forEach(m => { if (m.asig_origen) IDX_CASCADA[g][u][tLabel].add(m.asig_origen); });
+    // Guardar la label en el registro para usarla en búsqueda
+    r._titulacion_label = tLabel;
+  });
+}
+
+/** Referencia legible del precedente: usa nº del PDF si existe, si no el ID interno */
+function numRef(r) {
+  return r.num_reconocimiento
+    ? `${r.grado_destino.codigo} Nº${r.num_reconocimiento}`
+    : r.id;
+}
+
+function norm(t) {
+  if (!t) return '';
+  return t.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu,'').replace(/[^a-z0-9\s]/g,' ').replace(/\s+/g,' ').trim();
+}
+
+// ════════════════════════════════════════════════════════
+// ESTADÍSTICAS
+// ════════════════════════════════════════════════════════
+function mostrarStats() {
+  let rec=0, tra=0, rev=0;
+  DB.forEach(r => r.mapeos.forEach(m => {
+    if(m.estado==='reconocida') rec++;
+    else if(m.estado==='transferida') tra++;
+    if(m.revisar) rev++;
+  }));
+  document.getElementById('stat-total').textContent = DB.length;
+  document.getElementById('stat-univs').textContent = IDX_UNIVS_TOTAL.size;
+  document.getElementById('stat-reconocidas').textContent = rec;
+  document.getElementById('stat-transferidas').textContent = tra;
+  document.getElementById('stat-revisar').textContent = rev;
+  document.getElementById('stats-db').classList.add('visible');
+}
+
+// ════════════════════════════════════════════════════════
+// SELECTS EN CASCADA
+// ════════════════════════════════════════════════════════
+function rellenarSelectsGrado() {
+  const grados = [...IDX_GRADOS].sort();
+  // Select grado en form-origen
+  const selG = document.getElementById('filtro-grado-origen');
+  selG.innerHTML = '<option value="">Todos los grados</option>';
+  grados.forEach(g => {
+    const r = DB.find(r => r.grado_destino.codigo === g);
+    selG.innerHTML += `<option value="${g}">${g} — ${r ? r.grado_destino.nombre : g}</option>`;
+  });
+  // Select grado en form-destino
+  const selGD = document.getElementById('filtro-grado-destino');
+  selGD.innerHTML = '<option value="">Todos</option>';
+  grados.forEach(g => {
+    const r = DB.find(r => r.grado_destino.codigo === g);
+    selGD.innerHTML += `<option value="${g}">${g} — ${r ? r.grado_destino.nombre : g}</option>`;
+  });
+  // Poblar universidades (todas, sin filtro de grado)
+  poblarUniversidades('');
+}
+
+function poblarUniversidades(grado) {
+  const sel = document.getElementById('filtro-universidad');
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">Todas las universidades</option>';
+  let univs;
+  if (grado && IDX_CASCADA[grado]) {
+    univs = Object.keys(IDX_CASCADA[grado]).sort((a,b) => norm(a).localeCompare(norm(b)));
+  } else {
+    univs = [...IDX_UNIVS_TOTAL].sort((a,b) => norm(a).localeCompare(norm(b)));
+  }
+  univs.forEach(u => {
+    const opt = document.createElement('option');
+    opt.value = u; opt.textContent = u;
+    sel.appendChild(opt);
+  });
+  sel.value = prev && univs.includes(prev) ? prev : '';
+  poblarTitulaciones(grado, sel.value);
+}
+
+function poblarTitulaciones(grado, univ) {
+  const sel = document.getElementById('filtro-titulacion');
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">Todas las titulaciones</option>';
+  let tits = [];
+  if (univ) {
+    const gradosABuscar = grado ? [grado] : Object.keys(IDX_CASCADA);
+    const set = new Set();
+    gradosABuscar.forEach(g => {
+      if (IDX_CASCADA[g] && IDX_CASCADA[g][univ]) {
+        Object.keys(IDX_CASCADA[g][univ]).forEach(t => set.add(t));
+      }
+    });
+    tits = [...set].sort((a,b) => norm(a).localeCompare(norm(b)));
+  } else if (grado && IDX_CASCADA[grado]) {
+    const set = new Set();
+    Object.values(IDX_CASCADA[grado]).forEach(u => Object.keys(u).forEach(t => set.add(t)));
+    tits = [...set].sort((a,b) => norm(a).localeCompare(norm(b)));
+  }
+  tits.forEach(t => {
+    const opt = document.createElement('option');
+    opt.value = t; opt.textContent = t;
+    sel.appendChild(opt);
+  });
+  sel.value = prev && tits.includes(prev) ? prev : '';
+  poblarAsignaturas(grado, document.getElementById('filtro-universidad').value, sel.value);
+}
+
+function poblarAsignaturas(grado, univ, tit) {
+  const sel = document.getElementById('filtro-asig-origen');
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">Todas las asignaturas</option>';
+  const set = new Set();
+  const gradosABuscar = grado ? [grado] : Object.keys(IDX_CASCADA);
+  gradosABuscar.forEach(g => {
+    if (!IDX_CASCADA[g]) return;
+    const univsABuscar = univ ? [univ] : Object.keys(IDX_CASCADA[g]);
+    univsABuscar.forEach(u => {
+      if (!IDX_CASCADA[g][u]) return;
+      const titsABuscar = tit ? [tit] : Object.keys(IDX_CASCADA[g][u]);
+      titsABuscar.forEach(t => {
+        if (IDX_CASCADA[g][u][t]) IDX_CASCADA[g][u][t].forEach(a => set.add(a));
+      });
+    });
+  });
+  [...set].sort((a,b) => norm(a).localeCompare(norm(b))).forEach(a => {
+    const opt = document.createElement('option');
+    opt.value = a; opt.textContent = a;
+    sel.appendChild(opt);
+  });
+  sel.value = prev && set.has(prev) ? prev : '';
+}
+
+// Manejadores de cambio en cascada
+function cascadaGrado() {
+  const g = document.getElementById('filtro-grado-origen').value;
+  poblarUniversidades(g);
+}
+function cascadaUniversidad() {
+  const g = document.getElementById('filtro-grado-origen').value;
+  const u = document.getElementById('filtro-universidad').value;
+  poblarTitulaciones(g, u);
+}
+function cascadaTitulacion() {
+  const g = document.getElementById('filtro-grado-origen').value;
+  const u = document.getElementById('filtro-universidad').value;
+  const t = document.getElementById('filtro-titulacion').value;
+  poblarAsignaturas(g, u, t);
+}
+
+// ════════════════════════════════════════════════════════
+// BÚSQUEDA
+// ════════════════════════════════════════════════════════
+function cambiarModo(modo) {
+  MODO = modo;
+  document.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('activa',
+    (modo==='origen'&&i===0)||(modo==='destino'&&i===1)||(modo==='numero'&&i===2)));
+  document.getElementById('form-origen').style.display  = modo==='origen'  ? '' : 'none';
+  document.getElementById('form-destino').style.display = modo==='destino' ? '' : 'none';
+  document.getElementById('form-numero').style.display  = modo==='numero'  ? '' : 'none';
+}
+
+function buscar() {
+  if (!DB.length) return;
+  const soloRev = document.getElementById('chk-revision').checked;
+  let res = DB;
+
+  if (MODO === 'origen') {
+    const qU = document.getElementById('filtro-universidad').value;
+    const qT = document.getElementById('filtro-titulacion').value;
+    const qA = document.getElementById('filtro-asig-origen').value;
+    const qG = document.getElementById('filtro-grado-origen').value;
+    res = DB.filter(r => {
+      if (qG && r.grado_destino.codigo !== qG) return false;
+      if (qU && r.universidad_origen !== qU) return false;
+      if (qT && r._titulacion_label !== qT) return false;
+      if (qA && !r.mapeos.some(m => m.asig_origen === qA)) return false;
+      if (soloRev && !r.mapeos.some(m => m.revisar)) return false;
+      return true;
+    });
+  } else if (MODO === 'destino') {
+    const qG = document.getElementById('filtro-grado-destino').value;
+    const qA = norm(document.getElementById('filtro-asig-destino').value);
+    const qE = document.getElementById('filtro-estado').value;
+    res = DB.filter(r => {
+      if (qG && r.grado_destino.codigo !== qG) return false;
+      return r.mapeos.some(m => {
+        if (qA && m.asig_destino && !norm(m.asig_destino.nombre).includes(qA)) return false;
+        if (qA && !m.asig_destino) return false;
+        if (qE && m.estado !== qE) return false;
+        if (soloRev && !m.revisar) return false;
+        return true;
+      });
+    });
+  } else {
+    // ── Modo NÚMERO ──────────────────────────────────────
+    const qG     = document.getElementById('filtro-grado-numero').value;
+    const qN     = parseInt(document.getElementById('filtro-num-prec').value) || null;
+    const qDesde = parseInt(document.getElementById('filtro-num-desde').value) || null;
+    const qHasta = parseInt(document.getElementById('filtro-num-hasta').value) || null;
+    res = DB.filter(r => {
+      if (qG && r.grado_destino.codigo !== qG) return false;
+      const n = r.num_reconocimiento;
+      if (qN     && n !== qN)      return false;
+      if (qDesde && n < qDesde)    return false;
+      if (qHasta && n > qHasta)    return false;
+      return true;
+    });
+    // Ordenar por nº de precedente ascendente
+    res.sort((a,b) => (a.num_reconocimiento||0) - (b.num_reconocimiento||0));
+  }
+
+  RESULTADOS = res;
+  renderTabla(res);
+  if (RESUMEN_VISIBLE) renderResumen();
+}
+
+function limpiar() {
+  // Reset selects ocultos
+  ['filtro-grado-origen','filtro-grado-destino','filtro-estado'].forEach(id => {
+    const el = document.getElementById(id); if(el) el.value='';
+  });
+  document.getElementById('filtro-asig-destino').value = '';
+  // Reset inputs modo número
+  ['filtro-num-prec','filtro-num-desde','filtro-num-hasta'].forEach(id => {
+    const el = document.getElementById(id); if(el) el.value = '';
+  });
+  // Reset comboboxes visibles
+  ['cb-grado-origen','cb-universidad','cb-titulacion','cb-asig-origen','cb-grado-destino','cb-grado-numero'].forEach(resetCombobox);
+  poblarUniversidades('');
+  document.getElementById('chk-revision').checked = false;
+  RESULTADOS = [];
+  document.getElementById('tabla-wrapper').classList.remove('visible');
+  document.getElementById('sin-resultados').classList.remove('visible');
+  document.getElementById('num-resultados').textContent = '0';
+  document.getElementById('panel-resumen').classList.remove('visible');
+  RESUMEN_VISIBLE = false;
+  document.getElementById('btn-resumen').classList.remove('activo');
+  document.getElementById('btn-resumen').textContent = '📈 Ver resumen';
+}
+
+// ════════════════════════════════════════════════════════
+// RENDER TABLA
+// ════════════════════════════════════════════════════════
+function renderTabla(res) {
+  const cuerpo = document.getElementById('cuerpo-tabla');
+  cuerpo.innerHTML = '';
+  document.getElementById('num-resultados').textContent = res.length;
+
+  if (!res.length) {
+    document.getElementById('tabla-wrapper').classList.remove('visible');
+    document.getElementById('sin-resultados').classList.add('visible');
+    return;
+  }
+  document.getElementById('sin-resultados').classList.remove('visible');
+  document.getElementById('tabla-wrapper').classList.add('visible');
+
+  res.forEach(r => {
+    const rec = r.mapeos.filter(m => m.estado==='reconocida');
+    const tra = r.mapeos.filter(m => m.estado==='transferida');
+    const rev = r.mapeos.some(m => m.revisar);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td data-label="ID"><code style="font-size:.8rem">${numRef(r)}</code>${rev?'<span class="chip chip-revisar" style="margin-left:.3rem">⚠️</span>':''}</td>
+      <td data-label="Grado">${r.grado_destino.codigo}</td>
+      <td data-label="Universidad">${r.universidad_origen}</td>
+      <td data-label="Titulación">${r.titulacion_origen}</td>
+      <td data-label="Reconocidas">${rec.slice(0,3).map(m=>`<span class="chip chip-reconocida">✅ ${m.asig_destino?.nombre||''}</span>`).join(' ')}${rec.length>3?`<span style="font-size:.75rem;color:#718096"> +${rec.length-3}</span>`:''}</td>
+      <td data-label="Transferidas">${tra.length?`<span class="chip chip-transferida">❌ ${tra.length}</span>`:'<span style="color:#718096;font-size:.8rem">—</span>'}</td>
+      <td data-label="Detalle"><button class="btn-detalle" onclick="toggleDetalle(this,'${r.id}')">▶ Ver</button></td>`;
+    cuerpo.appendChild(tr);
+  });
+}
+
+// ════════════════════════════════════════════════════════
+// PANEL DETALLE
+// ════════════════════════════════════════════════════════
+function toggleDetalle(btn, id) {
+  const tr = btn.closest('tr');
+  const nxt = tr.nextElementSibling;
+  if (nxt && nxt.classList && nxt.classList.contains('fila-detalle')) { nxt.remove(); btn.textContent='▶ Ver'; return; }
+  btn.textContent = '▼ Cerrar';
+  const r = DB.find(x => x.id===id);
+  const td = document.createElement('tr');
+  td.className = 'fila-detalle';
+  td.innerHTML = `<td colspan="7">${renderDetalle(r)}</td>`;
+  tr.insertAdjacentElement('afterend', td);
+}
+
+function renderDetalle(r) {
+  const chip = r.generacion==='legacy' ? '<span class="chip chip-inferido">🤖 inferido</span>' : '<span class="chip chip-relacional">✅ relacional</span>';
+  const mapeos = r.mapeos.map((m,idx) => {
+    const conf = m.confianza!=null ? `<span class="mapeo-confianza">(${Math.round(m.confianza*100)}%)</span>` : '';
+    const rev = m.revisar ? '<span class="chip chip-revisar">⚠️</span>' : '';
+    const editBtn = `<button class="btn-editar-mapeo" onclick="iniciarEdicion(this,'${r.id}',${idx})">✏️ Editar</button>`;
+    if (m.estado==='reconocida') {
+      return `<div class="mapeo-fila" data-idx="${idx}"><span class="chip chip-reconocida">✅</span><span class="mapeo-origen">${m.asig_origen}</span><span class="mapeo-flecha">→</span><span class="mapeo-destino">${m.asig_destino?.nombre} <small style="color:#718096">[${m.asig_destino?.codigo}]</small></span>${conf}${rev}${editBtn}</div>`;
+    } else {
+      return `<div class="mapeo-fila" data-idx="${idx}"><span class="chip chip-transferida">❌</span><span class="mapeo-origen">${m.asig_origen}</span><span class="mapeo-flecha">→</span><span style="color:#718096;font-size:.85rem">transferida</span>${conf}${editBtn}</div>`;
+    }
+  }).join('');
+  const centroInfo = r.centro_origen && r.centro_origen !== r.universidad_origen
+    ? `<span style="color:#718096"> · Centro: ${r.centro_origen}</span>` : '';
+  const cursoInfo = r.curso_academico ? `<span style="color:#718096"> · Curso: ${r.curso_academico}</span>` : '';
+  return `<div class="detalle-box"><h4>📋 ${numRef(r)} ${chip}${cursoInfo}${centroInfo}<br><small style="font-weight:400;color:#718096">Fuente: ${r.fuente} · ${r.fecha_ingesta}</small></h4>${mapeos}</div>`;
+}
+
+// ════════════════════════════════════════════════════════
+// MODO EDICIÓN
+// ════════════════════════════════════════════════════════
+function toggleModoEdicion(activo) {
+  document.body.classList.toggle('modo-edicion', activo);
+  document.getElementById('btn-guardar').style.display = activo ? '' : 'none';
+}
+
+function obtenerAsigsDest(codigoGrado) {
+  const mapa = {};
+  DB.filter(r => r.grado_destino.codigo===codigoGrado).forEach(r => r.mapeos.forEach(m => { if(m.asig_destino) mapa[m.asig_destino.codigo]=m.asig_destino; }));
+  return Object.values(mapa).sort((a,b) => a.nombre.localeCompare(b.nombre));
+}
+
+function iniciarEdicion(btn, rid, idx) {
+  const r = DB.find(x => x.id===rid);
+  const m = r.mapeos[idx];
+  const fila = btn.closest('.mapeo-fila');
+  const asigs = obtenerAsigsDest(r.grado_destino.codigo);
+  const opts = asigs.map(a => `<option value="${a.codigo}" ${m.asig_destino?.codigo===a.codigo?'selected':''}>${a.nombre} [${a.codigo}]</option>`).join('');
+  fila.innerHTML = `<span class="chip chip-reconocida">✏️</span><span class="mapeo-origen">${m.asig_origen}</span><span class="mapeo-flecha">→</span><select class="edit-select" id="eds-${rid}-${idx}"><option value="">-- Transferida --</option>${opts}</select><button class="btn-confirmar-mapeo" onclick="confirmarEdicion('${rid}',${idx})">✅</button><button class="btn-rechazar-mapeo" onclick="cancelarEdicion('${rid}')">✖</button>`;
+}
+
+function confirmarEdicion(rid, idx) {
+  const r = DB.find(x => x.id===rid);
+  const m = r.mapeos[idx];
+  const cod = document.getElementById(`eds-${rid}-${idx}`).value;
+  if (cod) {
+    const asigs = obtenerAsigsDest(r.grado_destino.codigo);
+    const a = asigs.find(x => x.codigo===cod);
+    m.asig_destino = {codigo: a.codigo, nombre: a.nombre};
+    m.estado = 'reconocida';
+  } else {
+    m.asig_destino = null;
+    m.estado = 'transferida';
+  }
+  m.tipo_mapeo = 'validado';
+  m.confianza = 1.0;
+  delete m.revisar;
+  CAMBIOS_PENDIENTES[rid] = true;
+  // Re-render detalle
+  document.querySelectorAll('.fila-detalle').forEach(tr => {
+    const td = tr.querySelector('td');
+    if (td && td.innerHTML.includes(rid)) {
+      td.innerHTML = renderDetalle(r);
+    }
+  });
+  mostrarStats();
+}
+
+function cancelarEdicion(rid) {
+  const r = DB.find(x => x.id===rid);
+  document.querySelectorAll('.fila-detalle td').forEach(td => { if(td.innerHTML.includes(rid)) td.innerHTML = renderDetalle(r); });
+}
+
+// ════════════════════════════════════════════════════════
+// GUARDAR CAMBIOS
+// ════════════════════════════════════════════════════════
+async function guardarCambios() {
+  if (!Object.keys(CAMBIOS_PENDIENTES).length) { alert('No hay cambios pendientes.'); return; }
+  const blob = new Blob([JSON.stringify(DB, null, 2)], {type:'application/json'});
+  if (FILE_HANDLE) {
+    try {
+      const w = await FILE_HANDLE.createWritable();
+      await w.write(blob); await w.close();
+      CAMBIOS_PENDIENTES = {};
+      alert('✅ Guardado correctamente.');
+      return;
+    } catch(e) { /* fallback */ }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'precedentes_db.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  CAMBIOS_PENDIENTES = {};
+  alert('✅ Descargado. Reemplaza el fichero original.');
+}
+
+// ════════════════════════════════════════════════════════
+// EXPORTAR EXCEL
+// ════════════════════════════════════════════════════════
+function exportarExcel() {
+  if (!RESULTADOS.length) { alert('Realiza una búsqueda primero.'); return; }
+  const wb = XLSX.utils.book_new();
+  const fecha = new Date().toISOString().slice(0,10);
+
+  if (RESUMEN_VISIBLE) {
+    // ── Exportar resumen deduplicado ───────────────────
+    const { mapaRec, mapaTra } = _calcularResumenDatos();
+
+    const filasRec = [];
+    Object.values(mapaRec).sort((a,b) => b.count - a.count).forEach(d => {
+      Object.values(d.origenes).sort((a,b) => b.cnt - a.cnt).forEach(o => {
+        filasRec.push({
+          'Asig. destino':      d.nombre,
+          'Código':             d.codigo,
+          'Asig. origen':       o.display,
+          'Nº reconocimientos': o.cnt,
+        });
+      });
+    });
+    const ws1 = XLSX.utils.json_to_sheet(filasRec);
+    ws1['!cols'] = [{wch:35},{wch:12},{wch:40},{wch:18}];
+    XLSX.utils.book_append_sheet(wb, ws1, 'Reconocidas');
+
+    if (Object.keys(mapaTra).length) {
+      const filasTraArr = Object.values(mapaTra).sort((a,b) => b.count - a.count)
+        .map(t => ({ 'Asig. origen (transferida)': t.display, 'Nº veces': t.count }));
+      const ws2 = XLSX.utils.json_to_sheet(filasTraArr);
+      ws2['!cols'] = [{wch:45},{wch:10}];
+      XLSX.utils.book_append_sheet(wb, ws2, 'Transferidas');
+    }
+    XLSX.writeFile(wb, `resumen_precedentes_${fecha}.xlsx`);
+
+  } else {
+    // ── Exportar resultados filtrados (un registro por mapeo) ─
+    const filas = [];
+    RESULTADOS.forEach(r => r.mapeos.forEach(m => {
+      filas.push({
+        'Nº Precedente':  numRef(r),
+        'Curso acad.':    r.curso_academico || '',
+        'Grado destino':  r.grado_destino.codigo,
+        'Universidad origen': r.universidad_origen,
+        'Centro origen':  r.centro_origen || '',
+        'Titulación origen': r.titulacion_origen,
+        'Asignatura origen': m.asig_origen || '',
+        'Cód. destino':   m.asig_destino?.codigo || '',
+        'Asignatura destino': m.asig_destino?.nombre || '',
+        'Estado':         m.estado,
+        'Tipo mapeo':     m.tipo_mapeo || '',
+        'Confianza (%)':  m.confianza != null ? Math.round(m.confianza*100) : '',
+        'Revisar':        m.revisar ? 'SÍ' : '',
+      });
+    }));
+    const ws = XLSX.utils.json_to_sheet(filas);
+    ws['!cols'] = [{wch:16},{wch:10},{wch:10},{wch:42},{wch:30},{wch:40},{wch:35},{wch:12},{wch:35},{wch:12},{wch:12},{wch:12},{wch:8}];
+    XLSX.utils.book_append_sheet(wb, ws, 'Precedentes');
+    XLSX.writeFile(wb, `precedentes_${fecha}.xlsx`);
+  }
+}
+
+/** Recalcula los datos del resumen (mismo algoritmo que renderResumen) */
+function _calcularResumenDatos() {
+  const qA_dest = MODO === 'destino' ? norm(document.getElementById('filtro-asig-destino').value) : '';
+  const qE = document.getElementById('filtro-estado')?.value || '';
+  const mapaRec = {}, mapaTra = {};
+  RESULTADOS.forEach(r => {
+    r.mapeos.forEach(m => {
+      if (MODO === 'destino') {
+        if (qA_dest && m.asig_destino && !norm(m.asig_destino.nombre).includes(qA_dest)) return;
+        if (qA_dest && !m.asig_destino && m.estado === 'reconocida') return;
+      }
+      if (qE && m.estado !== qE) return;
+      if (m.estado === 'reconocida' && m.asig_destino) {
+        const cod = m.asig_destino.codigo;
+        if (!mapaRec[cod]) mapaRec[cod] = { nombre: normDisplay(m.asig_destino.nombre), codigo: cod, origenes: {}, count: 0 };
+        if (m.asig_origen) {
+          const nk = norm(m.asig_origen);
+          if (!mapaRec[cod].origenes[nk]) mapaRec[cod].origenes[nk] = { display: normDisplay(m.asig_origen), cnt: 0 };
+          mapaRec[cod].origenes[nk].cnt++;
+        }
+        mapaRec[cod].count++;
+      } else if (m.estado === 'transferida' && m.asig_origen) {
+        const nk = norm(m.asig_origen);
+        if (!mapaTra[nk]) mapaTra[nk] = { display: normDisplay(m.asig_origen), count: 0 };
+        mapaTra[nk].count++;
+      }
+    });
+  });
+  return { mapaRec, mapaTra };
+}
+
+// ════════════════════════════════════════════════════════
+// EXPORTAR WORD
+// ════════════════════════════════════════════════════════
+async function exportarWord() {
+  if (!RESULTADOS.length) { alert('Realiza una búsqueda primero.'); return; }
+  if (typeof docx === 'undefined') { alert('Librería Word no cargada. Comprueba conexión a Internet.'); return; }
+
+  const { Document, Paragraph, Table, TableRow, TableCell, TextRun,
+          WidthType, HeadingLevel, BorderStyle, AlignmentType } = docx;
+
+  // Helper para crear celda con texto simple
+  const celda = (texto, negrita) => new TableCell({
+    children: [new Paragraph({ children: [new TextRun({ text: String(texto || ''), bold: !!negrita })] })],
+    margins: { top: 60, bottom: 60, left: 80, right: 80 }
+  });
+
+  const fecha = new Date().toLocaleDateString('es-ES');
+  const children = [];
+
+  // ── Cabecera del documento ──────────────────────────────────
+  children.push(
+    new Paragraph({ text: 'Informe de Precedentes de Reconocimiento', heading: HeadingLevel.HEADING_1 }),
+    new Paragraph({ children: [new TextRun({ text: 'Fecha: ' + fecha, italics: true, color: '718096' })] }),
+    new Paragraph({ text: '' }),
+  );
+
+  if (RESUMEN_VISIBLE) {
+    // ── Exportar RESUMEN (deduplicado) ─────────────────────────
+    const { mapaRec, mapaTra } = _calcularResumenDatos();
+    const filasRec = Object.values(mapaRec).sort((a, b) => b.count - a.count);
+
+    children.push(new Paragraph({ text: 'Resumen de reconocimientos', heading: HeadingLevel.HEADING_2 }));
+
+    if (filasRec.length) {
+      const filasCabRec = new TableRow({
+        children: ['Asig. destino', 'Código', 'Asignaturas de origen', 'Nº reconoc.'].map(t => celda(t, true)),
+        tableHeader: true
+      });
+      const filasRec2 = filasRec.map(d => {
+        const origenes = Object.values(d.origenes)
+          .sort((a, b) => b.cnt - a.cnt)
+          .map(o => o.cnt > 1 ? o.display + ' (×' + o.cnt + ')' : o.display)
+          .join(' · ');
+        return new TableRow({ children: [celda(d.nombre, true), celda(d.codigo), celda(origenes), celda(d.count)] });
+      });
+      children.push(
+        new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [filasCabRec, ...filasRec2] }),
+        new Paragraph({ text: '' })
+      );
+    }
+
+    const filasTraArr = Object.values(mapaTra).sort((a, b) => b.count - a.count);
+    if (filasTraArr.length) {
+      children.push(new Paragraph({ text: 'Asignaturas transferidas', heading: HeadingLevel.HEADING_2 }));
+      const cabTra = new TableRow({ children: ['Asignatura de origen', 'Nº veces'].map(t => celda(t, true)), tableHeader: true });
+      const filasTra = filasTraArr.map(t => new TableRow({ children: [celda(t.display), celda(t.count)] }));
+      children.push(new Table({ width: { size: 60, type: WidthType.PERCENTAGE }, rows: [cabTra, ...filasTra] }));
+    }
+
+  } else {
+    // ── Exportar RESULTADOS (un bloque por precedente) ─────────
+    for (const r of RESULTADOS) {
+      const rec = r.mapeos.filter(m => m.estado === 'reconocida');
+      const tra = r.mapeos.filter(m => m.estado === 'transferida');
+
+      children.push(
+        new Paragraph({ text: 'Precedente ' + numRef(r), heading: HeadingLevel.HEADING_2 }),
+        new Paragraph({ children: [new TextRun({ text: 'Universidad de origen: ', bold: true }), new TextRun({ text: r.universidad_origen })] }),
+        new Paragraph({ children: [new TextRun({ text: 'Titulación de origen: ', bold: true }), new TextRun({ text: r.titulacion_origen })] }),
+        new Paragraph({ children: [new TextRun({ text: 'Grado destino: ', bold: true }), new TextRun({ text: r.grado_destino.nombre + ' (' + r.grado_destino.codigo + ')' })] }),
+      );
+      if (r.curso_academico) {
+        children.push(new Paragraph({ children: [new TextRun({ text: 'Curso académico: ', bold: true }), new TextRun({ text: r.curso_academico })] }));
+      }
+
+      if (rec.length) {
+        children.push(new Paragraph({ text: 'Asignaturas reconocidas:', heading: HeadingLevel.HEADING_3 }));
+        const cabRec = new TableRow({ children: ['Origen', 'Destino', 'Código', 'Tipo'].map(t => celda(t, true)), tableHeader: true });
+        const filasR = rec.map(m => new TableRow({ children: [
+          celda(m.asig_origen || ''),
+          celda(m.asig_destino ? m.asig_destino.nombre : ''),
+          celda(m.asig_destino ? m.asig_destino.codigo : ''),
+          celda(m.tipo_mapeo || '')
+        ]}));
+        children.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [cabRec, ...filasR] }));
+      }
+
+      if (tra.length) {
+        children.push(new Paragraph({ text: 'Asignaturas transferidas:', heading: HeadingLevel.HEADING_3 }));
+        tra.forEach(m => {
+          if (m.asig_origen) {
+            children.push(new Paragraph({ children: [new TextRun({ text: '• ' + m.asig_origen, color: 'C53030' })] }));
+          }
+        });
+      }
+
+      children.push(new Paragraph({ text: '' }));
+    }
+  }
+
+  try {
+    const doc  = new Document({ sections: [{ children }] });
+    const blob = await docx.Packer.toBlob(doc);
+    const nombre = RESUMEN_VISIBLE
+      ? 'resumen_precedentes_' + new Date().toISOString().slice(0, 10) + '.docx'
+      : 'precedentes_' + new Date().toISOString().slice(0, 10) + '.docx';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = nombre;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch (e) {
+    alert('Error al generar el Word:\n' + e.message);
+    console.error(e);
+  }
+}
+
+// ════════════════════════════════════════════════════════
+// DETALLE EXPANDIBLE EN RESUMEN
+// ════════════════════════════════════════════════════════
+function toggleResumenDetalle(fila, tipo, keyValue) {
+  // Cerrar si ya estaba abierto
+  const sig = fila.nextElementSibling;
+  if (sig && sig.classList.contains('resumen-sub')) {
+    sig.remove();
+    fila.querySelector('td:first-child').textContent = '▶';
+    return;
+  }
+  fila.querySelector('td:first-child').textContent = '▼';
+
+  // Recoger registros que coincidan
+  const filas = [];
+  RESULTADOS.forEach(r => {
+    r.mapeos.forEach(m => {
+      const match = tipo === 'reconocida'
+        ? (m.estado === 'reconocida' && m.asig_destino?.codigo === keyValue)
+        : (m.estado === 'transferida' && m.asig_origen && norm(m.asig_origen) === keyValue);
+      if (!match) return;
+      filas.push({
+        ref:       numRef(r),
+        universidad: r.universidad_origen,
+        centro:    r.centro_origen || '',
+        titulacion: r.titulacion_origen,
+        curso:     r.curso_academico || '',
+        asig_orig: m.asig_origen || '—',
+        asig_dest: m.asig_destino ? `${m.asig_destino.nombre} [${m.asig_destino.codigo}]` : '—',
+        tipo_mapeo: m.tipo_mapeo || '',
+        confianza:  m.confianza != null ? Math.round(m.confianza * 100) + '%' : '',
+        revisar:    m.revisar ? '⚠️' : '',
+        _r: r, _m: m,
+      });
+    });
+  });
+
+  // Ordenar por nº de precedente numérico
+  filas.sort((a, b) => {
+    const na = parseInt(a.ref.replace(/\D+/g,'')) || 0;
+    const nb = parseInt(b.ref.replace(/\D+/g,'')) || 0;
+    return na - nb;
+  });
+
+  const colorFondo = tipo === 'transferida' ? '#fff5f5' : '#f0f9ff';
+  const colorBorde = tipo === 'transferida' ? '#fed7d7' : '#bee3f8';
+
+  const tr = document.createElement('tr');
+  tr.className = 'resumen-sub';
+  tr.innerHTML = `<td colspan="5" style="padding:0;border-top:2px solid ${colorBorde}">
+    <div style="max-height:380px;overflow-y:auto">
+    <table class="sub-edit-tabla" style="width:100%;font-size:.82rem;border-collapse:collapse;background:${colorFondo}">
+      <thead><tr style="background:${colorBorde}">
+        <th style="padding:.4rem .6rem;white-space:nowrap">Nº Prec.</th>
+        <th style="padding:.4rem .6rem">Universidad</th>
+        <th style="padding:.4rem .6rem">Titulación</th>
+        <th style="padding:.4rem .6rem">Curso</th>
+        <th style="padding:.4rem .6rem">Asig. origen</th>
+        ${tipo==='reconocida' ? '<th style="padding:.4rem .6rem">Asig. destino</th>' : ''}
+        <th style="padding:.4rem .6rem">Tipo</th>
+        <th style="padding:.4rem .6rem"></th>
+      </tr></thead>
+      <tbody>
+        ${filas.map((f,i) => `<tr data-rid="${f._r.id}" data-midx="${f._r.mapeos.indexOf(f._m)}" style="border-bottom:1px solid ${colorBorde}">
+          <td style="padding:.3rem .6rem;font-family:monospace;white-space:nowrap;font-size:.78rem">${f.ref}</td>
+          <td style="padding:.3rem .6rem;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${f.universidad}">${f.universidad}</td>
+          <td style="padding:.3rem .6rem;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.78rem" title="${f.titulacion}">${f.titulacion}</td>
+          <td style="padding:.3rem .6rem;font-size:.78rem;white-space:nowrap">${f.curso}</td>
+          <td style="padding:.3rem .6rem;font-weight:600;color:${tipo==='transferida'?'#c53030':'inherit'}">${f.asig_orig}</td>
+          ${tipo==='reconocida' ? `<td style="padding:.3rem .6rem;color:var(--verde);font-size:.78rem">${f.asig_dest}</td>` : ''}
+          <td style="padding:.3rem .6rem">
+            <span class="chip ${f.tipo_mapeo==='relacional'?'chip-relacional':f.tipo_mapeo==='validado'?'chip-validado':'chip-inferido'}" style="font-size:.7rem">${f.tipo_mapeo}</span>
+            ${f.revisar}${f.confianza?` <span style="color:#a0aec0;font-size:.72rem">${f.confianza}</span>`:''}
+          </td>
+          <td style="padding:.3rem .4rem;white-space:nowrap">
+            <button class="btn-edit-row" onclick="abrirEdicionFila('${f._r.id}',${f._r.mapeos.indexOf(f._m)},'${f._r.grado_destino.codigo}')">✏️ Editar</button>
+          </td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+    </div>
+  </td>`;
+  fila.insertAdjacentElement('afterend', tr);
+}
+
+// ════════════════════════════════════════════════════════
+// EDICIÓN DESDE RESUMEN + MODAL BULK
+// ════════════════════════════════════════════════════════
+
+let _mc = null; // modal correction state
+
+function abrirEdicionFila(registroId, mapeoIdx, codigoGrado) {
+  const r = DB.find(x => x.id === registroId);
+  if (!r) return;
+  const m = r.mapeos[mapeoIdx];
+  if (!m) return;
+  const asigsDest = obtenerAsigsDest(codigoGrado);
+  const opts = asigsDest.map(a =>
+    '<option value="' + a.codigo + '"' + (m.asig_destino && m.asig_destino.codigo === a.codigo ? ' selected' : '') + '>' +
+    a.nombre + ' [' + a.codigo + ']</option>'
+  ).join('');
+
+  _mc = { registroId, mapeoIdx, codigoGrado,
+    asigOrigenNorm: norm(m.asig_origen || ''),
+    estadoActual: m.estado,
+    codigoDestinoActual: m.asig_destino ? m.asig_destino.codigo : null };
+
+  document.getElementById('modal-titulo').textContent = '✏️ Editar: "' + (m.asig_origen || '—') + '"';
+  document.getElementById('modal-body').innerHTML =
+    '<p style="margin-bottom:.8rem;color:#4a5568;font-size:.9rem">' +
+    '<strong>' + numRef(r) + '</strong> &middot; ' + r.universidad_origen + '<br>' +
+    'Origen: <strong>' + (m.asig_origen || '—') + '</strong> &middot; Estado: <em>' + m.estado + '</em>' +
+    (m.confianza ? ' &middot; confianza: ' + Math.round(m.confianza * 100) + '%' : '') +
+    '</p>' +
+    '<label style="display:block;font-size:.85rem;font-weight:600;margin-bottom:.4rem">Nueva asignatura destino:</label>' +
+    '<select id="edit-modal-dest" style="width:100%;padding:.55rem .8rem;border:1.5px solid var(--azul-l);border-radius:8px;font-size:.9rem">' +
+    '<option value="">❌ Marcar como TRANSFERIDA</option>' + opts + '</select>' +
+    '<p id="modal-aviso" style="margin-top:.8rem;color:#744210;background:#fefcbf;border-radius:6px;padding:.6rem .9rem;font-size:.84rem;display:none"></p>';
+
+  function actualizarAviso() {
+    const idents = encontrarCasosIdenticos(_mc.asigOrigenNorm, _mc.codigoDestinoActual, _mc.estadoActual)
+      .filter(c => !(c.r.id === registroId && c.idx === mapeoIdx));
+    const av = document.getElementById('modal-aviso');
+    if (idents.length) {
+      av.style.display = '';
+      av.textContent = '⚠️ Hay ' + idents.length + ' caso' + (idents.length > 1 ? 's' : '') +
+        ' idéntico' + (idents.length > 1 ? 's' : '') + ' más con este mismo mapeo inferido.';
+    } else { av.style.display = 'none'; }
+  }
+  document.getElementById('edit-modal-dest').addEventListener('change', actualizarAviso);
+  actualizarAviso();
+
+  document.getElementById('modal-footer').innerHTML =
+    '<button class="btn-modal-ok"     onclick="modalAplicarUno()">✅ Solo a este</button>' +
+    '<button class="btn-modal-all"    onclick="abrirModalIdenticos()">⚡ Casos idénticos...</button>' +
+    '<button class="btn-modal-cancel" onclick="cerrarModal()">✖ Cancelar</button>';
+
+  document.getElementById('modal-overlay').classList.add('visible');
+}
+
+function modalAplicarUno() {
+  if (!_mc) return;
+  const cod = document.getElementById('edit-modal-dest').value;
+  aplicarCorreccion(_mc.registroId, _mc.mapeoIdx, cod, _mc.codigoGrado);
+  cerrarModal();
+  if (RESUMEN_VISIBLE) renderResumen();
+  mostrarStats();
+}
+
+function abrirModalIdenticos() {
+  if (!_mc) return;
+  const nuevoCodigo = document.getElementById('edit-modal-dest') ? document.getElementById('edit-modal-dest').value : '';
+  _mc.nuevoCodigo = nuevoCodigo;
+  const asigsDest = obtenerAsigsDest(_mc.codigoGrado);
+  const nuevaDest = nuevoCodigo
+    ? ((asigsDest.find(a => a.codigo === nuevoCodigo) || {}).nombre || nuevoCodigo)
+    : '❌ TRANSFERIDA';
+  const casos = encontrarCasosIdenticos(_mc.asigOrigenNorm, _mc.codigoDestinoActual, _mc.estadoActual);
+  _mc.casos = casos;
+  const r0 = DB.find(x => x.id === _mc.registroId);
+  const m0 = r0 ? r0.mapeos[_mc.mapeoIdx] : null;
+  document.getElementById('modal-titulo').textContent =
+    '⚡ ' + casos.length + ' casos idénticos: "' + (m0 ? m0.asig_origen : '') + '" → ' + nuevaDest;
+
+  const rows = casos.map(function(c, i) {
+    const esSelf = c.r.id === _mc.registroId && c.idx === _mc.mapeoIdx;
+    return '<tr>' +
+      '<td style="text-align:center;padding:.4rem .5rem">' +
+      '<input type="checkbox" class="modal-cb" id="mcb-' + i + '" ' + (esSelf ? 'checked disabled title="Registro editado"' : 'checked') + '></td>' +
+      '<td style="padding:.4rem .6rem;font-family:monospace;font-size:.8rem;white-space:nowrap">' + numRef(c.r) + '</td>' +
+      '<td style="padding:.4rem .6rem;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + c.r.universidad_origen + '">' + c.r.universidad_origen + '</td>' +
+      '<td style="padding:.4rem .6rem;font-size:.78rem;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + c.r.titulacion_origen + '">' + c.r.titulacion_origen + '</td>' +
+      '<td style="padding:.4rem .6rem;font-size:.78rem">' + (c.r.curso_academico || '') + '</td>' +
+      '<td style="padding:.4rem .6rem;font-weight:600">' + c.m.asig_origen + '</td>' +
+      '</tr>';
+  }).join('');
+
+  document.getElementById('modal-body').innerHTML =
+    '<p style="color:#4a5568;font-size:.88rem;margin-bottom:.8rem">Corrección: <strong>' + (m0 ? m0.asig_origen : '') +
+    '</strong> → <strong style="color:var(--verde)">' + nuevaDest + '</strong></p>' +
+    '<table class="modal-tabla"><thead><tr>' +
+    '<th style="width:36px">✓</th><th>Nº Prec.</th><th>Universidad</th><th>Titulación</th><th>Curso</th><th>Asig. origen</th>' +
+    '</tr></thead><tbody>' + rows + '</tbody></table>';
+
+  document.getElementById('modal-footer').innerHTML =
+    '<button class="btn-modal-all"    onclick="modalSelAll(true)">☑ Todos</button>' +
+    '<button class="btn-modal-none"   onclick="modalSelAll(false)">☐ Ninguno</button>' +
+    '<button class="btn-modal-ok"     onclick="modalAplicar()">✅ Aplicar selección</button>' +
+    '<button class="btn-modal-cancel" onclick="cerrarModal()">✖ Cancelar</button>';
+}
+
+function encontrarCasosIdenticos(asigOrigenNorm, codigoDestino, estadoActual) {
+  const casos = [];
+  RESULTADOS.forEach(function(r) {
+    r.mapeos.forEach(function(m, idx) {
+      if (norm(m.asig_origen || '') === asigOrigenNorm
+          && (codigoDestino ? (m.asig_destino && m.asig_destino.codigo === codigoDestino) : !m.asig_destino)
+          && m.estado === estadoActual) {
+        casos.push({ r, m, idx });
+      }
+    });
+  });
+  return casos;
+}
+
+function modalSelAll(estado) {
+  document.querySelectorAll('.modal-cb:not(:disabled)').forEach(function(cb) { cb.checked = estado; });
+}
+
+function modalAplicar() {
+  if (!_mc || !_mc.casos) { cerrarModal(); return; }
+  var aplicados = 0;
+  _mc.casos.forEach(function(c, i) {
+    const cb = document.getElementById('mcb-' + i);
+    if (cb && cb.checked) { aplicarCorreccion(c.r.id, c.idx, _mc.nuevoCodigo, _mc.codigoGrado); aplicados++; }
+  });
+  cerrarModal();
+  document.querySelectorAll('.resumen-sub').forEach(function(s) { s.remove(); });
+  document.querySelectorAll('.resumen-fila td:first-child').forEach(function(td) { if (td.textContent === '▼') td.textContent = '►'; });
+  if (RESUMEN_VISIBLE) renderResumen();
+  mostrarStats();
+  if (aplicados > 0) {
+    CAMBIOS_PENDIENTES['__bulk__'] = true;
+    document.getElementById('btn-guardar').style.display = '';
+  }
+}
+
+function aplicarCorreccion(registroId, mapeoIdx, nuevoCodigo, codigoGrado) {
+  const r = DB.find(function(x) { return x.id === registroId; });
+  if (!r) return;
+  const m = r.mapeos[mapeoIdx];
+  if (!m) return;
+  if (nuevoCodigo) {
+    const asig = obtenerAsigsDest(codigoGrado).find(function(a) { return a.codigo === nuevoCodigo; });
+    m.asig_destino = { codigo: (asig ? asig.codigo : nuevoCodigo), nombre: (asig ? asig.nombre : nuevoCodigo) };
+    m.estado = 'reconocida';
+  } else {
+    m.asig_destino = null;
+    m.estado = 'transferida';
+  }
+  m.tipo_mapeo = 'validado';
+  m.confianza  = 1.0;
+  delete m.revisar;
+  CAMBIOS_PENDIENTES[registroId] = true;
+}
+
+function cerrarModal() {
+  document.getElementById('modal-overlay').classList.remove('visible');
+  _mc = null;
+}
+
+document.addEventListener('click', function(e) {
+  if (e.target.id === 'modal-overlay') cerrarModal();
+});
+
+// ════════════════════════════════════════════════════════
+// COMBOBOX CON BÚSQUEDA
+// ════════════════════════════════════════════════════════
+const CB = {}; // registro de comboboxes { wrapId: { input, list, sel } }
+
+function initCombobox(wrapId, selectId, placeholder) {
+  const wrap = document.getElementById(wrapId);
+  const sel  = document.getElementById(selectId);
+  const inp  = wrap.querySelector('.cb-input');
+  const list = wrap.querySelector('.cb-list');
+
+  inp.placeholder = placeholder;
+
+  function getOpts(filtro) {
+    const q = norm(filtro);
+    return [...sel.options].filter(o => !q || norm(o.text).includes(q));
+  }
+
+  function highlight(text, q) {
+    if (!q) return text;
+    const re = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
+    return text.replace(re, '<mark class="cb-match">$1</mark>');
+  }
+
+  function renderList() {
+    const q = norm(inp.value);
+    const opts = getOpts(inp.value);
+    if (!opts.length) { list.hidden = true; return; }
+    list.innerHTML = opts.map(o =>
+      `<li data-value="${o.value}" class="${o.value===''?'vacio':''}">${
+        o.value === '' ? `<em>${o.text}</em>` : highlight(o.text, q)
+      }</li>`
+    ).join('');
+    list.hidden = false;
+  }
+
+  inp.addEventListener('click', () => { inp.select(); renderList(); });
+  inp.addEventListener('input', renderList);
+  inp.addEventListener('keydown', e => {
+    const items = [...list.querySelectorAll('li:not(.vacio)')];
+    const cur = list.querySelector('li.activo');
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = cur ? cur.nextElementSibling : items[0];
+      if (next) { cur?.classList.remove('activo'); next.classList.add('activo'); next.scrollIntoView({block:'nearest'}); }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prev = cur?.previousElementSibling;
+      if (prev) { cur.classList.remove('activo'); prev.classList.add('activo'); prev.scrollIntoView({block:'nearest'}); }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const li = list.querySelector('li.activo') || list.querySelector('li');
+      if (li) seleccionar(li);
+    } else if (e.key === 'Escape') {
+      list.hidden = true;
+    }
+  });
+
+  inp.addEventListener('blur', () => setTimeout(() => {
+    list.hidden = true;
+    // Si el texto no corresponde al valor actual, resetear
+    const curOpt = [...sel.options].find(o => o.value === sel.value);
+    inp.value = curOpt && curOpt.value ? curOpt.text : '';
+    inp.classList.toggle('has-value', !!sel.value);
+  }, 160));
+
+  list.addEventListener('mousedown', e => e.preventDefault()); // evita blur al hacer click
+  list.addEventListener('click', e => {
+    const li = e.target.closest('li');
+    if (li) seleccionar(li);
+  });
+
+  function seleccionar(li) {
+    const val = li.dataset.value;
+    sel.value = val;
+    const opt = [...sel.options].find(o => o.value === val);
+    inp.value = val ? (opt?.text || val) : '';
+    inp.classList.toggle('has-value', !!val);
+    list.hidden = true;
+    sel.dispatchEvent(new Event('change'));
+  }
+
+  // Observar cambios en las opciones del select (cuando se actualiza la cascada)
+  new MutationObserver(() => {
+    const vals = [...sel.options].map(o => o.value);
+    if (sel.value && !vals.includes(sel.value)) {
+      sel.value = '';
+      inp.value = '';
+      inp.classList.remove('has-value');
+    }
+  }).observe(sel, { childList: true });
+
+  CB[wrapId] = { inp, list, sel, renderList };
+}
+
+function resetCombobox(wrapId) {
+  const cb = CB[wrapId];
+  if (!cb) return;
+  cb.sel.value = '';
+  cb.inp.value = '';
+  cb.inp.classList.remove('has-value');
+}
+
+function initTodosComboboxes() {
+  initCombobox('cb-grado-origen',   'filtro-grado-origen',   'Todos los grados');
+  initCombobox('cb-universidad',    'filtro-universidad',    'Todas las universidades');
+  initCombobox('cb-titulacion',     'filtro-titulacion',     'Todas las titulaciones');
+  initCombobox('cb-asig-origen',    'filtro-asig-origen',    'Todas las asignaturas');
+  initCombobox('cb-grado-destino',  'filtro-grado-destino',  'Todos los grados');
+  initCombobox('cb-grado-numero',   'filtro-grado-numero',   'Todos los grados');
+  // Poblar el select de grados del modo número (mismo contenido que los otros)
+  const selN = document.getElementById('filtro-grado-numero');
+  const selO = document.getElementById('filtro-grado-origen');
+  selN.innerHTML = selO.innerHTML;
+}
+
+// ════════════════════════════════════════════════════════
+// PANEL RESUMEN
+// ════════════════════════════════════════════════════════
+let RESUMEN_VISIBLE = false;
+
+/** Normaliza a mayúsculas sin tildes para mostrar en resumen */
+function normDisplay(t) {
+  if (!t) return '';
+  return t.toUpperCase().normalize('NFD').replace(/\p{Mn}/gu, '').trim();
+}
+
+function toggleResumen() {
+  RESUMEN_VISIBLE = !RESUMEN_VISIBLE;
+  const btn = document.getElementById('btn-resumen');
+  const panel = document.getElementById('panel-resumen');
+  btn.classList.toggle('activo', RESUMEN_VISIBLE);
+  btn.textContent = RESUMEN_VISIBLE ? '📈 Ocultar resumen' : '📈 Ver resumen';
+  if (RESUMEN_VISIBLE && RESULTADOS.length) renderResumen();
+  else panel.classList.remove('visible');
+}
+
+function renderResumen() {
+  const panel  = document.getElementById('panel-resumen');
+  const head   = document.getElementById('resumen-head');
+  const body   = document.getElementById('resumen-body');
+  const titulo = document.getElementById('resumen-titulo');
+  const footer = document.getElementById('resumen-footer');
+
+  /*
+   * Lógica común para ambos modos:
+   * - Agrupa por asig_destino (código) → lista de orígenes deduplicados
+   * - Orígenes se deduplicán por su forma normalizada (calculo = cálculo = CALCULO)
+   * - Transferidas separadas al final en rojo
+   */
+
+  // Filtros activos del modo actual
+  const qA_dest = MODO === 'destino' ? norm(document.getElementById('filtro-asig-destino').value) : '';
+  const qE      = document.getElementById('filtro-estado')?.value || '';
+  const qU      = document.getElementById('filtro-universidad').value;
+  const qT      = document.getElementById('filtro-titulacion').value;
+
+  // ── Etiqueta del resumen ──────────────────────────────
+  if (MODO === 'destino') {
+    const label = qA_dest ? `"${document.getElementById('filtro-asig-destino').value}"` : 'todos los destinos';
+    titulo.textContent = `📈 Resumen: orígenes que se reconocen como ${label}`;
+  } else {
+    titulo.textContent = `📈 Resumen: qué se reconoce${qU ? ' · ' + qU : ''}${qT ? ' / ' + qT.slice(0,60) : ''}`;
+  }
+
+  // ── Agregación: código_destino → { nombre, codigo, origenes{normOrig→display}, count } ──
+  const mapaRec  = {}; // reconocidas: agrupadas por código destino
+  const mapaTra  = {}; // transferidas: agrupadas por norm(origen)
+
+  RESULTADOS.forEach(r => {
+    r.mapeos.forEach(m => {
+      // Filtro adicional en modo destino
+      if (MODO === 'destino') {
+        if (qA_dest && m.asig_destino && !norm(m.asig_destino.nombre).includes(qA_dest)) return;
+        if (qA_dest && !m.asig_destino && m.estado === 'reconocida') return;
+      }
+      if (qE && m.estado !== qE) return;
+
+      if (m.estado === 'reconocida' && m.asig_destino) {
+        // ── Reconocida ──
+        const cod       = m.asig_destino.codigo;
+        const nombreD   = normDisplay(m.asig_destino.nombre);
+        if (!mapaRec[cod]) mapaRec[cod] = { nombre: nombreD, codigo: cod, origenes: {}, count: 0 };
+
+        // Deduplicar origen por forma normalizada
+        if (m.asig_origen) {
+          const normOrig = norm(m.asig_origen);
+          if (!mapaRec[cod].origenes[normOrig]) {
+            mapaRec[cod].origenes[normOrig] = { display: normDisplay(m.asig_origen), cnt: 0 };
+          }
+          mapaRec[cod].origenes[normOrig].cnt++;
+        }
+        mapaRec[cod].count++;
+
+      } else if (m.estado === 'transferida') {
+        // ── Transferida ──
+        if (m.asig_origen) {
+          const normOrig = norm(m.asig_origen);
+          if (!mapaTra[normOrig]) mapaTra[normOrig] = { display: normDisplay(m.asig_origen), count: 0 };
+          mapaTra[normOrig].count++;
+        }
+      }
+    });
+  });
+
+  // Ordenar reconocidas por count desc
+  const filasRec = Object.values(mapaRec).sort((a, b) => b.count - a.count);
+  const filasTraArr  = Object.values(mapaTra).sort((a, b) => b.count - a.count);
+  const maxCount = filasRec[0]?.count || 1;
+
+  // ── Cabecera ──────────────────────────────────────────
+  head.innerHTML = `<tr>
+    <th style="width:32px"></th>
+    <th style="width:200px">Asig. destino reconocida</th>
+    <th style="width:80px">Código</th>
+    <th style="width:140px">Nº reconocimientos ▼</th>
+    <th>Asignaturas de origen (normalizadas)</th>
+  </tr>`;
+
+  // ── Filas reconocidas ─────────────────────────────────
+  const filasRecHtml = filasRec.map(d => {
+    const origenesOrdenados = Object.values(d.origenes).sort((a, b) => b.cnt - a.cnt);
+    const origTexto = origenesOrdenados
+      .map(o => o.cnt > 1 ? `${o.display} <em style="color:#a0aec0">(×${o.cnt})</em>` : o.display)
+      .join(' · ');
+    return `<tr class="resumen-fila" data-tipo="reconocida" data-key="${d.codigo}" style="cursor:pointer" onclick="toggleResumenDetalle(this,'reconocida','${d.codigo}')">
+      <td style="text-align:center;color:var(--azul-l);font-size:.9rem">▶</td>
+      <td><strong>${d.nombre}</strong></td>
+      <td style="font-size:.8rem;color:#718096;font-family:monospace">${d.codigo}</td>
+      <td>
+        <span class="barra-cuenta" style="width:${Math.round(d.count/maxCount*90)}px"></span>
+        <strong>${d.count}</strong>
+      </td>
+      <td style="font-size:.82rem;line-height:1.6">${origTexto}</td>
+    </tr>`;
+  }).join('');
+
+  // ── Separador + filas transferidas ───────────────────
+  let filasTraHtml = '';
+  if (filasTraArr.length && (!qE || qE === 'transferida')) {
+    filasTraHtml = `
+      <tr style="background:#fff5f5">
+        <td colspan="5" style="padding:.4rem .8rem;font-size:.8rem;font-weight:700;color:#c53030;border-top:2px solid #fed7d7">
+          🔴 TRANSFERIDAS — cursadas pero sin reconocimiento equivalente
+        </td>
+      </tr>` +
+      filasTraArr.map(t => `
+      <tr class="resumen-fila" style="background:#fff5f5;cursor:pointer" onclick="toggleResumenDetalle(this,'transferida','${norm(t.display)}')">
+        <td style="text-align:center;color:#c53030;font-size:.9rem">▶</td>
+        <td colspan="2" style="color:#c53030;font-weight:600">${t.display}</td>
+        <td style="color:#c53030">× ${t.count}</td>
+        <td></td>
+      </tr>`).join('');
+  }
+
+  body.innerHTML = filasRecHtml + filasTraHtml;
+
+  // ── Pie ──────────────────────────────────────────────
+  const totalRec = filasRec.reduce((s, d) => s + d.count, 0);
+  const totalTra = filasTraArr.reduce((s, t) => s + t.count, 0);
+  footer.textContent =
+    `${filasRec.length} asignaturas destino reconocidas · ${totalRec} reconocimientos` +
+    (filasTraArr.length ? ` · ${filasTraArr.length} asignaturas transferidas (${totalTra} veces)` : '') +
+    ` — sobre ${RESULTADOS.length} precedentes`;
+
+  panel.classList.add('visible');
+}
+</script>
+</body>
+</html>
