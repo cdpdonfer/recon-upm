@@ -901,6 +901,18 @@ async function doReplace(backup) {
     if (c.key !== 'apikey' && c.key !== FSA_HANDLE_KEY) await dbPut('config', c);
   }
 
+  // v11: restaurar precedentes si el backup los incluye
+  if (Array.isArray(backup.precedentes_db) && backup.precedentes_db.length > 0) {
+    _precDB = backup.precedentes_db;
+    console.log(`[prec] Restaurados ${_precDB.length} precedentes desde backup`);
+    actualizarBadgePrecedentes();
+  }
+  // Si backup no tiene precedentes_db (backup v10 o anterior) → _precDB sigue siendo el cargado al arranque
+  if (backup.precedentes_embeddings && typeof backup.precedentes_embeddings === 'object') {
+    _precEmb = backup.precedentes_embeddings;
+    console.log('[prec] Embeddings restaurados desde backup');
+  }
+
   renderSolicitudes();
   alert(`✅ Backup restaurado: ${backup.solicitudes.length} solicitudes cargadas.`);
 }
@@ -937,6 +949,18 @@ async function doMerge(backup) {
   for (const item of backup.planes_cache) {
     const existing = await dbGet('planes_cache', item.key);
     if (!existing) await dbPut('planes_cache', item);
+  }
+
+  // v11: restaurar precedentes si el backup los incluye
+  if (Array.isArray(backup.precedentes_db) && backup.precedentes_db.length > 0) {
+    _precDB = backup.precedentes_db;
+    console.log(`[prec] Restaurados ${_precDB.length} precedentes desde backup`);
+    actualizarBadgePrecedentes();
+  }
+  // Si backup no tiene precedentes_db (backup v10 o anterior) → _precDB sigue siendo el cargado al arranque
+  if (backup.precedentes_embeddings && typeof backup.precedentes_embeddings === 'object') {
+    _precEmb = backup.precedentes_embeddings;
+    console.log('[prec] Embeddings restaurados desde backup');
   }
 
   renderSolicitudes();
@@ -2815,7 +2839,7 @@ async function exportAllData() {
     dbGetAll('convocatorias'),
   ]);
   return {
-    version: 3,
+    version: 4,
     exportedAt: new Date().toISOString(),
     exportedBy: 'Recon v11',
     solicitudes,
@@ -2823,6 +2847,8 @@ async function exportAllData() {
     precedentes_cache: precCache,
     planes_cache:      planCache,
     convocatorias,
+    precedentes_db:         _precDB  || [],
+    precedentes_embeddings: _precEmb || {},
   };
 }
 
@@ -2879,13 +2905,15 @@ async function exportBackup() {
       dbGetAll('convocatorias'),
     ]);
     const backup = {
-      version: 3,
+      version: 4,
       fecha: new Date().toISOString(),
       solicitudes,
       config: config.filter(c => c.key !== 'apikey'), // no exportar la API key
       precedentes_cache: precCache,
       planes_cache: planCache,
       convocatorias,
+      precedentes_db:         _precDB  || [],
+      precedentes_embeddings: _precEmb || {},
     };
     const json = JSON.stringify(backup, null, 2);
     const blob = new Blob([json], {type:'application/json'});
