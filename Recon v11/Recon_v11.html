@@ -3389,6 +3389,11 @@ async function startProcessing() {
       }
     }
     S.asignaturas    = rows;
+    // ── RESOLUCIÓN CON PRECEDENTES v11 ──────────────────────────────────────
+    if (_precDB && _precDB.length > 0) {
+      S.asignaturas = resolverConPrecedentes(S.asignaturas, S.personalData, _precDB);
+    }
+    // ────────────────────────────────────────────────────────────────────────
     S.clasificacion  = autoClassify(S.asignaturas);
 
     const result = await saveSolicitud({
@@ -3513,7 +3518,12 @@ async function reanalyzeSolicitud(id) {
       }
     }
     // Las bloqueadas se reinsertan en su posición original (no se tocan)
-    const finalAsigs = [...merged, ...drAsigs, ...existingBloq];
+    let finalAsigs = [...merged, ...drAsigs, ...existingBloq];
+    // ── RESOLUCIÓN CON PRECEDENTES v11 ──────────────────────────────────────
+    if (_precDB && _precDB.length > 0) {
+      finalAsigs = resolverConPrecedentes(finalAsigs, parsed.datos_personales || s.personalData || {}, _precDB);
+    }
+    // ────────────────────────────────────────────────────────────────────────
 
     const _newClasif = autoClassify(finalAsigs);
     await updateSolicitud(id, {
@@ -3915,6 +3925,10 @@ async function renderSolicitudes() {
 
   const badge = document.getElementById('badge-duda');
   if (badge) { badge.style.display = enDuda.length ? 'inline' : 'none'; badge.textContent = enDuda.length; }
+  // v11: mostrar badge si hay precedentes a revisar
+  const tieneRevisar = solicitudes.some(s => (s.asignaturas||[]).some(a => a._precRevisar));
+  const badgeDuda = document.getElementById('badge-duda');
+  if (badgeDuda && tieneRevisar && !enDuda.length) { badgeDuda.style.display = ''; }
 
   // Helper: detectar plan de una solicitud desde la titulacion_destino
   const planDeSol = s => {
@@ -4936,13 +4950,26 @@ function matchScoreBadge(score, learnedPrec) {
 }
 
 function buildPrecCell(a, id, i) {
+  // v11: chip de precedente resuelto automáticamente por resolverConPrecedentes
+  const precChip = a._precId
+    ? `<span onclick="abrirGestorPrecedente('${a._precId}')" title="${a._precTipo === 'relacional' ? '✅ relacional' : '🤖 inferido'} · confianza ${(a._precConf||0).toFixed(2)}${a._precRevisar ? ' ⚠️ revisar' : ''}" style="cursor:pointer;display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:20px;font-size:10px;font-weight:600;background:var(--purpleBg);color:var(--purple);border:1px solid var(--purpleB)">${a._precTipo === 'relacional' ? '✅' : '🤖'} ${a._precId}${a._precRevisar ? ' ⚠️' : ''}</span>`
+    : '';
+
   if (a._forcedPrec) {
     const err = a._forcedPrecError;
     const label = err
       ? `<span style="color:var(--red)" title="${err}">🔒 Nº${a._forcedPrec} ⚠</span>`
       : `<span style="color:var(--amber)" title="Precedente forzado manualmente">🔒 Nº${a._forcedPrec}</span>`;
-    return `${label}<button onclick="clearForcedPrec(${id},${i})" title="Quitar precedente forzado"
+    return `${precChip ? precChip + '<br>' : ''}${label}<button onclick="clearForcedPrec(${id},${i})" title="Quitar precedente forzado"
       style="background:none;border:none;cursor:pointer;font-size:11px;color:var(--tx3);padding:0 2px;margin-left:4px;vertical-align:middle">✕</button>
+${a._resolucionRef ? `<div style="font-size:10px;color:var(--blue);margin-top:3px;cursor:pointer"
+  onclick="event.stopPropagation();goToSolicitudDetail(${a._resolucionRef.solId})"
+  title="Ver expediente fuente">📎 Propagada desde otro expediente</div>` : ''}`;
+  }
+  if (precChip) {
+    return `${precChip}<button onclick="openForcedPrecEditor(${id},${i})"
+    title="Fijar precedente manualmente" style="background:none;border:none;cursor:pointer;font-size:12px;
+    color:var(--tx3);opacity:0.45;padding:0 2px;margin-left:4px;vertical-align:middle">✎</button>
 ${a._resolucionRef ? `<div style="font-size:10px;color:var(--blue);margin-top:3px;cursor:pointer"
   onclick="event.stopPropagation();goToSolicitudDetail(${a._resolucionRef.solId})"
   title="Ver expediente fuente">📎 Propagada desde otro expediente</div>` : ''}`;
@@ -13775,6 +13802,23 @@ async function precExportWord() {
   a.download = `precedentes_informe_${new Date().toISOString().slice(0,10)}.docx`;
   a.click();
   URL.revokeObjectURL(a.href);
+}
+
+function abrirGestorPrecedente(precId) {
+  showSection('precedentes');
+  setTimeout(() => {
+    // Switch to "Por nº" tab and search by precedent ID
+    precSetTab('numero');
+    // Parse ID like "05TI-0042" → grado="05TI", num=42
+    const match = String(precId).match(/^(\d+[A-Za-z]+)-(\d+)$/);
+    if (match) {
+      const gradoEl = document.getElementById('prec-f-grado-num');
+      const numEl   = document.getElementById('prec-f-num');
+      if (gradoEl) gradoEl.value = match[1];
+      if (numEl)   numEl.value   = parseInt(match[2], 10);
+    }
+    precBuscar();
+  }, 150);
 }
 
 // ── FIN PRECEDENTES v11 ───────────────────────────────────────────────────────
