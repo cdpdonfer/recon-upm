@@ -62,6 +62,7 @@ const LOGO_B64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAQDAwMDAgQDAwMEBAQFBgoGBgUFBg
   --bg:#0f172a; --surface:#1e293b; --s2:#263348; --border:#334155; --borderS:#475569;
   --tx:#e2e8f0; --tx2:#94a3b8; --tx3:#64748b;
   --blue:#38bdf8; --blueDark:#0284c7; --blueBg:rgba(56,189,248,.1);
+  --purple:#a78bfa; --purpleBg:rgba(167,139,250,.1); --purpleB:rgba(167,139,250,.25);
   --green:#4ade80; --greenBg:rgba(74,222,128,.1); --greenB:rgba(74,222,128,.3);
   --amber:#fbbf24; --amberBg:rgba(251,191,36,.1); --amberB:rgba(251,191,36,.3);
   --red:#f87171; --redBg:rgba(248,113,113,.1); --redB:rgba(248,113,113,.3);
@@ -73,6 +74,7 @@ const LOGO_B64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAQDAwMDAgQDAwMEBAQFBgoGBgUFBg
   --bg:#f1f5f9; --surface:#ffffff; --s2:#f8fafc; --border:#e2e8f0; --borderS:#cbd5e1;
   --tx:#0f172a; --tx2:#475569; --tx3:#94a3b8;
   --blue:#0284c7; --blueDark:#0369a1; --blueBg:rgba(2,132,199,.12);
+  --purple:#7c3aed; --purpleBg:rgba(124,58,237,.07); --purpleB:rgba(124,58,237,.2);
   --green:#16a34a; --greenBg:rgba(22,163,74,.12); --greenB:rgba(22,163,74,.4);
   --amber:#d97706; --amberBg:rgba(217,119,6,.12); --amberB:rgba(217,119,6,.4);
   --red:#dc2626; --redBg:rgba(220,38,38,.12); --redB:rgba(220,38,38,.4);
@@ -101,6 +103,8 @@ body{font-family:'Inter',sans-serif;background:var(--bg);color:var(--tx);min-hei
 .nav-item{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:var(--r);cursor:pointer;font-size:13px;color:var(--tx2);transition:all .12s;margin-bottom:1px;border:none;background:none;width:100%;text-align:left;font-family:'Inter',sans-serif}
 .nav-item:hover{background:var(--s2);color:var(--tx)}
 .nav-item.active{background:var(--blueBg);color:var(--blue);font-weight:500}
+.nav-section.prec{color:var(--purple);opacity:.9}
+.nav-item.active-prec{background:var(--purpleBg);color:var(--purple);font-weight:500;border:1px solid var(--purpleB)}
 .nav-item svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8;flex-shrink:0}
 .nav-badge{margin-left:auto;background:var(--red);color:white;border-radius:10px;padding:1px 6px;font-size:10px;font-weight:700}
 
@@ -416,6 +420,12 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
     <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
     Convocatorias
   </button>
+  <div class="nav-section prec">Precedentes</div>
+  <button class="nav-item" id="nav-precedentes" onclick="showSection('precedentes')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="15" height="15"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+    Gestor de Precedentes
+    <span id="prec-badge-count" style="margin-left:auto;font-size:10px;color:var(--tx3)">0</span>
+  </button>
   <div class="nav-section">Profesores</div>
   <button class="nav-item" id="nav-correos" onclick="showSection('correos')">
     <svg viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
@@ -456,6 +466,7 @@ pre.raw-text{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t
   <div id="sec-estadisticas"  class="section-content" style="display:none"></div>
   <div id="sec-admin"         class="section-content" style="display:none"></div>
   <div id="sec-config"        class="section-content" style="display:none"></div>
+  <div id="sec-precedentes"   class="section-content" style="display:none"></div>
 </div>
 </div>
 
@@ -1613,10 +1624,13 @@ function statePill(estado) {
 function showSection(name) {
   document.querySelectorAll('.section-content').forEach(el => el.style.display = 'none');
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active-prec'));
   const sec = document.getElementById('sec-' + name);
-  const nav = document.getElementById('nav-' + name);
   if (sec) sec.style.display = 'block';
-  if (nav) nav.classList.add('active');
+  const navBtn = document.getElementById('nav-' + name);
+  if (navBtn) {
+    navBtn.classList.add(name === 'precedentes' ? 'active-prec' : 'active');
+  }
   const renders = {
     nueva:          renderNueva,
     solicitudes:    renderSolicitudes,
@@ -1629,6 +1643,7 @@ function showSection(name) {
     config:         renderConfig,
   };
   if (renders[name]) renders[name]();
+  if (name === 'precedentes' && typeof renderGestorPrecedentes === 'function') renderGestorPrecedentes();
 }
 
 
@@ -5941,6 +5956,7 @@ function goToSolicitudDetail(id) {
   // Show solicitudes section without calling renderSolicitudes (which would overwrite the detail)
   document.querySelectorAll('.section-content').forEach(el => el.style.display = 'none');
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active-prec'));
   const sec = document.getElementById('sec-solicitudes');
   const nav = document.getElementById('nav-solicitudes');
   if (sec) sec.style.display = 'block';
