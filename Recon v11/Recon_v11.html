@@ -13149,6 +13149,102 @@ async function showBatchImportModal(results) {
     showSection('solicitudes');
   };
 }
+
+// ── PRECEDENTES v11 ───────────────────────────────────────────────────────────
+
+/** Normaliza texto para comparación: minúsculas, sin tildes, sin caracteres especiales. */
+function _precNorm(t) {
+  if (!t) return '';
+  return t.toLowerCase()
+    .normalize('NFD').replace(/\p{Mn}/gu, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Motor de resolución determinista.
+ * Para cada asignatura: busca su par (origen→destino) en la DB de precedentes.
+ * Devuelve el mismo array enriquecido con _precId, _precConf, _precTipo, _precRevisar
+ * y estado_asig / resolucion actualizados si hay coincidencia.
+ * Si la DB está vacía o hay error → devuelve las asignaturas sin cambios.
+ *
+ * @param {Array} asignaturas   - Array de objetos asignatura de v11
+ * @param {Object} personalData - S.personalData con universidad_origen, titulacion_origen, centro_origen
+ * @param {Array} db            - precedentes_db (array cargado desde JSON)
+ * @returns {Array} Asignaturas enriquecidas
+ */
+function resolverConPrecedentes(asignaturas, personalData, db) {
+  if (!Array.isArray(db) || db.length === 0) return asignaturas.map(a => a ? {...a} : a);
+
+  const gradoDestino    = detectPlanFromSolicitud({ personalData, asignaturas });
+  const univNorm        = _precNorm(personalData.universidad_origen);
+  const centroNorm      = _precNorm(personalData.centro_origen);
+  const titulacionNorm  = _precNorm(personalData.titulacion_origen);
+
+  // Pre-filtrar candidatos por grado + univ + titulación (reduce iteraciones)
+  const candidatos = db.filter(p => {
+    if (!p || !p.grado_destino || !Array.isArray(p.mapeos)) return false;
+    if (p.grado_destino.codigo !== gradoDestino) return false;
+    if (p.universidad_origen_norm !== univNorm) return false;
+    if (centroNorm && p.centro_origen_norm && p.centro_origen_norm !== centroNorm) return false;
+    if (p.titulacion_origen_norm !== titulacionNorm) return false;
+    return true;
+  });
+
+  return asignaturas.map(asig => {
+    try {
+      if (!asig || !asig.codigo_upm) return asig;
+
+      const asigDestCodigo = String(asig.codigo_upm).trim();
+      if (!asigDestCodigo) return asig;
+
+      // Nombres de asig origen normalizados (hasta 3 orígenes por asig)
+      const origenesNorm = (asig.origen || [])
+        .filter(o => o?.nombre_orig?.trim())
+        .map(o => _precNorm(o.nombre_orig));
+
+      if (!origenesNorm.length) return asig;
+
+      // Buscar el par en los mapeos de los candidatos
+      const matches = [];
+      for (const prec of candidatos) {
+        for (const mapeo of prec.mapeos) {
+          if (!mapeo?.asig_destino) continue;
+          if (mapeo.asig_destino.codigo !== asigDestCodigo) continue;
+          if (origenesNorm.includes(mapeo.asig_origen_norm)) {
+            matches.push({ prec, mapeo });
+          }
+        }
+      }
+
+      if (!matches.length) return asig; // Sin cambios: pendiente
+
+      // Desempate: relacional (reconv11) gana a legacy; a igualdad, mayor confianza
+      matches.sort((a, b) => {
+        const aRel = a.prec.generacion === 'reconv11' ? 1 : 0;
+        const bRel = b.prec.generacion === 'reconv11' ? 1 : 0;
+        if (aRel !== bRel) return bRel - aRel;
+        return (b.mapeo.confianza || 0) - (a.mapeo.confianza || 0);
+      });
+
+      const { prec, mapeo } = matches[0];
+      return {
+        ...asig,
+        estado_asig:  mapeo.estado === 'reconocida' ? 'automatico' : 'desfavorable',
+        resolucion:   mapeo.estado === 'reconocida' ? 'Favorable'  : 'No procede',
+        _precId:      prec.id,
+        _precConf:    mapeo.confianza,
+        _precTipo:    mapeo.tipo_mapeo,
+        _precRevisar: mapeo.revisar || false,
+      };
+
+    } catch (e) {
+      console.warn('[resolverConPrecedentes] error en asig:', asig?.nombre_upm, e);
+      return asig; // Resultado conservador: sin cambios
+    }
+  });
+}
+// ── FIN PRECEDENTES v11 ───────────────────────────────────────────────────────
 </script>
 </body>
 </html>

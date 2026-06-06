@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Tests — resolverConPrecedentes</title>
+<style>
+  body { font-family: monospace; padding: 20px; background: #0f172a; color: #e2e8f0; }
+  .pass { color: #4ade80; } .fail { color: #f87171; }
+  h2 { color: #38bdf8; margin-top: 20px; }
+  #summary { font-size: 16px; margin-top: 20px; font-weight: bold; }
+</style>
+</head>
+<body>
+<h1 style="color:#38bdf8">Tests: resolverConPrecedentes</h1>
+<pre id="out"></pre>
+<div id="summary"></div>
+<script>
+// ── PASTE IMPLEMENTATIONS BELOW ──────────────────────────────────────────────
+
+function _precNorm(t) {
+  if (!t) return '';
+  return t.toLowerCase()
+    .normalize('NFD').replace(/\p{Mn}/gu, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+
+// stub detectPlanFromSolicitud (defined globally in Recon_v11.html; stub here for tests)
+window.detectPlanFromSolicitud = () => '05TI';
+
+function resolverConPrecedentes(asignaturas, personalData, db) {
+  if (!Array.isArray(db) || db.length === 0) return asignaturas.map(a => a ? {...a} : a);
+
+  const gradoDestino    = detectPlanFromSolicitud({ personalData, asignaturas });
+  const univNorm        = _precNorm(personalData.universidad_origen);
+  const centroNorm      = _precNorm(personalData.centro_origen);
+  const titulacionNorm  = _precNorm(personalData.titulacion_origen);
+
+  // Pre-filtrar candidatos por grado + univ + titulación (reduce iteraciones)
+  const candidatos = db.filter(p => {
+    if (!p || !p.grado_destino || !Array.isArray(p.mapeos)) return false;
+    if (p.grado_destino.codigo !== gradoDestino) return false;
+    if (p.universidad_origen_norm !== univNorm) return false;
+    if (centroNorm && p.centro_origen_norm && p.centro_origen_norm !== centroNorm) return false;
+    if (p.titulacion_origen_norm !== titulacionNorm) return false;
+    return true;
+  });
+
+  return asignaturas.map(asig => {
+    try {
+      if (!asig || !asig.codigo_upm) return asig;
+
+      const asigDestCodigo = String(asig.codigo_upm).trim();
+      if (!asigDestCodigo) return asig;
+
+      // Nombres de asig origen normalizados (hasta 3 orígenes por asig)
+      const origenesNorm = (asig.origen || [])
+        .filter(o => o?.nombre_orig?.trim())
+        .map(o => _precNorm(o.nombre_orig));
+
+      if (!origenesNorm.length) return asig;
+
+      // Buscar el par en los mapeos de los candidatos
+      const matches = [];
+      for (const prec of candidatos) {
+        for (const mapeo of prec.mapeos) {
+          if (!mapeo?.asig_destino) continue;
+          if (mapeo.asig_destino.codigo !== asigDestCodigo) continue;
+          if (origenesNorm.includes(mapeo.asig_origen_norm)) {
+            matches.push({ prec, mapeo });
+          }
+        }
+      }
+
+      if (!matches.length) return asig; // Sin cambios: pendiente
+
+      // Desempate: relacional (reconv11) gana a legacy; a igualdad, mayor confianza
+      matches.sort((a, b) => {
+        const aRel = a.prec.generacion === 'reconv11' ? 1 : 0;
+        const bRel = b.prec.generacion === 'reconv11' ? 1 : 0;
+        if (aRel !== bRel) return bRel - aRel;
+        return (b.mapeo.confianza || 0) - (a.mapeo.confianza || 0);
+      });
+
+      const { prec, mapeo } = matches[0];
+      return {
+        ...asig,
+        estado_asig:  mapeo.estado === 'reconocida' ? 'automatico' : 'desfavorable',
+        resolucion:   mapeo.estado === 'reconocida' ? 'Favorable'  : 'No procede',
+        _precId:      prec.id,
+        _precConf:    mapeo.confianza,
+        _precTipo:    mapeo.tipo_mapeo,
+        _precRevisar: mapeo.revisar || false,
+      };
+
+    } catch (e) {
+      console.warn('[resolverConPrecedentes] error en asig:', asig?.nombre_upm, e);
+      return asig; // Resultado conservador: sin cambios
+    }
+  });
+}
+
+// ── TEST RUNNER ───────────────────────────────────────────────────────────────
+let pass = 0, fail = 0;
+const out = document.getElementById('out');
+function assert(cond, msg) {
+  if (cond) { pass++; out.innerHTML += `<span class="pass">✅ ${msg}</span>\n`; }
+  else       { fail++; out.innerHTML += `<span class="fail">❌ ${msg}</span>\n`; }
+}
+
+// ── TEST DATA ─────────────────────────────────────────────────────────────────
+const DB_TEST = [
+  {
+    id: '05TI-0001',
+    grado_destino: { codigo: '05TI', nombre: 'Ing. Tecnologías Industriales' },
+    universidad_origen_norm: 'tu munchen',
+    centro_origen_norm: 'tu munchen',
+    titulacion_origen_norm: 'maschinenwesen',
+    generacion: 'legacy',
+    mapeos: [
+      { asig_origen_norm: 'mechanik', asig_destino: { codigo: '57000001', nombre: 'MECANICA' }, estado: 'reconocida', confianza: 0.9, tipo_mapeo: 'inferido', revisar: false },
+      { asig_origen_norm: 'algebra', asig_destino: { codigo: '57000002', nombre: 'ALGEBRA' }, estado: 'transferida', confianza: 0.85, tipo_mapeo: 'inferido', revisar: false },
+    ]
+  },
+  {
+    id: '05TI-0002',
+    grado_destino: { codigo: '05TI', nombre: 'Ing. Tecnologías Industriales' },
+    universidad_origen_norm: 'tu munchen',
+    centro_origen_norm: 'tu munchen',
+    titulacion_origen_norm: 'maschinenwesen',
+    generacion: 'reconv11',
+    mapeos: [
+      { asig_origen_norm: 'mechanik', asig_destino: { codigo: '57000001', nombre: 'MECANICA' }, estado: 'reconocida', confianza: 1.0, tipo_mapeo: 'relacional', revisar: false },
+    ]
+  }
+];
+
+const PD_TEST = {
+  universidad_origen: 'TU München',
+  centro_origen: 'TU München',
+  titulacion_origen: 'Maschinenwesen',
+  titulacion_destino: '05TI'
+};
+
+// ── TESTS ─────────────────────────────────────────────────────────────────────
+try {
+
+out.innerHTML += '<h2>T1: Par reconocido</h2>';
+const r1 = resolverConPrecedentes([
+  { codigo_upm: '57000001', nombre_upm: 'MECANICA', origen: [{ nombre_orig: 'MECHANIK' }] }
+], PD_TEST, DB_TEST);
+assert(r1[0].estado_asig === 'automatico', 'estado_asig = automatico');
+assert(r1[0].resolucion  === 'Favorable',  'resolucion = Favorable');
+assert(r1[0]._precId != null, '_precId definido');
+
+out.innerHTML += '<h2>T2: Relacional gana a legacy en desempate</h2>';
+assert(r1[0]._precId   === '05TI-0002', 'usa precedente relacional (0002 > 0001 legacy)');
+assert(r1[0]._precConf === 1.0,         'confianza 1.0 del relacional');
+assert(r1[0]._precTipo === 'relacional','tipo = relacional');
+
+out.innerHTML += '<h2>T3: Par transferida</h2>';
+const r3 = resolverConPrecedentes([
+  { codigo_upm: '57000002', nombre_upm: 'ALGEBRA', origen: [{ nombre_orig: 'ALGEBRA' }] }
+], PD_TEST, DB_TEST);
+assert(r3[0].estado_asig === 'desfavorable', 'estado_asig = desfavorable');
+assert(r3[0].resolucion  === 'No procede',   'resolucion = No procede');
+assert(r3[0]._precId     === '05TI-0001',    'cita ID del precedente legacy');
+
+out.innerHTML += '<h2>T4: Par no encontrado → sin cambios</h2>';
+const r4 = resolverConPrecedentes([
+  { codigo_upm: '57009999', nombre_upm: 'ASIG NUEVA', origen: [{ nombre_orig: 'NUEVA ASIG INEXISTENTE' }], estado_asig: 'pendiente' }
+], PD_TEST, DB_TEST);
+assert(!r4[0]._precId, 'sin _precId');
+assert(r4[0].estado_asig === 'pendiente', 'estado_asig = pendiente (sin cambios)');
+
+out.innerHTML += '<h2>T5: DB vacía → sin cambios</h2>';
+const r5 = resolverConPrecedentes([
+  { codigo_upm: '57000001', nombre_upm: 'MECANICA', origen: [{ nombre_orig: 'MECHANIK' }], estado_asig: 'pendiente' }
+], PD_TEST, []);
+assert(r5[0].estado_asig === 'pendiente', 'DB vacía → sin cambios');
+
+out.innerHTML += '<h2>T6: Asig sin codigo_upm → sin cambios</h2>';
+const r6 = resolverConPrecedentes([
+  { codigo_upm: '', nombre_upm: 'SIN CODIGO', origen: [{ nombre_orig: 'algo' }], estado_asig: 'pendiente' }
+], PD_TEST, DB_TEST);
+assert(r6[0].estado_asig === 'pendiente', 'sin codigo_upm → sin cambios');
+
+out.innerHTML += '<h2>T7: Input malformado → no crashea</h2>';
+const r7 = resolverConPrecedentes([null, undefined, {}], PD_TEST, DB_TEST);
+assert(Array.isArray(r7) && r7.length === 3, 'devuelve array del mismo tamaño');
+
+out.innerHTML += '<h2>T8: Normalización (tildes + mayúsculas)</h2>';
+assert(_precNorm('ÁLGEBRA LINEAL')      === 'algebra lineal',        'tildes normalizadas');
+assert(_precNorm('Mecánica de Fluidos') === 'mecanica de fluidos',   'mayúsculas normalizadas');
+assert(_precNorm(null) === '', 'null → string vacío');
+assert(_precNorm('')   === '', 'vacío → string vacío');
+
+} catch(e) {
+  out.innerHTML += `<span class="fail">💥 Error: ${e.message}\n${e.stack}</span>\n`;
+}
+
+document.getElementById('summary').innerHTML =
+  `<span class="${fail > 0 ? 'fail' : 'pass'}">${pass} passed · ${fail} failed</span>`;
+</script>
+</body>
+</html>
