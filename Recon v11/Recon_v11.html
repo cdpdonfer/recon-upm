@@ -12694,6 +12694,7 @@ async function initApp() {
   }
 
   await tryAutoLoad();
+  cargarPrecedentesDB(); // v11: carga BD de precedentes (no bloquea el arranque)
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -13151,6 +13152,64 @@ async function showBatchImportModal(results) {
 }
 
 // ── PRECEDENTES v11 ───────────────────────────────────────────────────────────
+
+// BD de precedentes cargada al arranque (null = no intentado, [] = cargada pero vacía o fallida)
+let _precDB  = null;
+let _precEmb = null;
+
+/** Toast de éxito (v10 solo tiene showErr — añadimos notificación positiva para v11) */
+function showToast(msg, duracion = 4000) {
+  let el = document.getElementById('_prec-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = '_prec-toast';
+    el.style.cssText = 'position:fixed;bottom:24px;right:24px;z-index:9999;background:var(--surface);border:1px solid var(--greenB,rgba(74,222,128,.2));border-radius:10px;padding:12px 18px;font-size:13px;color:var(--green,#4ade80);box-shadow:0 4px 20px rgba(0,0,0,.3);max-width:400px;transition:opacity .3s;pointer-events:none';
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.style.opacity = '1';
+  clearTimeout(el._timeout);
+  el._timeout = setTimeout(() => { el.style.opacity = '0'; }, duracion);
+}
+
+/**
+ * Carga precedentes_db.json y precedentes_embeddings.json al arranque.
+ * Si alguno falla, la app sigue funcionando en modo degradado.
+ */
+async function cargarPrecedentesDB() {
+  try {
+    const resp = await fetch('precedentes_db.json');
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    if (!Array.isArray(data)) throw new Error('Formato inválido — se esperaba array');
+    _precDB = data;
+    console.log(`[prec] BD cargada: ${_precDB.length} registros`);
+  } catch (e) {
+    console.warn('[prec] precedentes_db.json no disponible — modo degradado:', e.message);
+    _precDB = [];
+  }
+
+  try {
+    const resp2 = await fetch('precedentes_embeddings.json');
+    if (resp2.ok) {
+      _precEmb = await resp2.json();
+      console.log('[prec] Embeddings cargados');
+    } else {
+      throw new Error(`HTTP ${resp2.status}`);
+    }
+  } catch (e) {
+    console.warn('[prec] precedentes_embeddings.json no disponible — búsqueda difusa desactivada:', e.message);
+    _precEmb = null;
+  }
+
+  actualizarBadgePrecedentes();
+}
+
+/** Actualiza el badge/chip del gestor en el sidebar con el total de precedentes cargados. */
+function actualizarBadgePrecedentes() {
+  const badge = document.getElementById('prec-badge-count');
+  if (badge) badge.textContent = _precDB?.length ?? 0;
+}
 
 /** Normaliza texto para comparación: minúsculas, sin tildes, sin caracteres especiales. */
 function _precNorm(t) {
