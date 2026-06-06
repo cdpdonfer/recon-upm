@@ -13375,7 +13375,7 @@ function renderGestorPrecedentes() {
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:8px">
       <span style="font-size:13px;font-weight:700;color:var(--tx)">Buscar precedentes</span>
       <div style="display:flex;gap:3px;background:var(--bg);border-radius:var(--r);padding:3px;border:1px solid var(--border)" id="prec-tab-bar">
-        <button id="prec-tab-origen"  onclick="precSetTab('origen')"  style="${_PTAB_ACTIVE}">Desde origen</button>
+        <button id="prec-tab-origen"  onclick="precSetTab('origen')"  style="${_PTAB_ACTIVE}" data-active="1">Desde origen</button>
         <button id="prec-tab-destino" onclick="precSetTab('destino')" style="${_PTAB}">Desde destino</button>
         <button id="prec-tab-numero"  onclick="precSetTab('numero')"  style="${_PTAB}">Por nº</button>
       </div>
@@ -13469,8 +13469,9 @@ function precSetTab(tab) {
   ['origen','destino','numero'].forEach(t => {
     const form = document.getElementById('prec-form-' + t);
     const btn  = document.getElementById('prec-tab-' + t);
-    if (form) form.style.display = t === tab ? '' : 'none';
-    if (btn)  btn.style.cssText  = t === tab ? _PTAB_ACTIVE : _PTAB;
+    if (form) form.style.display  = t === tab ? '' : 'none';
+    if (btn)  btn.style.cssText   = t === tab ? _PTAB_ACTIVE : _PTAB;
+    if (btn)  btn.dataset.active  = t === tab ? '1' : '';
   });
   precBuscar();
 }
@@ -13482,7 +13483,7 @@ function precBuscar() {
   const db = _precDB || [];
   const tabBtn = ['origen','destino','numero'].find(t => {
     const b = document.getElementById('prec-tab-' + t);
-    return b && b.style.cssText === _PTAB_ACTIVE;
+    return b && b.dataset.active === '1';
   }) || 'origen';
   const soloRevisar = document.getElementById('prec-chk-revisar')?.checked;
 
@@ -13667,7 +13668,7 @@ function precToggleEdicion(activo) {
 }
 
 function _precEditarEstado(select) {
-  const key = `${select.dataset.precId}:${select.dataset.mapeoIdx}`;
+  const key = `${select.dataset.precId}|||${select.dataset.mapeoIdx}`;
   _precEdiciones[key] = select.value;
 }
 
@@ -13675,7 +13676,9 @@ function precGuardarCambios() {
   if (!_precDB) return;
   let cambios = 0;
   for (const [key, nuevoEstado] of Object.entries(_precEdiciones)) {
-    const [precId, idxStr] = key.split(':');
+    const sep  = key.lastIndexOf('|||');
+    const precId  = key.slice(0, sep);
+    const idxStr  = key.slice(sep + 3);
     const idx  = parseInt(idxStr);
     const prec = _precDB.find(p => p.id === precId);
     if (!prec || !prec.mapeos[idx]) continue;
@@ -13683,7 +13686,6 @@ function precGuardarCambios() {
     prec.mapeos[idx].revisar = false;
     cambios++;
   }
-  Object.keys(_precEdiciones).forEach(k => delete _precEdiciones[k]);
   try {
     const json = JSON.stringify(JSON.parse(JSON.stringify(_precDB)), null, 2);
     const blob = new Blob([json], {type:'application/json'});
@@ -13692,6 +13694,7 @@ function precGuardarCambios() {
     a.download = 'precedentes_db.json';
     a.click();
     URL.revokeObjectURL(a.href);
+    Object.keys(_precEdiciones).forEach(k => delete _precEdiciones[k]);
     showToast(`✅ ${cambios} cambio(s) guardado(s). Reemplaza precedentes_db.json en la carpeta Recon v11.`);
   } catch(e) {
     showErr('Error al serializar la base de datos: ' + e.message);
