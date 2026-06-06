@@ -13318,6 +13318,462 @@ function resolverConPrecedentes(asignaturas, personalData, db) {
     }
   });
 }
+// ── GESTOR PRECEDENTES UI ────────────────────────────────────────────────────
+
+// Constantes de estilo para el gestor (evitan repetición en template strings)
+const _PTAB        = 'padding:5px 12px;border-radius:7px;font-size:12px;font-weight:500;cursor:pointer;color:var(--tx3);border:none;background:none;font-family:inherit';
+const _PTAB_ACTIVE = 'padding:5px 12px;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;color:var(--tx);border:none;background:var(--surface);font-family:inherit;box-shadow:0 1px 3px rgba(0,0,0,.2)';
+const _FG          = 'display:flex;flex-direction:column;gap:4px;flex:1;';
+const _FL          = 'font-size:11px;color:var(--tx2);font-weight:600;text-transform:uppercase;letter-spacing:.06em';
+const _TH          = 'text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--tx3);padding:9px 12px;white-space:nowrap;background:var(--s2)';
+const _TD          = 'padding:10px 12px;border-bottom:1px solid var(--border);font-size:13px;color:var(--tx2);vertical-align:middle';
+
+function renderGestorPrecedentes() {
+  const db = _precDB || [];
+  const container = document.getElementById('sec-precedentes');
+  if (!container) return;
+
+  const totalPrec    = db.length;
+  const univs        = new Set(db.map(p => p.universidad_origen_norm)).size;
+  const reconocidas  = db.reduce((n, p) => n + (p.mapeos||[]).filter(m => m.estado === 'reconocida').length, 0);
+  const transferidas = db.reduce((n, p) => n + (p.mapeos||[]).filter(m => m.estado === 'transferida').length, 0);
+  const porRevisar   = db.reduce((n, p) => n + (p.mapeos||[]).filter(m => m.revisar).length, 0);
+  const nLegacy      = db.filter(p => p.generacion !== 'reconv11').length;
+  const nRelacional  = db.filter(p => p.generacion === 'reconv11').length;
+
+  container.innerHTML = `
+<div style="padding:20px 24px">
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:20px;flex-wrap:wrap;gap:10px">
+    <div>
+      <h2 style="font-size:18px;font-weight:800;color:var(--tx);letter-spacing:-.3px;margin-bottom:3px">🗄️ Gestor de Precedentes</h2>
+      <p style="font-size:12px;color:var(--tx3)">Base de datos unificada · legacy 🤖 + reconv11 ✅</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <span style="display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:20px;font-size:11px;font-weight:500;background:var(--blueBg);color:var(--blue);border:1px solid var(--border)">🤖 Legacy: ${nLegacy}</span>
+      <span style="display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:20px;font-size:11px;font-weight:500;background:var(--purpleBg);color:var(--purple);border:1px solid var(--purpleB)">✅ Reconv11: ${nRelacional}</span>
+    </div>
+  </div>
+
+  ${db.length === 0 ? `<div style="background:var(--amberBg);border:1px solid var(--amberB);border-radius:var(--r);padding:12px 16px;color:var(--amber);font-size:13px;margin-bottom:16px">⚠️ Base de datos no cargada. Asegúrate de que <code>precedentes_db.json</code> está en la misma carpeta que el HTML y sirve desde un servidor local.</div>` : ''}
+
+  <div style="display:flex;gap:12px;margin-bottom:20px;flex-wrap:wrap">
+    ${[
+      {n:totalPrec,   lbl:'Precedentes totales', c:'var(--blue)',  g:'linear-gradient(90deg,var(--blue),#818cf8)'},
+      {n:univs,       lbl:'Universidades',        c:'var(--tx)',   g:'var(--border)'},
+      {n:reconocidas, lbl:'Asigs. reconocidas',   c:'var(--green)', g:'linear-gradient(90deg,var(--green),#10b981)'},
+      {n:transferidas,lbl:'Asigs. transferidas',  c:'var(--amber)', g:'linear-gradient(90deg,var(--amber),#f59e0b)'},
+      {n:porRevisar,  lbl:'Por revisar ⚠️',      c:'var(--red)',   g:'linear-gradient(90deg,var(--red),#ef4444)'},
+    ].map(s=>`
+      <div style="flex:1;min-width:120px;background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);padding:14px 16px;position:relative;overflow:hidden">
+        <div style="position:absolute;top:0;left:0;right:0;height:2px;background:${s.g}"></div>
+        <div style="font-size:24px;font-weight:800;color:${s.c};line-height:1;letter-spacing:-.5px">${s.n.toLocaleString('es-ES')}</div>
+        <div style="font-size:11px;color:var(--tx3);margin-top:4px;font-weight:500">${s.lbl}</div>
+      </div>`).join('')}
+  </div>
+
+  <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);padding:18px 20px;margin-bottom:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:8px">
+      <span style="font-size:13px;font-weight:700;color:var(--tx)">Buscar precedentes</span>
+      <div style="display:flex;gap:3px;background:var(--bg);border-radius:var(--r);padding:3px;border:1px solid var(--border)" id="prec-tab-bar">
+        <button id="prec-tab-origen"  onclick="precSetTab('origen')"  style="${_PTAB_ACTIVE}">Desde origen</button>
+        <button id="prec-tab-destino" onclick="precSetTab('destino')" style="${_PTAB}">Desde destino</button>
+        <button id="prec-tab-numero"  onclick="precSetTab('numero')"  style="${_PTAB}">Por nº</button>
+      </div>
+    </div>
+
+    <div id="prec-form-origen">
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+        <div style="${_FG}min-width:140px">
+          <label style="${_FL}">Grado destino</label>
+          <select id="prec-f-grado" class="form-input" style="font-size:13px" onchange="precBuscar()">
+            <option value="">Todos los grados</option>
+            <option value="05TI">05TI — Ing. Tecnologías Industriales</option>
+            <option value="05IQ">05IQ — Ing. Química</option>
+            <option value="05IR">05IR — Ing. Organización Industrial</option>
+          </select>
+        </div>
+        <div style="${_FG}min-width:160px">
+          <label style="${_FL}">Universidad origen</label>
+          <input id="prec-f-univ" class="form-input" style="font-size:13px" placeholder="Buscar universidad…" oninput="precBuscar()">
+        </div>
+        <div style="${_FG}min-width:160px">
+          <label style="${_FL}">Titulación origen</label>
+          <input id="prec-f-tit" class="form-input" style="font-size:13px" placeholder="Ej: Ingeniería Mecánica…" oninput="precBuscar()">
+        </div>
+        <div style="flex:0;min-width:auto">
+          <label style="${_FL}">‌</label>
+          <button class="btn btn-primary" onclick="precBuscar()">🔍 Buscar</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="prec-form-destino" style="display:none">
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+        <div style="${_FG}min-width:140px">
+          <label style="${_FL}">Grado destino</label>
+          <select id="prec-f-grado-dest" class="form-input" style="font-size:13px" onchange="precBuscar()">
+            <option value="">Todos</option>
+            <option value="05TI">05TI</option><option value="05IQ">05IQ</option><option value="05IR">05IR</option>
+          </select>
+        </div>
+        <div style="${_FG}min-width:200px">
+          <label style="${_FL}">Asignatura destino (nombre o código)</label>
+          <input id="prec-f-asig-dest" class="form-input" style="font-size:13px" placeholder="Ej: Calculo I, 57000001…" oninput="precBuscar()">
+        </div>
+        <div style="flex:0"><label style="${_FL}">‌</label><button class="btn btn-primary" onclick="precBuscar()">🔍 Buscar</button></div>
+      </div>
+    </div>
+
+    <div id="prec-form-numero" style="display:none">
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+        <div style="${_FG}min-width:140px">
+          <label style="${_FL}">Grado</label>
+          <select id="prec-f-grado-num" class="form-input" style="font-size:13px">
+            <option value="">Todos</option>
+            <option value="05TI">05TI</option><option value="05IQ">05IQ</option><option value="05IR">05IR</option>
+          </select>
+        </div>
+        <div style="${_FG}min-width:110px">
+          <label style="${_FL}">Nº exacto</label>
+          <input id="prec-f-num" type="number" min="1" class="form-input" style="font-size:13px" placeholder="Ej: 42">
+        </div>
+        <div style="${_FG}min-width:80px">
+          <label style="${_FL}">Desde</label>
+          <input id="prec-f-num-desde" type="number" min="1" class="form-input" style="font-size:13px" placeholder="1">
+        </div>
+        <div style="${_FG}min-width:80px">
+          <label style="${_FL}">Hasta</label>
+          <input id="prec-f-num-hasta" type="number" min="1" class="form-input" style="font-size:13px" placeholder="100">
+        </div>
+        <div style="flex:0"><label style="${_FL}">‌</label><button class="btn btn-primary" onclick="precBuscar()">🔍 Buscar</button></div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:14px;margin-top:12px;align-items:center;flex-wrap:wrap">
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--tx2);cursor:pointer">
+        <input type="checkbox" id="prec-chk-revisar" onchange="precBuscar()"> Solo mapeos a revisar ⚠️
+      </label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--tx2);cursor:pointer">
+        <input type="checkbox" id="prec-chk-edicion" onchange="precToggleEdicion(this.checked)"> ✏️ Modo revisión/edición
+      </label>
+    </div>
+  </div>
+
+  <div id="prec-results"></div>
+</div>`;
+
+  precBuscar();
+}
+
+function precSetTab(tab) {
+  ['origen','destino','numero'].forEach(t => {
+    const form = document.getElementById('prec-form-' + t);
+    const btn  = document.getElementById('prec-tab-' + t);
+    if (form) form.style.display = t === tab ? '' : 'none';
+    if (btn)  btn.style.cssText  = t === tab ? _PTAB_ACTIVE : _PTAB;
+  });
+  precBuscar();
+}
+
+let _precModoEdicion = false;
+let _precResultados  = [];
+
+function precBuscar() {
+  const db = _precDB || [];
+  const tabBtn = ['origen','destino','numero'].find(t => {
+    const b = document.getElementById('prec-tab-' + t);
+    return b && b.style.cssText === _PTAB_ACTIVE;
+  }) || 'origen';
+  const soloRevisar = document.getElementById('prec-chk-revisar')?.checked;
+
+  let resultados = [];
+
+  if (tabBtn === 'origen') {
+    const grado = document.getElementById('prec-f-grado')?.value || '';
+    const univQ = _precNorm(document.getElementById('prec-f-univ')?.value || '');
+    const titQ  = _precNorm(document.getElementById('prec-f-tit')?.value  || '');
+    db.filter(p => {
+      if (grado && p.grado_destino?.codigo !== grado) return false;
+      if (univQ && !p.universidad_origen_norm?.includes(univQ)) return false;
+      if (titQ  && !p.titulacion_origen_norm?.includes(titQ))   return false;
+      return true;
+    }).forEach(p => (p.mapeos||[]).forEach(m => resultados.push({prec:p, mapeo:m})));
+
+  } else if (tabBtn === 'destino') {
+    const grado = document.getElementById('prec-f-grado-dest')?.value || '';
+    const asigQ = _precNorm(document.getElementById('prec-f-asig-dest')?.value || '');
+    db.forEach(p => {
+      if (grado && p.grado_destino?.codigo !== grado) return;
+      (p.mapeos||[]).forEach(m => {
+        if (!m?.asig_destino) return;
+        if (asigQ) {
+          const d = _precNorm(m.asig_destino.nombre||'') + ' ' + (m.asig_destino.codigo||'');
+          if (!d.includes(asigQ)) return;
+        }
+        resultados.push({prec:p, mapeo:m});
+      });
+    });
+
+  } else {
+    const grado = document.getElementById('prec-f-grado-num')?.value || '';
+    const num   = parseInt(document.getElementById('prec-f-num')?.value) || null;
+    const desde = parseInt(document.getElementById('prec-f-num-desde')?.value) || null;
+    const hasta = parseInt(document.getElementById('prec-f-num-hasta')?.value) || null;
+    db.forEach(p => {
+      if (grado && p.grado_destino?.codigo !== grado) return;
+      const n = p.num_reconocimiento;
+      if (num   !== null && n !== num)  return;
+      if (desde !== null && n < desde)  return;
+      if (hasta !== null && n > hasta)  return;
+      (p.mapeos||[]).forEach(m => resultados.push({prec:p, mapeo:m}));
+    });
+  }
+
+  if (soloRevisar) resultados = resultados.filter(r => r.mapeo.revisar);
+  _precResultados = resultados;
+
+  const c = document.getElementById('prec-results');
+  if (!c) return;
+
+  if (!resultados.length) {
+    c.innerHTML = `<div style="padding:20px;text-align:center;color:var(--tx3);font-size:13px;background:var(--surface);border:1px solid var(--border);border-radius:var(--rL)">Sin resultados — prueba con otros filtros</div>`;
+    return;
+  }
+
+  const nPrecs = new Set(resultados.map(r => r.prec.id)).size;
+  c.innerHTML = `
+<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--rL);overflow:hidden">
+  <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-bottom:1px solid var(--border);flex-wrap:wrap;gap:8px">
+    <div style="font-size:12px;color:var(--tx2)"><b style="color:var(--tx)">${resultados.length}</b> mapeos · <b style="color:var(--tx)">${nPrecs}</b> precedentes</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-secondary" style="font-size:12px;padding:5px 10px" onclick="precExportExcel()">📊 Excel</button>
+      <button class="btn btn-secondary" style="font-size:12px;padding:5px 10px" onclick="precExportWord()">📄 Word</button>
+      ${_precModoEdicion ? `<button class="btn btn-primary" style="font-size:12px;padding:5px 10px" onclick="precGuardarCambios()">💾 Guardar cambios</button>` : ''}
+    </div>
+  </div>
+  <div style="overflow-x:auto">
+    <table style="width:100%;border-collapse:collapse">
+      <thead><tr>
+        <th style="${_TH}">ID</th>
+        <th style="${_TH}">Universidad origen</th>
+        <th style="${_TH}">Titulación</th>
+        <th style="${_TH}">Asig. origen → destino</th>
+        <th style="${_TH}">Estado</th>
+        <th style="${_TH}">Confianza</th>
+        <th style="${_TH}">Tipo</th>
+        <th style="${_TH}"></th>
+      </tr></thead>
+      <tbody>
+        ${resultados.map((r,i) => precFila(r,i)).join('')}
+      </tbody>
+    </table>
+  </div>
+</div>`;
+}
+
+function _precBadgeEstado(estado) {
+  if (estado==='reconocida')  return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;background:var(--greenBg);color:var(--green);border:1px solid var(--greenB)">✅ reconocida</span>`;
+  if (estado==='transferida') return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;background:var(--redBg);color:var(--red);border:1px solid var(--redB)">❌ transferida</span>`;
+  return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;background:var(--amberBg);color:var(--amber);border:1px solid var(--amberB)">⏳ ${estado}</span>`;
+}
+function _precBadgeTipo(tipo) {
+  if (tipo==='relacional') return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;background:var(--purpleBg);color:var(--purple);border:1px solid var(--purpleB)">✅ relacional</span>`;
+  return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;background:var(--blueBg);color:var(--blue);border:1px solid var(--border)">🤖 inferido</span>`;
+}
+function _precBarraConf(conf) {
+  if (conf==null) return '<span style="color:var(--tx3)">—</span>';
+  const pct   = Math.round((conf||0)*100);
+  const color = conf>=0.75 ? 'linear-gradient(90deg,var(--green),#10b981)' : 'linear-gradient(90deg,var(--amber),#f59e0b)';
+  const val   = conf>=0.75
+    ? `<span style="font-size:11px;font-weight:600;color:var(--green)">${conf.toFixed(2)}</span>`
+    : `<span style="font-size:11px;font-weight:600;color:var(--amber)">${conf.toFixed(2)} ⚠️</span>`;
+  return `<div style="display:flex;align-items:center;gap:7px"><div style="height:5px;background:var(--border);border-radius:3px;width:52px;overflow:hidden"><div style="height:5px;border-radius:3px;background:${color};width:${pct}%"></div></div>${val}</div>`;
+}
+
+function precFila(r, i) {
+  const {prec, mapeo} = r;
+  const asigOrig = mapeo.asig_origen || mapeo.asig_origen_norm || '—';
+  const asigDest = mapeo.asig_destino
+    ? `${mapeo.asig_destino.nombre} <span style="color:var(--tx3);font-size:11px">(${mapeo.asig_destino.codigo})</span>`
+    : '—';
+  const estadoCell = _precModoEdicion
+    ? `<select style="font-size:11px;padding:3px 6px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--tx)" data-prec-id="${prec.id}" data-mapeo-idx="${(prec.mapeos||[]).indexOf(mapeo)}" onchange="_precEditarEstado(this)">
+         <option value="reconocida"${mapeo.estado==='reconocida'?' selected':''}>✅ reconocida</option>
+         <option value="transferida"${mapeo.estado==='transferida'?' selected':''}>❌ transferida</option>
+       </select>`
+    : _precBadgeEstado(mapeo.estado);
+  return `<tr onmouseenter="this.style.background='var(--s2)'" onmouseleave="this.style.background=''">
+    <td style="${_TD};font-family:monospace;font-size:11px;color:var(--tx3)">${prec.id||'—'}</td>
+    <td style="${_TD};color:var(--tx);font-weight:500;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${prec.universidad_origen||''}">${prec.universidad_origen||'—'}</td>
+    <td style="${_TD};max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${prec.titulacion_origen||''}">${prec.titulacion_origen||'—'}</td>
+    <td style="${_TD}">${asigOrig} → <b style="color:var(--tx)">${asigDest}</b></td>
+    <td style="${_TD}">${estadoCell}</td>
+    <td style="${_TD}">${_precBarraConf(mapeo.confianza)}</td>
+    <td style="${_TD}">${_precBadgeTipo(mapeo.tipo_mapeo)}</td>
+    <td style="${_TD}"><button class="btn btn-secondary" style="font-size:11px;padding:4px 8px" onclick="precToggleDetalle('prec-det-${i}',this)">▶ Detalle</button></td>
+  </tr>
+  <tr id="prec-det-${i}" style="display:none">
+    <td colspan="8" style="padding:12px 16px;background:var(--s2);border-bottom:1px solid var(--border)">
+      ${_precDetalle(prec)}
+    </td>
+  </tr>`;
+}
+
+function precToggleDetalle(id, btn) {
+  const row = document.getElementById(id);
+  if (!row) return;
+  const open = row.style.display !== 'none';
+  row.style.display = open ? 'none' : '';
+  btn.textContent = open ? '▶ Detalle' : '▼ Cerrar';
+}
+
+function _precDetalle(prec) {
+  const rows = (prec.mapeos||[]).map(m => {
+    const bg   = m.revisar ? 'background:var(--amberBg);' : '';
+    const dest = m.asig_destino ? `${m.asig_destino.nombre} (${m.asig_destino.codigo})` : '—';
+    return `<tr style="${bg}">
+      <td style="padding:6px 10px;font-size:12px">${m.asig_origen||'—'}</td>
+      <td style="padding:6px 10px;font-size:12px">${dest}</td>
+      <td style="padding:6px 10px">${_precBadgeEstado(m.estado)}</td>
+      <td style="padding:6px 10px">${_precBarraConf(m.confianza)}</td>
+      <td style="padding:6px 10px">${_precBadgeTipo(m.tipo_mapeo)}</td>
+      <td style="padding:6px 10px;font-size:11px;color:var(--amber)">${m.revisar?'⚠️ Revisar':''}</td>
+    </tr>`;
+  }).join('');
+  const th = 'padding:5px 10px;text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--tx3)';
+  return `<div style="display:flex;gap:20px;font-size:12px;color:var(--tx2);margin-bottom:10px;flex-wrap:wrap">
+    <span><b style="color:var(--tx)">ID:</b> ${prec.id||'—'}</span>
+    ${prec.num_reconocimiento!=null?`<span><b style="color:var(--tx)">Nº:</b> ${prec.num_reconocimiento}</span>`:''}
+    ${prec.curso_academico?`<span><b style="color:var(--tx)">Curso:</b> ${prec.curso_academico}</span>`:''}
+    <span><b style="color:var(--tx)">Fuente:</b> ${prec.fuente||'—'}</span>
+    <span><b style="color:var(--tx)">Ingesta:</b> ${prec.fecha_ingesta||'—'}</span>
+    <span><b style="color:var(--tx)">Gen.:</b> ${prec.generacion==='reconv11'?'✅ relacional':'🤖 inferido (legacy)'}</span>
+  </div>
+  <table style="width:100%;border-collapse:collapse;font-size:12px">
+    <thead><tr style="background:var(--border)">
+      <th style="${th}">Asig. origen</th><th style="${th}">Asig. destino</th>
+      <th style="${th}">Estado</th><th style="${th}">Confianza</th>
+      <th style="${th}">Tipo</th><th style="${th}">Nota</th>
+    </tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
+const _precEdiciones = {};
+
+function precToggleEdicion(activo) {
+  _precModoEdicion = activo;
+  precBuscar();
+}
+
+function _precEditarEstado(select) {
+  const key = `${select.dataset.precId}:${select.dataset.mapeoIdx}`;
+  _precEdiciones[key] = select.value;
+}
+
+function precGuardarCambios() {
+  if (!_precDB) return;
+  let cambios = 0;
+  for (const [key, nuevoEstado] of Object.entries(_precEdiciones)) {
+    const [precId, idxStr] = key.split(':');
+    const idx  = parseInt(idxStr);
+    const prec = _precDB.find(p => p.id === precId);
+    if (!prec || !prec.mapeos[idx]) continue;
+    prec.mapeos[idx].estado  = nuevoEstado;
+    prec.mapeos[idx].revisar = false;
+    cambios++;
+  }
+  Object.keys(_precEdiciones).forEach(k => delete _precEdiciones[k]);
+  try {
+    const json = JSON.stringify(JSON.parse(JSON.stringify(_precDB)), null, 2);
+    const blob = new Blob([json], {type:'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'precedentes_db.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    showToast(`✅ ${cambios} cambio(s) guardado(s). Reemplaza precedentes_db.json en la carpeta Recon v11.`);
+  } catch(e) {
+    showErr('Error al serializar la base de datos: ' + e.message);
+  }
+  precBuscar();
+}
+
+async function precExportExcel() {
+  if (!_precResultados.length) return showToast('Sin resultados para exportar.');
+  if (typeof XLSX === 'undefined') {
+    await new Promise((res,rej) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js';
+      s.onload = res; s.onerror = rej;
+      document.head.appendChild(s);
+    });
+  }
+  const rows = _precResultados.map(({prec,mapeo}) => ({
+    'ID Precedente':      prec.id||'',
+    'Nº Reconocimiento':  prec.num_reconocimiento??'',
+    'Curso Académico':    prec.curso_academico||'',
+    'Grado Destino':      prec.grado_destino?.codigo||'',
+    'Universidad Origen': prec.universidad_origen||'',
+    'Centro Origen':      prec.centro_origen||'',
+    'Titulación Origen':  prec.titulacion_origen||'',
+    'Asig. Origen':       mapeo.asig_origen||'',
+    'Cód. Destino':       mapeo.asig_destino?.codigo||'',
+    'Asig. Destino':      mapeo.asig_destino?.nombre||'',
+    'Estado':             mapeo.estado||'',
+    'Confianza':          mapeo.confianza??'',
+    'Tipo Mapeo':         mapeo.tipo_mapeo||'',
+    'A Revisar':          mapeo.revisar?'Sí':'No',
+    'Generación':         prec.generacion||'',
+    'Fuente':             prec.fuente||'',
+    'Fecha Ingesta':      prec.fecha_ingesta||'',
+  }));
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Precedentes');
+  XLSX.writeFile(wb, `precedentes_${new Date().toISOString().slice(0,10)}.xlsx`);
+}
+
+async function precExportWord() {
+  if (!_precResultados.length) return showToast('Sin resultados para exportar.');
+  if (typeof docx === 'undefined') {
+    await new Promise((res,rej) => {
+      const s = document.createElement('script');
+      s.src = 'https://unpkg.com/docx@8/build/index.js';
+      s.onload = res; s.onerror = rej;
+      document.head.appendChild(s);
+    });
+  }
+  const {Document,Packer,Paragraph,Table,TableRow,TableCell,TextRun,HeadingLevel,WidthType,AlignmentType} = docx;
+  const headers = ['ID','Universidad','Titulación','Asig. Origen','Asig. Destino','Estado','Confianza','Tipo'];
+  const headerRow = new TableRow({children: headers.map(h =>
+    new TableCell({children:[new Paragraph({children:[new TextRun({text:h,bold:true,size:18})],alignment:AlignmentType.CENTER})]})
+  )});
+  const dataRows = _precResultados.map(({prec,mapeo}) => new TableRow({children: [
+    prec.id||'',
+    prec.universidad_origen||'',
+    prec.titulacion_origen||'',
+    mapeo.asig_origen||'',
+    mapeo.asig_destino?`${mapeo.asig_destino.nombre} (${mapeo.asig_destino.codigo})`:'',
+    mapeo.estado||'',
+    mapeo.confianza!=null?mapeo.confianza.toFixed(2):'—',
+    mapeo.tipo_mapeo||'',
+  ].map(text => new TableCell({children:[new Paragraph({children:[new TextRun({text:String(text),size:18})]})]}))
+  }));
+  const doc = new Document({sections:[{children:[
+    new Paragraph({text:'Informe de Precedentes de Reconocimiento',heading:HeadingLevel.HEADING_1}),
+    new Paragraph({children:[new TextRun({text:`Generado: ${new Date().toLocaleDateString('es-ES')} · ${_precResultados.length} mapeos · ${new Set(_precResultados.map(r=>r.prec.id)).size} precedentes`,size:20})]}),
+    new Paragraph({text:''}),
+    new Table({rows:[headerRow,...dataRows],width:{size:100,type:WidthType.PERCENTAGE}}),
+  ]}]});
+  const buffer = await Packer.toBlob(doc);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(buffer);
+  a.download = `precedentes_informe_${new Date().toISOString().slice(0,10)}.docx`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 // ── FIN PRECEDENTES v11 ───────────────────────────────────────────────────────
 </script>
 </body>
