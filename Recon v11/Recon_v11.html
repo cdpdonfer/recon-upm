@@ -6457,6 +6457,19 @@ async function _aplicarResultadosInforme(solId) {
     document.body.appendChild(toast);
     setTimeout(() => toast.remove(), 3200);
   }, 300);
+
+  // v11: guardar nuevo precedente relacional si el informe resuelve asigs pendientes
+  try {
+    const asigResueltas = newAsig.filter(a =>
+      ['favorable','desfavorable'].includes(a.estado_asig) && !a._precId
+    );
+    if (asigResueltas.length > 0 && solId) {
+      const solActiva = await dbGet('solicitudes', solId);
+      if (solActiva) guardarPrecedenteDesdeInforme(solActiva, asigResueltas);
+    }
+  } catch(e) {
+    console.warn('[prec] No se pudo guardar precedente desde informe:', e);
+  }
 }
 
 async function confirmarBorrarSolicitud(id) {
@@ -13819,6 +13832,97 @@ function abrirGestorPrecedente(precId) {
     }
     precBuscar();
   }, 150);
+}
+
+/**
+ * Crea un nuevo precedente relacional cuando se guarda el informe del profesor.
+ * Se llama al resolver asignaturas que estaban pendientes.
+ *
+ * @param {Object} solicitud        - objeto solicitud completo (de dbGet)
+ * @param {Array}  asignaturasResueltas - asignaturas que acaban de resolverse (con estado_asig = 'favorable' o 'desfavorable')
+ */
+async function guardarPrecedenteDesdeInforme(solicitud, asignaturasResueltas) {
+  if (!_precDB || !asignaturasResueltas || !asignaturasResueltas.length) return;
+
+  const pd          = solicitud.personalData || {};
+  const gradoCodigo = detectPlanFromSolicitud(solicitud);
+  const gradoMeta   = S.gradoMetadata?.[gradoCodigo] || { codigo: gradoCodigo, nombre: '' };
+  const hoy         = new Date().toISOString().slice(0, 10);
+
+  const mapeos = asignaturasResueltas.map(asig => {
+    const estadoMapeo = (asig.estado_asig === 'favorable' || asig.estado_asig === 'automatico')
+      ? 'reconocida' : 'transferida';
+    const origenPpal = (asig.origen || []).find(o => o?.nombre_orig?.trim());
+    return {
+      asig_origen:      origenPpal?.nombre_orig || asig.nombre_upm || '',
+      asig_origen_norm: _precNorm(origenPpal?.nombre_orig || asig.nombre_upm || ''),
+      asig_destino:     { codigo: asig.codigo_upm || '', nombre: asig.nombre_upm || '' },
+      estado:           estadoMapeo,
+      tipo_mapeo:       'relacional',
+      confianza:        1.0,
+    };
+  }).filter(m => m.asig_origen_norm && m.asig_destino.codigo);
+
+  if (!mapeos.length) return;
+
+  // Generar ID único
+  const existentes = (_precDB).filter(p => p.grado_destino?.codigo === gradoCodigo).length;
+  const nuevoId    = `${gradoCodigo}-${String(existentes + 1).padStart(4, '0')}`;
+
+  const nuevoPrecedente = {
+    id:                      nuevoId,
+    num_reconocimiento:      null,
+    curso_academico:         null,
+    grado_destino:           gradoMeta,
+    universidad_origen:      pd.universidad_origen || '',
+    universidad_origen_norm: _precNorm(pd.universidad_origen),
+    centro_origen:           pd.centro_origen || '',
+    centro_origen_norm:      _precNorm(pd.centro_origen),
+    titulacion_origen:       pd.titulacion_origen || '',
+    titulacion_origen_norm:  _precNorm(pd.titulacion_origen),
+    generacion:              'reconv11',
+    fuente:                  `expediente-${solicitud.id || 'manual'}`,
+    fecha_ingesta:           hoy,
+    origen:                  'reconv11',
+    mapeos,
+  };
+
+  _precDB.push(nuevoPrecedente);
+  console.log(`[prec] Nuevo precedente relacional: ${nuevoId}`);
+  actualizarBadgePrecedentes();
+  showToast(`✅ Precedente relacional ${nuevoId} añadido a la base de datos.`);
+
+  // Re-ejecutar resolver sobre asignaturas pendientes sin candado en la solicitud activa
+  try {
+    const solActiva = S.currentSolicitudId
+      ? await dbGet('solicitudes', S.currentSolicitudId)
+      : null;
+    if (solActiva && _precDB.length > 0) {
+      const pendientes = (solActiva.asignaturas||[]).filter(a =>
+        ['pendiente','en_duda'].includes(a.estado_asig) && !a._bloqueada
+      );
+      if (pendientes.length) {
+        const resueltos = resolverConPrecedentes(pendientes, solActiva.personalData, _precDB);
+        const hayCambio = resueltos.some((r, i) => r.estado_asig !== pendientes[i].estado_asig);
+        if (hayCambio) showToast(`✅ Precedente ${nuevoId} desbloqueó asignaturas pendientes.`);
+      }
+    }
+  } catch(e) {
+    console.warn('[prec] Error al re-ejecutar resolver tras guardar precedente:', e);
+  }
+
+  // Ofrecer descarga del JSON actualizado
+  try {
+    const json = JSON.stringify(_precDB, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const a    = document.createElement('a');
+    a.href     = URL.createObjectURL(blob);
+    a.download = 'precedentes_db.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch(e) {
+    console.warn('[prec] Error al descargar precedentes_db.json actualizado:', e);
+  }
 }
 
 // ── FIN PRECEDENTES v11 ───────────────────────────────────────────────────────
