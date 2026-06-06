@@ -13175,6 +13175,7 @@ function _precNorm(t) {
  */
 function resolverConPrecedentes(asignaturas, personalData, db) {
   if (!Array.isArray(db) || db.length === 0) return asignaturas.map(a => a ? {...a} : a);
+  if (!personalData) return asignaturas.map(a => a ? {...a} : a);
 
   const gradoDestino    = detectPlanFromSolicitud({ personalData, asignaturas });
   const univNorm        = _precNorm(personalData.universidad_origen);
@@ -13217,7 +13218,7 @@ function resolverConPrecedentes(asignaturas, personalData, db) {
         }
       }
 
-      if (!matches.length) return asig; // Sin cambios: pendiente
+      if (!matches.length) return {...asig}; // Sin cambios: pendiente (copia para consistencia)
 
       // Desempate: relacional (reconv11) gana a legacy; a igualdad, mayor confianza
       matches.sort((a, b) => {

@@ -30,6 +30,7 @@ window.detectPlanFromSolicitud = () => '05TI';
 
 function resolverConPrecedentes(asignaturas, personalData, db) {
   if (!Array.isArray(db) || db.length === 0) return asignaturas.map(a => a ? {...a} : a);
+  if (!personalData) return asignaturas.map(a => a ? {...a} : a);
 
   const gradoDestino    = detectPlanFromSolicitud({ personalData, asignaturas });
   const univNorm        = _precNorm(personalData.universidad_origen);
@@ -72,7 +73,7 @@ function resolverConPrecedentes(asignaturas, personalData, db) {
         }
       }
 
-      if (!matches.length) return asig; // Sin cambios: pendiente
+      if (!matches.length) return {...asig}; // Sin cambios: pendiente (copia para consistencia)
 
       // Desempate: relacional (reconv11) gana a legacy; a igualdad, mayor confianza
       matches.sort((a, b) => {
@@ -194,6 +195,25 @@ assert(_precNorm('ÁLGEBRA LINEAL')      === 'algebra lineal',        'tildes no
 assert(_precNorm('Mecánica de Fluidos') === 'mecanica de fluidos',   'mayúsculas normalizadas');
 assert(_precNorm(null) === '', 'null → string vacío');
 assert(_precNorm('')   === '', 'vacío → string vacío');
+
+out.innerHTML += '<h2>T9: _precRevisar propagado correctamente</h2>';
+// Add a DB entry with revisar: true
+const DB_REVISAR = [{
+  id: '05TI-0099',
+  grado_destino: { codigo: '05TI', nombre: 'test' },
+  universidad_origen_norm: 'tu munchen',
+  centro_origen_norm: 'tu munchen',
+  titulacion_origen_norm: 'maschinenwesen',
+  generacion: 'legacy',
+  mapeos: [
+    { asig_origen_norm: 'termodinamica', asig_destino: { codigo: '57000099', nombre: 'TERMOFLUIDOS' }, estado: 'reconocida', confianza: 0.68, tipo_mapeo: 'inferido', revisar: true }
+  ]
+}];
+const r9 = resolverConPrecedentes([
+  { codigo_upm: '57000099', nombre_upm: 'TERMOFLUIDOS', origen: [{ nombre_orig: 'TERMODINAMICA' }] }
+], PD_TEST, DB_REVISAR);
+assert(r9[0]._precRevisar === true, '_precRevisar=true cuando mapeo.revisar=true');
+assert(r9[0].estado_asig  === 'automatico', 'revisar=true no impide reconocimiento');
 
 } catch(e) {
   out.innerHTML += `<span class="fail">💥 Error: ${e.message}\n${e.stack}</span>\n`;
