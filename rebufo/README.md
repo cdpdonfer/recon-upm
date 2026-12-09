@@ -1,0 +1,42 @@
+# Rebufo — carreras a dados para Android
+
+Juego de carreras por turnos con dados para 1–4 jugadores (más bots), cada uno con su móvil
+y **sin internet**: los móviles se conectan por Bluetooth/Wi-Fi con Nearby Connections.
+También se puede jugar en un solo móvil pasándolo de mano en mano.
+
+## Cómo conseguir la APK
+
+1. En GitHub, pestaña **Actions** → workflow **Rebufo · APK Android** → última ejecución.
+2. Descarga el artefacto `rebufo-apk` (un zip con `app-debug.apk`).
+3. Pásalo a cada móvil e instálalo (hay que permitir «instalar apps de origen desconocido»).
+4. Requiere Android 7.0+ con Google Play Services.
+
+## Jugar en red local
+
+- Todos con Bluetooth y Wi-Fi activados (no hace falta estar en la misma red Wi-Fi).
+- Un móvil pulsa **Crear sala**; los demás **Unirse a sala** y tocan la sala que aparece.
+- El anfitrión elige circuito, vueltas, parrilla y bots, y pulsa **Empezar carrera**.
+- El anfitrión ejecuta las reglas; los demás envían sus decisiones. Si un invitado se
+  desconecta, un bot sigue con su coche. Si el anfitrión sale, la carrera termina.
+
+## Estructura
+
+- `engine/` — Kotlin puro: circuitos, reglas, IA de los bots y protocolo de red. Con tests.
+- `app/` — App Android (Jetpack Compose): menús, pista táctil con zoom, red Nearby.
+
+## Añadir un circuito
+
+En `engine/src/main/kotlin/com/rebufo/engine/Circuits.kt`: una lista de puntos en sentido de
+carrera (el primero en la recta de meta), el número de casillas por vuelta y las curvas
+(`CornerDef(nombre, puntoInicial, puntoFinal, paradas)`). Los tests comprueban que las curvas
+no se solapan, que caben sus paradas y que los bots terminan la carrera.
+
+## Desarrollo
+
+```
+./gradlew :engine:test          # sin SDK de Android
+./gradlew :app:assembleDebug    # necesita ANDROID_HOME o local.properties
+```
+
+Escuderías y nombres son ficticios a propósito: las marcas oficiales de la F1 y de sus equipos
+están registradas.
