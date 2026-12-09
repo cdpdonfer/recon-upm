@@ -12,7 +12,14 @@ import com.rebufo.engine.GameState
 import com.rebufo.engine.GridMode
 import com.rebufo.engine.Phase
 import com.rebufo.engine.PlayerSetup
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import com.rebufo.engine.Circuits
 import com.rebufo.game.ui.GameContent
+import com.rebufo.game.ui.TrackGeo
+import com.rebufo.game.ui.renderBoard
 import com.rebufo.game.ui.RebufoTheme
 import org.junit.Rule
 import org.junit.Test
@@ -45,12 +52,23 @@ class ScreensSnapshotTest {
         RebufoTheme { GameContent(s, Mode.LOCAL, { !it.bot }, {}, {}) }
     }
 
-    @Test fun monzaGear() = snap(race("monza", 60))
+    @Test fun monzaGear() = snap(race("silverstone", 60))
 
     @Test fun monacoMove() {
         val s = race("monaco", 40)
         snap(GameEngine.apply(s, Bot.decide(s)!! as Action.SelectGear))
     }
 
-    @Test fun spaStart() = snap(race("spa", 0))
+    @Test fun madringStart() = snap(race("madring", 0))
+
+    private fun board(id: String) = paparazzi.snapshot {
+        val t = Circuits.track(id)
+        val img = renderBoard(t, TrackGeo(t), Circuits.scene(id)).image
+        Image(img, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+    }
+
+    @Test fun boardMonaco() = board("monaco")
+    @Test fun boardSilverstone() = board("silverstone")
+    @Test fun boardMadring() = board("madring")
+    @Test fun boardJarama() = board("jarama")
 }

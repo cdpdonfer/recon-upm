@@ -24,6 +24,18 @@ También se puede jugar en un solo móvil pasándolo de mano en mano.
 - `engine/` — Kotlin puro: circuitos, reglas, IA de los bots y protocolo de red. Con tests.
 - `app/` — App Android (Jetpack Compose): menús, pista táctil con zoom, red Nearby.
 
+## Circuitos
+
+Mónaco, Madring (Madrid), Silverstone y Jarama, con su trazado real:
+
+- Mónaco, Madring y Silverstone: [f1-circuits](https://github.com/bacinger/f1-circuits)
+  © 2019-2025 Tomislav Bacinger, licencia MIT.
+- Jarama: © colaboradores de OpenStreetMap, licencia ODbL (vías 15732824 y 1558812389).
+
+`tools/gen_circuits.py` proyecta la geometría, la gira para pantalla apaisada y genera
+`RealCircuits.kt`. El decorado (mar y yates, gradas, boxes, grava, árboles, edificios) se
+genera de forma determinista en `Scenery.kt` y se pinta una vez en `BoardRender.kt`.
+
 ## Añadir un circuito
 
 En `engine/src/main/kotlin/com/rebufo/engine/Circuits.kt`: una lista de puntos en sentido de

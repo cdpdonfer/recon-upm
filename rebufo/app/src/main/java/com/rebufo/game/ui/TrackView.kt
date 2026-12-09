@@ -33,6 +33,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -58,64 +61,6 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
-/** Geometría precalculada para dibujar un circuito. */
-private class TrackGeo(val t: Track) {
-    val cells: Array<Path> = Array(t.n * Track.LANES) { i ->
-        val p = t.cellPolygon(i / Track.LANES, i % Track.LANES)
-        Path().apply {
-            moveTo(p[0].toFloat(), p[1].toFloat())
-            lineTo(p[2].toFloat(), p[3].toFloat())
-            lineTo(p[4].toFloat(), p[5].toFloat())
-            lineTo(p[6].toFloat(), p[7].toFloat())
-            close()
-        }
-    }
-    val centerline = Path().apply {
-        moveTo(t.cx[0].toFloat(), t.cy[0].toFloat())
-        for (s in 1..t.n) lineTo(t.cx[s].toFloat(), t.cy[s].toFloat())
-        close()
-    }
-    val curbRed = Path()
-    val curbWhite = Path()
-    /** Posición de la etiqueta de cada curva (en su lado exterior). */
-    val labels = ArrayList<Triple<Float, Float, Int>>()
-
-    init {
-        val w = t.laneWidth
-        val edge = w * 1.5 + w * 0.2
-        for (c in t.corners) {
-            var s = c.start
-            while (true) {
-                for (side in listOf(1.0, -1.0)) {
-                    val path = if (s % 2 == 0) curbRed else curbWhite
-                    path.moveTo((t.cx[s] + t.nx[s] * edge * side).toFloat(), (t.cy[s] + t.ny[s] * edge * side).toFloat())
-                    path.lineTo((t.cx[s + 1] + t.nx[s + 1] * edge * side).toFloat(), (t.cy[s + 1] + t.ny[s + 1] * edge * side).toFloat())
-                }
-                if (s == c.end) break
-                s = (s + 1) % t.n
-            }
-            // Lado exterior: contrario al sentido de giro.
-            val a = c.start
-            val b = c.end
-            val h1x = t.cx[a + 1] - t.cx[a]
-            val h1y = t.cy[a + 1] - t.cy[a]
-            val h2x = t.cx[b + 1] - t.cx[b]
-            val h2y = t.cy[b + 1] - t.cy[b]
-            val cross = h1x * h2y - h1y * h2x // > 0: giro a la derecha (pantalla con y hacia abajo)
-            val side = if (cross > 0) 1.0 else -1.0
-            val mid = (a + Math.floorMod(b - a, t.n) / 2) % t.n
-            val off = w * 3.4 * side
-            labels += Triple((t.cx[mid] + t.nx[mid] * off).toFloat(), (t.cy[mid] + t.ny[mid] * off).toFloat(), c.id)
-        }
-    }
-}
-
-private val grass = Color(0xFF1F3B22)
-private val asphaltEdge = Color(0xFF2B2F33)
-private val cellColor = Color(0xFFC9CDD1)
-private val cellCorner = Color(0xFFE3D6CF)
-private val cellLine = Color(0xFF3C4248)
-
 @Composable
 fun TrackView(
     state: GameState,
@@ -124,7 +69,7 @@ fun TrackView(
     modifier: Modifier = Modifier,
 ) {
     val track = remember(state.config.circuitId) { Circuits.track(state.config.circuitId) }
-    val geo = remember(track) { TrackGeo(track) }
+    val (geo, board) = remember(track) { BoardCache.get(track.def.id) }
     val density = LocalDensity.current
     var size by remember { mutableStateOf(IntSize.Zero) }
     var follow by remember { mutableStateOf(true) }
@@ -193,7 +138,7 @@ fun TrackView(
         }
     }
 
-    Box(modifier.background(grass)) {
+    Box(modifier.background(board.ground)) {
         Canvas(
             Modifier
                 .fillMaxSize()
@@ -247,7 +192,11 @@ fun TrackView(
                 scale(scale, scale, Offset.Zero)
                 translate(-camX, -camY)
             }) {
-                drawTrack(geo, track, textPaint)
+                translate(board.originX, board.originY) {
+                    scale(1f / board.pxPerUnit, 1f / board.pxPerUnit, Offset.Zero) {
+                        drawImage(board.image, filterQuality = FilterQuality.High)
+                    }
+                }
                 drawOptions(state, track, geo, pulse, interactive)
                 drawCars(state, track, textPaint, pulse)
             }
@@ -265,61 +214,6 @@ fun TrackView(
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xAA000000)),
             ) { Text(if (follow) "Ver circuito" else "Seguir coche", fontSize = 12.sp, color = Color.White) }
         }
-    }
-}
-
-private fun DrawScope.drawTrack(geo: TrackGeo, t: Track, paint: Paint) {
-    val w = t.laneWidth.toFloat()
-    drawPath(geo.centerline, asphaltEdge, style = Stroke(width = w * 3.9f, join = StrokeJoin.Round))
-    drawPath(geo.centerline, Color(0xFFE0E0E0), style = Stroke(width = w * 3.25f, join = StrokeJoin.Round))
-    for (s in 0 until t.n) {
-        val corner = t.cornerAt(s) != null
-        for (l in 0 until Track.LANES) {
-            val p = geo.cells[s * Track.LANES + l]
-            drawPath(p, if (corner) cellCorner else cellColor, style = Fill)
-            drawPath(p, cellLine, style = Stroke(width = w * 0.07f))
-        }
-    }
-    drawPath(geo.curbRed, Color(0xFFD32F2F), style = Stroke(width = w * 0.4f, cap = StrokeCap.Butt))
-    drawPath(geo.curbWhite, Color.White, style = Stroke(width = w * 0.4f, cap = StrokeCap.Butt))
-
-    // Línea de meta a cuadros.
-    val sq = Track.LANES * 2
-    for (k in 0 until sq) {
-        val o1 = (w * 1.5f) - k * (w * 3f / sq)
-        val o2 = o1 - w * 3f / sq
-        for (row in 0..1) {
-            val f1 = row * 0.5f
-            val f2 = f1 + 0.5f
-            val x0 = t.cx[0].toFloat(); val y0 = t.cy[0].toFloat()
-            val x1 = t.cx[1].toFloat(); val y1 = t.cy[1].toFloat()
-            val nx = t.nx[0].toFloat(); val ny = t.ny[0].toFloat()
-            val ax = x0 + (x1 - x0) * f1; val ay = y0 + (y1 - y0) * f1
-            val bx = x0 + (x1 - x0) * f2; val by = y0 + (y1 - y0) * f2
-            val path = Path().apply {
-                moveTo(ax + nx * o1, ay + ny * o1)
-                lineTo(bx + nx * o1, by + ny * o1)
-                lineTo(bx + nx * o2, by + ny * o2)
-                lineTo(ax + nx * o2, ay + ny * o2)
-                close()
-            }
-            drawPath(path, if ((k + row) % 2 == 0) Color.Black else Color.White)
-        }
-    }
-
-    // Etiquetas de curva: círculo con el número de paradas y nombre.
-    val r = w * 1.05f
-    for ((x, y, id) in geo.labels) {
-        val c = t.corners[id]
-        val col = when (c.stops) { 1 -> Color(0xFFFFD54F); 2 -> Color(0xFFFF8F00); else -> Color(0xFFD32F2F) }
-        drawCircle(Color(0xCC000000), r * 1.15f, Offset(x, y))
-        drawCircle(col, r, Offset(x, y))
-        paint.color = Color.Black.toArgb()
-        paint.textSize = r * 1.3f
-        drawContext.canvas.nativeCanvas.drawText("${c.stops}", x, y + r * 0.45f, paint)
-        paint.color = Color(0xFFFFFFFF).toArgb()
-        paint.textSize = w * 0.8f
-        drawContext.canvas.nativeCanvas.drawText(c.name, x, y + r * 2.1f, paint)
     }
 }
 

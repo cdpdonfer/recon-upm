@@ -23,6 +23,8 @@ import com.rebufo.engine.Phase
 import com.rebufo.engine.PlayerSetup
 import com.rebufo.engine.Teams
 import com.rebufo.game.net.NearbyLink
+import com.rebufo.game.ui.BoardCache
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -91,6 +93,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), NearbyLink.Listene
     val foundRooms get() = link.found
 
     init {
+        warmBoard(circuitId)
         viewModelScope.launch {
             _game.collectLatest { s ->
                 if (s == null || mode == Mode.CLIENT) return@collectLatest
@@ -116,8 +119,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app), NearbyLink.Listene
         if (mode == Mode.HOST) broadcastLobby()
     }
 
+    /** Pinta el tablero en segundo plano para que la carrera empiece sin esperas. */
+    private fun warmBoard(id: String) {
+        viewModelScope.launch(Dispatchers.Default) { runCatching { BoardCache.get(id) } }
+    }
+
     fun selectCircuit(id: String) {
         circuitId = id
+        warmBoard(id)
         laps = Circuits.byId(id).defaultLaps
         if (mode == Mode.HOST) broadcastLobby()
     }
@@ -344,7 +353,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app), NearbyLink.Listene
     private fun handleAsClient(m: NetMessage) {
         when (m) {
             is NetMessage.Welcome -> myOwner = m.owner
-            is NetMessage.Lobby -> clientLobby = m.lobby
+            is NetMessage.Lobby -> {
+                if (clientLobby?.circuitId != m.lobby.circuitId) warmBoard(m.lobby.circuitId)
+                clientLobby = m.lobby
+            }
             is NetMessage.State -> {
                 val cur = _game.value
                 if (cur == null || m.state.version >= cur.version || m.state.seed != cur.seed) {

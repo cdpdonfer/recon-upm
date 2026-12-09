@@ -1,7 +1,7 @@
 package com.rebufo.engine
 
-import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** Punto de control del trazado (coordenadas libres; el render las escala). */
@@ -24,6 +24,8 @@ data class CircuitDef(
     val points: List<Pt>,
     val corners: List<CornerDef>,
     val description: String = "",
+    val theme: Theme = Theme.SILVERSTONE,
+    val waters: List<WaterDef> = emptyList(),
 )
 
 data class Corner(val id: Int, val name: String, val start: Int, val end: Int, val stops: Int) {
@@ -98,19 +100,51 @@ class Track(val def: CircuitDef) {
 
         fun segOfCtrl(i: Int): Int = Math.floorMod((cum[ctrlSample[i]] / total * n).roundToInt(), n)
 
-        val list = ArrayList<Corner>()
-        def.corners.forEachIndexed { idx, c ->
-            var start = segOfCtrl(c.from)
-            var end = segOfCtrl(c.to)
-            val minLen = c.stops * 2
-            var len = Math.floorMod(end - start, n) + 1
-            while (len < minLen) {
-                if (len % 2 == 0) start = Math.floorMod(start - 1, n) else end = (end + 1) % n
-                len++
+        // Rango inicial de cada curva y, después, ampliación solo hacia casillas libres para que
+        // quepan sus paradas (2 casillas por parada). Si no cabe, se reducen las paradas.
+        val ranges = def.corners.map { c -> intArrayOf(segOfCtrl(c.from), segOfCtrl(c.to)) }
+        val owner = IntArray(n) { -1 }
+        ranges.forEachIndexed { idx, r ->
+            var s = r[0]
+            while (true) {
+                if (owner[s] == -1) owner[s] = idx
+                if (s == r[1]) break
+                s = (s + 1) % n
             }
-            list += Corner(idx, c.name, start, end, c.stops)
         }
-        corners = list
+        // Recorta solapes iniciales: cada casilla es de la primera curva que la reclamó.
+        ranges.forEachIndexed { idx, r ->
+            while (owner[r[0]] != idx && r[0] != r[1]) r[0] = (r[0] + 1) % n
+            while (owner[r[1]] != idx && r[0] != r[1]) r[1] = Math.floorMod(r[1] - 1, n)
+            if (owner[r[0]] != idx) owner[r[0]] = idx
+        }
+        fun freeFor(seg: Int, idx: Int): Boolean {
+            if (owner[seg] != -1 && owner[seg] != idx) return false
+            // Deja al menos una casilla recta entre curvas distintas.
+            val prev = owner[Math.floorMod(seg - 1, n)]
+            val next = owner[(seg + 1) % n]
+            return (prev == -1 || prev == idx) && (next == -1 || next == idx) && seg != 0
+        }
+        val built = arrayOfNulls<Corner>(def.corners.size)
+        // Primero las curvas con más paradas: son las que más espacio necesitan.
+        def.corners.indices.sortedByDescending { def.corners[it].stops }.forEach { idx ->
+            val c = def.corners[idx]
+            val r = ranges[idx]
+            val minLen = c.stops * 2
+            var len = Math.floorMod(r[1] - r[0], n) + 1
+            var grew = true
+            while (len < minLen && grew) {
+                grew = false
+                val after = (r[1] + 1) % n
+                val before = Math.floorMod(r[0] - 1, n)
+                if (len % 2 == 0 && freeFor(after, idx)) { r[1] = after; owner[after] = idx; len++; grew = true }
+                else if (freeFor(before, idx)) { r[0] = before; owner[before] = idx; len++; grew = true }
+                else if (freeFor(after, idx)) { r[1] = after; owner[after] = idx; len++; grew = true }
+            }
+            val stops = c.stops.coerceAtMost(max(1, len / 2))
+            built[idx] = Corner(idx, c.name, r[0], r[1], stops)
+        }
+        corners = built.map { it!! }
         cornerBySeg = IntArray(n) { -1 }
         for (c in corners) {
             var s = c.start
@@ -182,8 +216,5 @@ class Track(val def: CircuitDef) {
             val t3 = t2 * t
             return 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
         }
-
-        @Suppress("unused")
-        private fun near(a: Double, b: Double) = abs(a - b) < 1e-9
     }
 }

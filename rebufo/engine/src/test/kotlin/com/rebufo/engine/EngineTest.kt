@@ -74,7 +74,7 @@ class EngineTest {
 
     @Test
     fun cannotSkipTwoGearsUpOrActOutOfTurn() {
-        val s = GameEngine.newGame(GameConfig("monza", 1, GridMode.ORDER), players(2), 1)
+        val s = GameEngine.newGame(GameConfig("silverstone", 1, GridMode.ORDER), players(2), 1)
         val cur = s.currentCar!!
         assertFailsWith<IllegalActionException> { GameEngine.apply(s, Action.SelectGear(cur.id, 2)) }
         val other = s.cars.first { it.id != cur.id }
@@ -83,7 +83,7 @@ class EngineTest {
 
     @Test
     fun downshiftCostsGearbox() {
-        val s0 = GameEngine.newGame(GameConfig("monza", 1, GridMode.ORDER), players(1), 1)
+        val s0 = GameEngine.newGame(GameConfig("silverstone", 1, GridMode.ORDER), players(1), 1)
         val car = s0.cars[0].copy(gear = 5, dist = 20)
         val s = s0.copy(cars = listOf(car))
         val s2 = GameEngine.apply(s, Action.SelectGear(car.id, 2))
@@ -111,8 +111,8 @@ class EngineTest {
 
     @Test
     fun pitStopRefreshesTyres() {
-        val s0 = GameEngine.newGame(GameConfig("monza", 2, GridMode.ORDER), players(1), 3)
-        val t = Circuits.track("monza")
+        val s0 = GameEngine.newGame(GameConfig("silverstone", 2, GridMode.ORDER), players(1), 3)
+        val t = Circuits.track("silverstone")
         val car = s0.cars[0].copy(gear = 3, dist = t.n - 3, tyres = 0)
         var s = s0.copy(cars = listOf(car))
         s = GameEngine.apply(s, Action.SelectGear(0, 3, pit = true, pitCompound = Compound.SOFT))

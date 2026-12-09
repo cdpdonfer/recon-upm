@@ -102,7 +102,7 @@ fun MenuScreen(vm: AppViewModel) {
     ) {
         Column(Modifier.weight(1f)) {
             Text("REBUFO", fontSize = 56.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic, color = RaceRed)
-            Text("Carreras a dados · 1–4 jugadores · sin internet", color = Color(0xFFB0BEC5))
+            Text("Carreras a dados · Mónaco, Madring, Silverstone y Jarama · sin internet", color = Color(0xFFB0BEC5))
             Spacer(Modifier.height(16.dp))
             ProfileEditor(vm.profile, onChange = vm::updateProfile)
         }
@@ -419,5 +419,7 @@ private val RULES_TEXT = listOf(
     "Boxes" to "Al elegir marcha puedes pedir boxes. Cuando llegues a la meta paras allí: neumáticos nuevos (eliges compuesto) y +1 freno. Al salir, máximo 2ª.",
     "Carrocería" to "3 puntos. Si llega a 0, abandonas.",
     "Orden de turno" to "Cada ronda mueve primero el coche que va delante.",
+    "Créditos de los trazados" to "Mónaco, Madring y Silverstone: proyecto f1-circuits © 2019-2025 Tomislav Bacinger (licencia MIT). " +
+        "Jarama: © colaboradores de OpenStreetMap (licencia ODbL). Formas reales simplificadas en casillas.",
     "Multijugador" to "Hasta 4 jugadores, cada uno con su móvil y sin internet (Bluetooth/Wi-Fi). Un móvil crea la sala y los demás se unen. El anfitrión puede añadir bots. Si alguien se desconecta, un bot sigue con su coche.",
 )
