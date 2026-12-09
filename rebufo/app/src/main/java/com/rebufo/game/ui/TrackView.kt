@@ -4,7 +4,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -53,6 +53,7 @@ import com.rebufo.engine.Circuits
 import com.rebufo.engine.GameState
 import com.rebufo.engine.Phase
 import com.rebufo.engine.Track
+import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -142,9 +143,25 @@ fun TrackView(
     val focus = focusCar?.let { track.cellCenter(it.dist + if (state.phase == Phase.GEAR) 5 else 6, it.lane) }
     val targetCx = if (follow && focus != null) focus.first.toFloat() else manualCx
     val targetCy = if (follow && focus != null) focus.second.toFloat() else manualCy
-    val camX by animateFloatAsState(targetCx, tween(550), label = "camX")
-    val camY by animateFloatAsState(targetCy, tween(550), label = "camY")
-    val scale by animateFloatAsState(if (follow) max(zoom, fit) else zoom, tween(350), label = "zoom")
+    val targetScale = if (follow) max(zoom, fit) else zoom
+    val camXAnim = remember { Animatable(0f) }
+    val camYAnim = remember { Animatable(0f) }
+    val scaleAnim = remember { Animatable(1f) }
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(targetCx, targetCy, targetScale, size) {
+        if (size.width == 0) return@LaunchedEffect
+        if (!placed || !follow) {
+            camXAnim.snapTo(targetCx); camYAnim.snapTo(targetCy); scaleAnim.snapTo(targetScale)
+            placed = true
+        } else {
+            launch { camXAnim.animateTo(targetCx, tween(550)) }
+            launch { camYAnim.animateTo(targetCy, tween(550)) }
+            launch { scaleAnim.animateTo(targetScale, tween(350)) }
+        }
+    }
+    val camX = camXAnim.value
+    val camY = camYAnim.value
+    val scale = scaleAnim.value
 
     // Al llegar mi turno, la cámara vuelve a seguir a mi coche.
     LaunchedEffect(state.currentCarId, interactive) {
@@ -164,8 +181,8 @@ fun TrackView(
     val currentInteractive by rememberUpdatedState(interactive)
 
     fun toWorld(p: Offset): Offset = Offset(
-        (p.x - size.width / 2f) / scale + camX,
-        (p.y - size.height / 2f) / scale + camY,
+        (p.x - size.width / 2f) / scaleAnim.value + camXAnim.value,
+        (p.y - size.height / 2f) / scaleAnim.value + camYAnim.value,
     )
 
     val textPaint = remember {
@@ -184,7 +201,7 @@ fun TrackView(
                 .pointerInput(track) {
                     detectTransformGestures { centroid, pan, gestureZoom, _ ->
                         if (follow) {
-                            manualCx = camX; manualCy = camY; zoom = scale
+                            manualCx = camXAnim.value; manualCy = camYAnim.value; zoom = scaleAnim.value
                             follow = false
                         }
                         val before = toWorld(centroid)
@@ -371,7 +388,18 @@ private fun DrawScope.drawCars(state: GameState, t: Track, paint: Paint, pulse: 
         paint.color = Color.White.toArgb()
         paint.textSize = w * 0.75f
         paint.setShadowLayer(w * 0.15f, 0f, 0f, android.graphics.Color.BLACK)
-        drawContext.canvas.nativeCanvas.drawText(car.name.take(3).uppercase(), x, y - cw * 1.1f, paint)
+        drawContext.canvas.nativeCanvas.drawText(carLabel(car.name), x, y - cw * 1.1f, paint)
         paint.clearShadowLayer()
     }
+}
+
+/** Etiqueta corta del coche: "Fer" → FER, "Bot 2" → B2, "Ana López" → AL. */
+fun carLabel(name: String): String {
+    val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return when {
+        parts.isEmpty() -> "?"
+        parts.size == 1 -> parts[0].take(3)
+        parts[1].all { it.isDigit() } -> parts[0].take(1) + parts[1].take(2)
+        else -> parts[0].take(1) + parts[1].take(1)
+    }.uppercase()
 }

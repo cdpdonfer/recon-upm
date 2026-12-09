@@ -60,15 +60,26 @@ fun GameScreen(vm: AppViewModel) {
         Box(Modifier.fillMaxSize().background(Asphalt), contentAlignment = Alignment.Center) { Text("Esperando la parrilla…") }
         return
     }
+    GameContent(s, vm.mode, vm::isMine, vm::submit, vm::leaveToMenu)
+}
+
+@Composable
+fun GameContent(
+    s: GameState,
+    mode: Mode,
+    isMine: (Car) -> Boolean,
+    submit: (Action) -> Unit,
+    onLeave: () -> Unit,
+) {
     val current = s.currentCar
-    val mine = current != null && vm.isMine(current)
+    val mine = current != null && isMine(current)
     var confirmExit by remember { mutableStateOf(false) }
 
     Row(Modifier.fillMaxSize().background(Asphalt)) {
         TrackView(
             state = s,
             interactive = mine,
-            onPick = { opt, lane -> current?.let { vm.submit(Action.Move(it.id, opt, lane)) } },
+            onPick = { opt, lane -> current?.let { submit(Action.Move(it.id, opt, lane)) } },
             modifier = Modifier.weight(1f).fillMaxHeight(),
         )
         Column(
@@ -79,9 +90,9 @@ fun GameScreen(vm: AppViewModel) {
             if (current != null) {
                 CarCard(s, current, highlight = true)
                 when {
-                    !mine -> WaitingPanel(s, current, vm.mode)
-                    s.phase == Phase.GEAR -> GearPanel(s, current) { vm.submit(it) }
-                    else -> MovePanel(s, current, vm::submit)
+                    !mine -> WaitingPanel(s, current, mode)
+                    s.phase == Phase.GEAR -> GearPanel(s, current, submit)
+                    else -> MovePanel(s, current, submit)
                 }
             }
             Standings(s)
@@ -89,15 +100,15 @@ fun GameScreen(vm: AppViewModel) {
         }
     }
 
-    if (s.phase == Phase.FINISHED) ResultsDialog(s) { vm.leaveToMenu() }
+    if (s.phase == Phase.FINISHED) ResultsDialog(s, onLeave)
     if (confirmExit) {
         AlertDialog(
             onDismissRequest = { confirmExit = false },
-            confirmButton = { TextButton(onClick = { confirmExit = false; vm.leaveToMenu() }) { Text("Abandonar") } },
+            confirmButton = { TextButton(onClick = { confirmExit = false; onLeave() }) { Text("Abandonar") } },
             dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Seguir corriendo") } },
             text = {
                 Text(
-                    if (vm.mode == Mode.HOST) "Eres el anfitrión: si sales, la carrera termina para todos."
+                    if (mode == Mode.HOST) "Eres el anfitrión: si sales, la carrera termina para todos."
                     else "¿Salir de la carrera?",
                 )
             },
