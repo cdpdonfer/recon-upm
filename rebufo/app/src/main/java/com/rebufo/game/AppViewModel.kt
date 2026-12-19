@@ -9,7 +9,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rebufo.engine.Action
 import com.rebufo.engine.Bot
+import com.rebufo.engine.BotLevel
 import com.rebufo.engine.Car
+import com.rebufo.engine.Championship
+import com.rebufo.engine.GameJson
 import com.rebufo.engine.Circuits
 import com.rebufo.engine.Compound
 import com.rebufo.engine.GameConfig
@@ -24,6 +27,7 @@ import com.rebufo.engine.PlayerSetup
 import com.rebufo.engine.Teams
 import com.rebufo.game.net.NearbyLink
 import com.rebufo.game.ui.BoardCache
+import com.rebufo.game.ui.BoardQuality
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +36,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 enum class Screen { MENU, LOCAL_SETUP, HOST_LOBBY, JOIN, GAME, RULES }
+
+/** Mejor resultado del jugador en un circuito. */
+data class Record(val best: Int, val wins: Int, val races: Int)
 enum class Mode { LOCAL, HOST, CLIENT }
 
 data class Profile(val name: String, val team: Int, val compound: Compound)
@@ -66,10 +73,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app), NearbyLink.Listene
     var myOwner by mutableStateOf("local")
         private set
 
+    // ---------------- ajustes
+    /** Consejos de marcha y destino (recomendado para aprender). */
+    var assists by mutableStateOf(prefs.getBoolean("assists", true))
+        private set
+    /** Bots que juegan más rápido para no esperar. */
+    var fastBots by mutableStateOf(prefs.getBoolean("fastBots", false))
+        private set
+    /** Mostrar el tutorial la primera vez que se corre. */
+    var showTutorial by mutableStateOf(!prefs.getBoolean("tutorialSeen", false))
+        private set
+
+    fun toggleAssists() { assists = !assists; prefs.edit().putBoolean("assists", assists).apply() }
+    fun toggleFastBots() { fastBots = !fastBots; prefs.edit().putBoolean("fastBots", fastBots).apply() }
+    fun tutorialDone() { showTutorial = false; prefs.edit().putBoolean("tutorialSeen", true).apply() }
+    fun reopenTutorial() { showTutorial = true }
+
     // ---------------- configuración de carrera (local y anfitrión)
     var circuitId by mutableStateOf(Circuits.ALL.first().id)
     var laps by mutableStateOf(Circuits.ALL.first().defaultLaps)
     var gridMode by mutableStateOf(GridMode.QUALIFYING)
+    var botLevel by mutableStateOf(BotLevel.entries.getOrElse(prefs.getInt("botLevel", 1)) { BotLevel.NORMAL })
+        private set
+
+    fun changeBotLevel(l: BotLevel) {
+        botLevel = l
+        prefs.edit().putInt("botLevel", l.ordinal).apply()
+    }
+
+    // ---------------- campeonato (en un móvil)
+    var championship by mutableStateOf(loadJson<Championship>("championship"))
+        private set
+    /** La partida local en curso es una carrera del campeonato. */
+    var inChampionship by mutableStateOf(prefs.getBoolean("inChampionship", false))
+        private set
+    /** Partida local guardada para poder continuarla si Android cierra la app. */
+    var savedRace by mutableStateOf(loadJson<GameState>("savedRace"))
+        private set
 
     // ---------------- partida en un móvil
     val seats = mutableStateListOf(
@@ -93,15 +133,88 @@ class AppViewModel(app: Application) : AndroidViewModel(app), NearbyLink.Listene
     val foundRooms get() = link.found
 
     init {
+        BoardQuality.configure(app)
         warmBoard(circuitId)
         viewModelScope.launch {
             _game.collectLatest { s ->
                 if (s == null || mode == Mode.CLIENT) return@collectLatest
+                if (mode == Mode.LOCAL) persistRace(s)
+                if (s.phase == Phase.FINISHED) { onRaceFinished(s); return@collectLatest }
                 val car = s.currentCar ?: return@collectLatest
                 if (car.bot) {
-                    delay(if (s.phase == Phase.GEAR) 700 else 900)
+                    val slow = if (s.phase == Phase.GEAR) 700L else 1000L
+                    delay(if (fastBots) slow / 3 else slow)
                     Bot.decide(s)?.let { applyAuthoritative(it) }
                 }
+            }
+        }
+    }
+
+    private inline fun <reified T> loadJson(key: String): T? =
+        prefs.getString(key, null)?.let { runCatching { GameJson.decodeFromString(kotlinx.serialization.serializer<T>(), it) }.getOrNull() }
+
+    private inline fun <reified T> saveJson(key: String, value: T?) {
+        prefs.edit().apply { if (value == null) remove(key) else putString(key, GameJson.encodeToString(kotlinx.serialization.serializer<T>(), value)) }.apply()
+    }
+
+    private fun persistRace(s: GameState) {
+        val keep = if (s.phase == Phase.FINISHED) null else s
+        savedRace = keep
+        saveJson("savedRace", keep)
+    }
+
+    /** Continúa la partida local que quedó a medias. */
+    fun resumeRace() {
+        val s = savedRace ?: return
+        mode = Mode.LOCAL
+        myOwner = "local"
+        circuitId = s.config.circuitId
+        warmBoard(s.config.circuitId)
+        _game.value = s
+        screen = Screen.GAME
+    }
+
+    fun discardSavedRace() {
+        savedRace = null
+        saveJson<GameState>("savedRace", null)
+        if (inChampionship) markChampionshipRace(false)
+    }
+
+    private fun markChampionshipRace(v: Boolean) {
+        inChampionship = v
+        prefs.edit().putBoolean("inChampionship", v).apply()
+    }
+
+    // ================================================================ récords
+
+    private var recordedSeed: Long? = null
+
+    fun record(circuit: String): Record? {
+        val races = prefs.getInt("races_$circuit", 0)
+        if (races == 0) return null
+        return Record(prefs.getInt("best_$circuit", 0), prefs.getInt("wins_$circuit", 0), races)
+    }
+
+    /** Guarda el resultado del jugador de este móvil y suma puntos de campeonato (una sola vez por carrera). */
+    private fun onRaceFinished(s: GameState) {
+        if (recordedSeed == s.seed) return
+        recordedSeed = s.seed
+        val me = s.cars.firstOrNull { !it.bot && (it.owner == myOwner || (mode == Mode.LOCAL && it.owner == "local")) }
+        if (me != null) {
+            val id = s.config.circuitId
+            val place = if (me.finished) me.place else 0
+            val best = prefs.getInt("best_$id", 0)
+            prefs.edit()
+                .putInt("races_$id", prefs.getInt("races_$id", 0) + 1)
+                .putInt("wins_$id", prefs.getInt("wins_$id", 0) + if (place == 1) 1 else 0)
+                .putInt("best_$id", if (place > 0 && (best == 0 || place < best)) place else best)
+                .apply()
+        }
+        if (mode == Mode.LOCAL && inChampionship) {
+            championship?.let { ch ->
+                val next = ch.record(s)
+                championship = next
+                saveJson("championship", next)
             }
         }
     }
@@ -155,20 +268,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app), NearbyLink.Listene
 
     // ================================================================ partida local
 
-    fun openLocalSetup() {
+    /** La pantalla de configuración local está preparando un campeonato. */
+    var setupChampionship by mutableStateOf(false)
+        private set
+
+    fun openLocalSetup(championship: Boolean = false) {
+        setupChampionship = championship
         mode = Mode.LOCAL
         if (seats.isNotEmpty() && !seats[0].bot) seats[0] = seats[0].copy(name = profile.name)
         screen = Screen.LOCAL_SETUP
     }
 
+    private fun seatPlayers() = seats.map {
+        PlayerSetup(it.name.ifBlank { "Piloto" }, it.team, if (it.bot) "bot" else "local", it.bot, it.compound)
+    }
+
     fun startLocal() {
         mode = Mode.LOCAL
         myOwner = "local"
-        val players = seats.map {
-            PlayerSetup(it.name.ifBlank { "Piloto" }, it.team, if (it.bot) "bot" else "local", it.bot, it.compound)
-        }
-        _game.value = GameEngine.newGame(GameConfig(circuitId, laps, gridMode), players)
+        markChampionshipRace(false)
+        _game.value = GameEngine.newGame(GameConfig(circuitId, laps, gridMode, botLevel), seatPlayers())
         screen = Screen.GAME
+    }
+
+    /** Misma carrera otra vez (mismo circuito, pilotos y ajustes). */
+    fun rematch() {
+        val s = _game.value ?: return
+        if (mode != Mode.LOCAL || inChampionship) return
+        val players = s.cars.sortedBy { it.id }.map { PlayerSetup(it.name, it.team, it.owner, it.bot, it.compound) }
+        _game.value = GameEngine.newGame(s.config, players)
+    }
+
+    // ================================================================ campeonato
+
+    /** Empieza un campeonato nuevo con los pilotos de la pantalla de partida en este móvil. */
+    fun startChampionship() {
+        val ch = Championship(Circuits.ALL.map { it.id }, laps, botLevel, seatPlayers())
+        championship = ch
+        saveJson("championship", ch)
+        nextGrandPrix()
+    }
+
+    /** Corre el siguiente Gran Premio del campeonato guardado. */
+    fun nextGrandPrix() {
+        val ch = championship ?: return
+        val id = ch.nextCircuit ?: return
+        mode = Mode.LOCAL
+        myOwner = "local"
+        markChampionshipRace(true)
+        circuitId = id
+        warmBoard(id)
+        _game.value = GameEngine.newGame(GameConfig(id, ch.laps, GridMode.QUALIFYING, ch.botLevel), ch.drivers)
+        screen = Screen.GAME
+    }
+
+    fun abandonChampionship() {
+        championship = null
+        saveJson<Championship>("championship", null)
+        markChampionshipRace(false)
     }
 
     // ================================================================ anfitrión
@@ -208,7 +365,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), NearbyLink.Listene
 
     fun startHostedGame() {
         link.stopHosting()
-        val s = GameEngine.newGame(GameConfig(circuitId, laps, gridMode), lobbyPlayers())
+        val s = GameEngine.newGame(GameConfig(circuitId, laps, gridMode, botLevel), lobbyPlayers())
         _game.value = s
         link.broadcast(NetMessage.State(s))
         screen = Screen.GAME

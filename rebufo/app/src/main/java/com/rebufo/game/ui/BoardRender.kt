@@ -54,15 +54,31 @@ class TrackGeo(val t: Track) {
 /** Tablero ya pintado (decorado + pista) y cómo colocarlo en coordenadas del circuito. */
 class Board(val image: ImageBitmap, val originX: Float, val originY: Float, val pxPerUnit: Float, val ground: Color)
 
-private const val BOARD_WIDTH_PX = 4096
+/**
+ * Resolución del tablero según la memoria del móvil: 4096 px ocupa ~30 MB, 2048 px ~8 MB.
+ * Así los móviles modestos no se quedan sin memoria y los buenos se ven nítidos con zoom.
+ */
+object BoardQuality {
+    @Volatile var widthPx = 4096
+        private set
+
+    fun configure(ctx: android.content.Context) {
+        val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        widthPx = when {
+            am.isLowRamDevice || am.memoryClass < 160 -> 2048
+            am.memoryClass < 256 -> 3072
+            else -> 4096
+        }
+    }
+}
 
 /** Pinta una vez el decorado y la pista en una imagen; luego solo se escala al dibujar. */
 fun renderBoard(t: Track, geo: TrackGeo, scene: Scene): Board {
     val b = scene.bounds
     val wu = (b[2] - b[0]).toFloat()
     val hu = (b[3] - b[1]).toFloat()
-    val s = BOARD_WIDTH_PX / wu
-    val img = ImageBitmap(BOARD_WIDTH_PX, (hu * s).toInt().coerceAtLeast(1))
+    val s = BoardQuality.widthPx / wu
+    val img = ImageBitmap(BoardQuality.widthPx, (hu * s).toInt().coerceAtLeast(1))
     val canvas = Canvas(img)
     CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, canvas, Size(img.width.toFloat(), img.height.toFloat())) {
         scale(s, s, Offset.Zero) {

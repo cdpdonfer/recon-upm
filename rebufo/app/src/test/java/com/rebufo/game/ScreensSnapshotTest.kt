@@ -18,6 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import com.rebufo.engine.Circuits
 import com.rebufo.game.ui.GameContent
+import com.rebufo.game.ui.RaceExtras
+import com.rebufo.engine.BotLevel
+import com.rebufo.engine.Championship
 import com.rebufo.game.ui.TrackGeo
 import com.rebufo.game.ui.renderBoard
 import com.rebufo.game.ui.RebufoTheme
@@ -48,8 +51,23 @@ class ScreensSnapshotTest {
         return s
     }
 
-    private fun snap(s: GameState) = paparazzi.snapshot {
-        RebufoTheme { GameContent(s, Mode.LOCAL, { !it.bot }, {}, {}) }
+    private fun snap(s: GameState, extras: RaceExtras = RaceExtras()) = paparazzi.snapshot {
+        RebufoTheme { GameContent(s, Mode.LOCAL, { !it.bot }, {}, {}, extras) }
+    }
+
+    @Test fun gearWithTips() = snap(race("jarama", 20), RaceExtras(assists = true))
+
+    @Test fun moveWithTips() {
+        val s = race("silverstone", 30)
+        snap(GameEngine.apply(s, Bot.decide(s)!! as Action.SelectGear), RaceExtras(assists = true))
+    }
+
+    @Test fun championshipResults() {
+        var s = race("monaco", 0)
+        while (s.phase != Phase.FINISHED) s = GameEngine.apply(s, Bot.decide(s)!!)
+        val drivers = s.cars.sortedBy { it.id }.map { PlayerSetup(it.name, it.team, it.owner, it.bot) }
+        val ch = Championship(Circuits.ALL.map { it.id }, 1, BotLevel.NORMAL, drivers).record(s)
+        snap(s, RaceExtras(championship = ch, onNextGrandPrix = {}))
     }
 
     @Test fun monzaGear() = snap(race("silverstone", 60))

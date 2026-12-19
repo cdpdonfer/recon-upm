@@ -8,7 +8,7 @@ internal fun pts(a: FloatArray): List<Pt> = List(a.size / 2) { Pt(a[2 * it].toDo
 object RealCircuits {
     val MONACO = CircuitDef(
         id = "monaco",
-        name = "GP de Mónaco",
+        name = "Montecarlo",
         country = "Mónaco",
         defaultLaps = 1,
         segments = 165,
@@ -34,7 +34,7 @@ object RealCircuits {
 
     val SILVERSTONE = CircuitDef(
         id = "silverstone",
-        name = "GP de Silverstone",
+        name = "Silverstone",
         country = "Reino Unido",
         defaultLaps = 1,
         segments = 230,
@@ -60,7 +60,7 @@ object RealCircuits {
 
     val MADRING = CircuitDef(
         id = "madring",
-        name = "GP de Madrid (Madring)",
+        name = "Madrid IFEMA",
         country = "España",
         defaultLaps = 1,
         segments = 215,
@@ -87,7 +87,7 @@ object RealCircuits {
 
     val JARAMA = CircuitDef(
         id = "jarama",
-        name = "GP del Jarama",
+        name = "Jarama",
         country = "España",
         defaultLaps = 1,
         segments = 165,

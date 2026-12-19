@@ -7,9 +7,20 @@ También se puede jugar en un solo móvil pasándolo de mano en mano.
 ## Cómo conseguir la APK
 
 1. En GitHub, pestaña **Actions** → workflow **Rebufo · APK Android** → última ejecución.
-2. Descarga el artefacto `rebufo-apk` (un zip con `app-debug.apk`).
+2. Descarga el artefacto `rebufo-apk` (un zip con `app-release.apk`, ~1,5 MB).
 3. Pásalo a cada móvil e instálalo (hay que permitir «instalar apps de origen desconocido»).
-4. Requiere Android 7.0+ con Google Play Services.
+4. Requiere Android 7.0+. El multijugador necesita Google Play Services.
+
+Mientras no haya clave de subida configurada, cada compilación se firma con una clave de
+pruebas distinta: para instalar una versión nueva encima hay que desinstalar la anterior.
+Para publicar en Google Play, sigue [docs/google-play.md](docs/google-play.md).
+
+## Modos de juego
+
+- **Carrera rápida**: un circuito, contra bots (Fácil, Normal, Difícil) o pasándoos el móvil.
+- **Campeonato**: los 4 circuitos seguidos con puntos 25-18-15-12-10-8.
+- **Crear sala / Unirse**: multijugador con varios móviles.
+- La carrera en curso se guarda sola: si Android cierra la app, aparece «Continuar carrera».
 
 ## Jugar en red local
 
@@ -26,7 +37,8 @@ También se puede jugar en un solo móvil pasándolo de mano en mano.
 
 ## Circuitos
 
-Mónaco, Madring (Madrid), Silverstone y Jarama, con su trazado real:
+Montecarlo, Madrid IFEMA, Silverstone y Jarama, con su trazado real (en el juego se usan
+nombres geográficos, sin «GP» ni marcas de campeonatos):
 
 - Mónaco, Madring y Silverstone: [f1-circuits](https://github.com/bacinger/f1-circuits)
   © 2019-2025 Tomislav Bacinger, licencia MIT.

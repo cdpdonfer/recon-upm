@@ -122,6 +122,25 @@ fun TrackView(
         0.35f, 0.85f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "p",
     )
 
+    // Posición visual de cada coche: se desliza casilla a casilla en vez de saltar.
+    val carAnims = remember(state.seed) {
+        state.cars.associate { it.id to (Animatable(it.dist.toFloat()) to Animatable(it.lane.toFloat())) }
+    }
+    LaunchedEffect(state.version, state.seed) {
+        for (car in state.cars) {
+            val (ad, al) = carAnims[car.id] ?: continue
+            val delta = car.dist - ad.targetValue
+            if (car.inPit || delta < 0f || delta > 40f) {
+                ad.snapTo(car.dist.toFloat()); al.snapTo(car.lane.toFloat())
+            } else if (delta > 0f || al.targetValue != car.lane.toFloat()) {
+                val ms = (110 * delta).toInt().coerceIn(200, 1100)
+                launch { ad.animateTo(car.dist.toFloat(), tween(ms)) }
+                launch { al.animateTo(car.lane.toFloat(), tween(ms)) }
+            }
+        }
+    }
+    val visual: (Int) -> Pair<Float, Float>? = { id -> carAnims[id]?.let { it.first.value to it.second.value } }
+
     val currentState by rememberUpdatedState(state)
     val currentInteractive by rememberUpdatedState(interactive)
 
@@ -198,7 +217,7 @@ fun TrackView(
                     }
                 }
                 drawOptions(state, track, geo, pulse, interactive)
-                drawCars(state, track, textPaint, pulse)
+                drawCars(state, track, textPaint, pulse, visual)
             }
         }
         Column(Modifier.align(Alignment.TopStart).padding(6.dp)) {
@@ -236,7 +255,31 @@ private fun DrawScope.drawOptions(state: GameState, t: Track, geo: TrackGeo, pul
     }
 }
 
-private fun DrawScope.drawCars(state: GameState, t: Track, paint: Paint, pulse: Float) {
+/** Centro de un coche en una posición intermedia (distancia y carril fraccionarios). */
+private fun visualCenter(t: Track, d: Float, l: Float): Pair<Double, Double> {
+    fun at(di: Int, lane: Float): Pair<Double, Double> {
+        val lo = kotlin.math.floor(lane).toInt().coerceIn(0, Track.LANES - 1)
+        val hi = kotlin.math.ceil(lane).toInt().coerceIn(0, Track.LANES - 1)
+        val f = (lane - lo).toDouble()
+        val a = t.cellCenter(di, lo)
+        val b = t.cellCenter(di, hi)
+        return Pair(a.first + (b.first - a.first) * f, a.second + (b.second - a.second) * f)
+    }
+    val d0 = kotlin.math.floor(d).toInt()
+    val f = (d - d0).toDouble()
+    val a = at(d0, l)
+    if (f < 1e-3) return a
+    val b = at(d0 + 1, l)
+    return Pair(a.first + (b.first - a.first) * f, a.second + (b.second - a.second) * f)
+}
+
+private fun DrawScope.drawCars(
+    state: GameState,
+    t: Track,
+    paint: Paint,
+    pulse: Float,
+    visual: (Int) -> Pair<Float, Float>?,
+) {
     val w = t.laneWidth.toFloat()
     val len = t.segLength.toFloat() * 0.82f
     val cw = w * 0.62f
@@ -247,10 +290,12 @@ private fun DrawScope.drawCars(state: GameState, t: Track, paint: Paint, pulse: 
             val (px, py) = t.cellCenter(car.dist, 2)
             val s = t.seg(car.dist)
             Pair(px - t.nx[s] * w * 2.2, py - t.ny[s] * w * 2.2)
-        } else t.cellCenter(car.dist, car.lane)
+        } else {
+            visual(car.id)?.let { (vd, vl) -> visualCenter(t, vd, vl) } ?: t.cellCenter(car.dist, car.lane)
+        }
         val x = x0.toFloat()
         val y = y0.toFloat()
-        val ang = t.heading(car.dist).toFloat()
+        val ang = t.heading(if (car.inPit) car.dist else (visual(car.id)?.first?.toInt() ?: car.dist)).toFloat()
         if (car.id == current) {
             drawCircle(Color.White.copy(alpha = pulse * 0.6f), len * 0.85f, Offset(x, y))
         }

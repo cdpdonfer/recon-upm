@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     kotlin("android")
@@ -8,21 +10,42 @@ plugins {
 
 android {
     namespace = "com.rebufo.game"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.rebufo.game"
         minSdk = 24
-        targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        targetSdk = 36
+        versionCode = 3
+        versionName = "1.0.0"
+    }
+
+    // Clave de subida a Google Play: se lee de keystore.properties (no se sube al repositorio)
+    // o de variables de entorno en CI. Si no hay, el release se firma con la clave de depuración
+    // para poder instalarlo a mano.
+    val ksProps = Properties().apply {
+        val f = rootProject.file("keystore.properties")
+        if (f.exists()) f.inputStream().use { load(it) }
+    }
+    fun secret(key: String, env: String): String? = ksProps.getProperty(key) ?: System.getenv(env)
+    val storePath = secret("storeFile", "REBUFO_KEYSTORE")
+    signingConfigs {
+        if (storePath != null) {
+            create("upload") {
+                storeFile = rootProject.file(storePath)
+                storePassword = secret("storePassword", "REBUFO_KEYSTORE_PASSWORD")
+                keyAlias = secret("keyAlias", "REBUFO_KEY_ALIAS")
+                keyPassword = secret("keyPassword", "REBUFO_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            // Firmado con la clave de depuración para poder instalarlo a mano en los móviles.
-            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
         }
     }
 

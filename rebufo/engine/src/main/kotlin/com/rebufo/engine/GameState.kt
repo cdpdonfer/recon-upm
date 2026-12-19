@@ -66,10 +66,14 @@ data class PlayerSetup(
 )
 
 @Serializable
+enum class BotLevel(val label: String) { EASY("Fácil"), NORMAL("Normal"), HARD("Difícil") }
+
+@Serializable
 data class GameConfig(
     val circuitId: String,
     val laps: Int,
     val gridMode: GridMode = GridMode.QUALIFYING,
+    val botLevel: BotLevel = BotLevel.NORMAL,
 )
 
 @Serializable

@@ -22,10 +22,29 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Tests del motor
         run: ./gradlew :engine:test --no-daemon
-      - name: Compilar APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+      # Si el repositorio tiene el secreto REBUFO_KEYSTORE_B64 (clave de subida en base64) y sus
+      # contraseñas, el AAB sale firmado para Google Play. Si no, se firma con la clave de pruebas.
+      - name: Preparar clave de subida
+        env:
+          KEYSTORE_B64: ${{ secrets.REBUFO_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > upload.jks
+            echo "REBUFO_KEYSTORE=upload.jks" >> "$GITHUB_ENV"
+          fi
+      - name: Compilar APK y AAB optimizados
+        env:
+          REBUFO_KEYSTORE_PASSWORD: ${{ secrets.REBUFO_KEYSTORE_PASSWORD }}
+          REBUFO_KEY_ALIAS: ${{ secrets.REBUFO_KEY_ALIAS }}
+          REBUFO_KEY_PASSWORD: ${{ secrets.REBUFO_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: rebufo-apk
-          path: rebufo/app/build/outputs/apk/debug/app-debug.apk
+          path: rebufo/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rebufo-aab-google-play
+          path: rebufo/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error

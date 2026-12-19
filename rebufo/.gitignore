@@ -6,3 +6,8 @@ local.properties
 captures/
 *.apk
 previews/
+keystore.properties
+*.jks
+*.keystore
+*.aab
+.kotlin/

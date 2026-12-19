@@ -48,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.rebufo.engine.BotLevel
+import com.rebufo.engine.Championship
 import com.rebufo.engine.Circuits
 import com.rebufo.engine.Compound
 import com.rebufo.engine.GridMode
@@ -60,7 +62,12 @@ import com.rebufo.game.Screen
 // ====================================================================== permisos
 
 private fun nearbyPermissions(): Array<String> {
-    val list = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+    val list = mutableListOf<String>()
+    // Desde Android 13 el Wi-Fi cercano ya no necesita ubicación (el manifiesto la limita a ≤ 12).
+    if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+        list += Manifest.permission.ACCESS_FINE_LOCATION
+        list += Manifest.permission.ACCESS_COARSE_LOCATION
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         list += Manifest.permission.BLUETOOTH_SCAN
         list += Manifest.permission.BLUETOOTH_ADVERTISE
@@ -79,7 +86,7 @@ private fun rememberNearbyGate(vm: AppViewModel, onGranted: () -> Unit): () -> U
         if (required.all { res[it] == true || ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }) {
             onGranted()
         } else {
-            vm.notice = "Sin permisos de Bluetooth, Wi-Fi y ubicación no se pueden conectar los móviles. " +
+            vm.notice = "Sin permisos de dispositivos cercanos no se pueden conectar los móviles. " +
                 "Actívalos en Ajustes > Aplicaciones > Rebufo > Permisos."
         }
     }
@@ -96,37 +103,63 @@ private fun rememberNearbyGate(vm: AppViewModel, onGranted: () -> Unit): () -> U
 fun MenuScreen(vm: AppViewModel) {
     val host = rememberNearbyGate(vm) { vm.openHost() }
     val join = rememberNearbyGate(vm) { vm.openJoin() }
+    val saved = vm.savedRace
+    val ch = vm.championship?.takeIf { !it.finished }
     Row(
-        Modifier.fillMaxSize().background(Asphalt).padding(24.dp),
+        Modifier.fillMaxSize().background(Asphalt).padding(horizontal = 24.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text("REBUFO", fontSize = 56.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic, color = RaceRed)
-            Text("Carreras a dados · Mónaco, Madring, Silverstone y Jarama · sin internet", color = Color(0xFFB0BEC5))
-            Spacer(Modifier.height(16.dp))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Text("REBUFO", fontSize = 52.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic, color = RaceRed)
+            Text("Carreras a dados en circuitos reales · sin internet", color = Color(0xFFB0BEC5))
+            Spacer(Modifier.height(12.dp))
             ProfileEditor(vm.profile, onChange = vm::updateProfile)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(vm.assists, vm::toggleAssists, { Text("Consejos ★", fontSize = 12.sp) })
+                FilterChip(vm.fastBots, vm::toggleFastBots, { Text("Bots rápidos", fontSize = 12.sp) })
+                TextButton(onClick = vm::reopenTutorial) { Text("Tutorial", fontSize = 12.sp) }
+            }
         }
         Spacer(Modifier.width(24.dp))
-        Column(Modifier.width(300.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            BigButton("Partida en este móvil", "Pasaos el móvil o jugad contra bots") { vm.openLocalSetup() }
-            BigButton("Crear sala", "Este móvil es el anfitrión") { host() }
-            BigButton("Unirse a sala", "Buscar una partida cercana") { join() }
+        Column(Modifier.width(300.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (saved != null) {
+                val c = Circuits.byId(saved.config.circuitId)
+                BigButton("Continuar carrera", "${c.name} · ronda ${saved.round}", color = Ok) { vm.resumeRace() }
+            }
+            BigButton("Carrera rápida", "Contra bots o pasándoos el móvil") { vm.openLocalSetup() }
+            BigButton(
+                if (ch != null) "Seguir campeonato" else "Campeonato",
+                if (ch != null) "GP ${ch.round + 1} de ${ch.circuits.size}: ${Circuits.byId(ch.nextCircuit!!).name}"
+                else "${Circuits.ALL.size} Grandes Premios con puntos",
+            ) { if (ch != null) vm.nextGrandPrix() else vm.openLocalSetup(championship = true) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) { BigButton("Crear sala", "Anfitrión", compact = true) { host() } }
+                Box(Modifier.weight(1f)) { BigButton("Unirse", "Sala cercana", compact = true) { join() } }
+            }
             OutlinedButton(onClick = { vm.go(Screen.RULES) }, modifier = Modifier.fillMaxWidth()) { Text("Reglas") }
         }
     }
+
 }
 
 @Composable
-private fun BigButton(title: String, subtitle: String, onClick: () -> Unit) {
+private fun BigButton(
+    title: String,
+    subtitle: String,
+    color: Color = RaceRed,
+    compact: Boolean = false,
+    onClick: () -> Unit,
+) {
     Button(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(64.dp),
+        modifier = Modifier.fillMaxWidth().height(if (compact) 56.dp else 60.dp),
         shape = RoundedCornerShape(10.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = RaceRed),
+        colors = ButtonDefaults.buttonColors(containerColor = color),
     ) {
         Column(Modifier.fillMaxWidth()) {
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Text(subtitle, fontSize = 12.sp, color = Color(0xFFFFCDD2))
+            Text(title, fontWeight = FontWeight.Bold, fontSize = if (compact) 15.sp else 17.sp, maxLines = 1)
+            Text(subtitle, fontSize = 12.sp, color = Color(0xFFFFEBEE), maxLines = 1)
         }
     }
 }
@@ -199,10 +232,10 @@ fun compoundColor(c: Compound) = when (c) {
 // ====================================================================== configuración común
 
 @Composable
-fun RaceConfig(vm: AppViewModel, editable: Boolean = true) {
+fun RaceConfig(vm: AppViewModel, editable: Boolean = true, showCircuits: Boolean = true) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Circuito", fontWeight = FontWeight.Bold)
-        Circuits.ALL.forEach { c ->
+        if (showCircuits) Text("Circuito", fontWeight = FontWeight.Bold)
+        if (showCircuits) Circuits.ALL.forEach { c ->
             val sel = c.id == vm.circuitId
             Column(
                 Modifier
@@ -213,7 +246,15 @@ fun RaceConfig(vm: AppViewModel, editable: Boolean = true) {
                     .clickable(enabled = editable) { vm.selectCircuit(c.id) }
                     .padding(10.dp),
             ) {
-                Text("${c.name} · ${c.country}", fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${c.name} · ${c.country}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    vm.record(c.id)?.let { r ->
+                        Text(
+                            (if (r.best > 0) "Mejor P${r.best}" else "Sin terminar") + if (r.wins > 0) " · ${r.wins}🏆" else "",
+                            fontSize = 11.sp, color = Warn,
+                        )
+                    }
+                }
                 Text("${c.segments} casillas · ${c.corners.size} curvas — ${c.description}", fontSize = 12.sp, color = Color(0xFFB0BEC5))
             }
         }
@@ -222,6 +263,12 @@ fun RaceConfig(vm: AppViewModel, editable: Boolean = true) {
             TextButton(onClick = { vm.changeLaps(vm.laps - 1) }, enabled = editable) { Text("−", fontSize = 20.sp) }
             Text("${vm.laps}", fontSize = 20.sp, fontWeight = FontWeight.Bold)
             TextButton(onClick = { vm.changeLaps(vm.laps + 1) }, enabled = editable) { Text("+", fontSize = 20.sp) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Bots", fontWeight = FontWeight.Bold)
+            BotLevel.entries.forEach { l ->
+                FilterChip(vm.botLevel == l, { vm.changeBotLevel(l) }, { Text(l.label) }, enabled = editable)
+            }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Parrilla", fontWeight = FontWeight.Bold)
@@ -249,7 +296,8 @@ private fun SetupScaffold(title: String, onBack: () -> Unit, left: @Composable (
 
 @Composable
 fun LocalSetupScreen(vm: AppViewModel) {
-    SetupScaffold("Partida en este móvil", { vm.go(Screen.MENU) }, left = {
+    val champ = vm.setupChampionship
+    SetupScaffold(if (champ) "Nuevo campeonato" else "Carrera rápida", { vm.go(Screen.MENU) }, left = {
         Text("Pilotos (${vm.seats.size}/${AppViewModel.MAX_CARS})", fontWeight = FontWeight.Bold)
         vm.seats.forEachIndexed { i, seat ->
             Column(
@@ -281,13 +329,23 @@ fun LocalSetupScreen(vm: AppViewModel) {
         }
         Text("Toca el color para cambiar de escudería.", fontSize = 12.sp, color = Color(0xFF90A4AE))
     }, right = {
-        RaceConfig(vm)
+        if (champ) {
+            Text("Calendario", fontWeight = FontWeight.Bold)
+            Circuits.ALL.forEachIndexed { i, c ->
+                Text("GP ${i + 1} · ${c.name} (${c.country})", fontSize = 13.sp, color = Color(0xFFB0BEC5))
+            }
+            Text(
+                "Puntos: ${Championship.POINTS.take(6).joinToString("-")} para los 6 primeros.",
+                fontSize = 12.sp, color = Color(0xFF90A4AE), modifier = Modifier.padding(vertical = 6.dp),
+            )
+        }
+        RaceConfig(vm, showCircuits = !champ)
         Spacer(Modifier.height(12.dp))
         Button(
-            onClick = { vm.startLocal() },
+            onClick = { if (champ) vm.startChampionship() else vm.startLocal() },
             modifier = Modifier.fillMaxWidth().height(52.dp),
             enabled = vm.seats.count { !it.bot } in 1..AppViewModel.MAX_HUMANS,
-        ) { Text("¡A la parrilla!", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+        ) { Text(if (champ) "Empezar campeonato" else "¡A la parrilla!", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
     })
 }
 
@@ -419,7 +477,9 @@ private val RULES_TEXT = listOf(
     "Boxes" to "Al elegir marcha puedes pedir boxes. Cuando llegues a la meta paras allí: neumáticos nuevos (eliges compuesto) y +1 freno. Al salir, máximo 2ª.",
     "Carrocería" to "3 puntos. Si llega a 0, abandonas.",
     "Orden de turno" to "Cada ronda mueve primero el coche que va delante.",
-    "Créditos de los trazados" to "Mónaco, Madring y Silverstone: proyecto f1-circuits © 2019-2025 Tomislav Bacinger (licencia MIT). " +
+    "Campeonato" to "Los ${Circuits.ALL.size} circuitos seguidos con los mismos pilotos. Puntos por carrera: 25, 18, 15, 12, 10 y 8. Gana quien más sume; en caso de empate, quien tenga más victorias.",
+    "Consejos ★" to "Con los consejos activados, la ★ marca la marcha y el destino que elegiría un bot experto. Desactívalos en el menú cuando ya domines el juego.",
+    "Créditos de los trazados" to "Montecarlo, Madrid IFEMA y Silverstone: proyecto f1-circuits © 2019-2025 Tomislav Bacinger (licencia MIT). " +
         "Jarama: © colaboradores de OpenStreetMap (licencia ODbL). Formas reales simplificadas en casillas.",
     "Multijugador" to "Hasta 4 jugadores, cada uno con su móvil y sin internet (Bluetooth/Wi-Fi). Un móvil crea la sala y los demás se unen. El anfitrión puede añadir bots. Si alguien se desconecta, un bot sigue con su coche.",
 )
